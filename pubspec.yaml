@@ -1,0 +1,14 @@
+name: v_app
+description: V - a social platform for gamers.
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.3.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
