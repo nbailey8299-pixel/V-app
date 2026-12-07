@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../style.dart';
 import '../widgets/v_logo.dart';
+import 'create_post_screen.dart';
 
 /// Main shell: the feed plus the bottom navigation.
-/// Content is placeholder for now; real posts come from Supabase later.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -15,16 +16,18 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   // 0 = Home, 1 = Comms, 2 = Search, 3 = Trade. Plus is an action, not a tab.
   int _index = 0;
+  int _refresh = 0; // bump to reload the feed
 
-  void _onPlus() {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      const SnackBar(
-        content: Text('Creating posts is coming soon'),
-        duration: Duration(seconds: 2),
-      ),
+  Future<void> _onPlus() async {
+    final posted = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const CreatePostScreen()),
     );
+    if (posted == true && mounted) {
+      setState(() {
+        _index = 0;
+        _refresh++;
+      });
+    }
   }
 
   @override
@@ -32,11 +35,11 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       body: IndexedStack(
         index: _index,
-        children: const [
-          _HomeFeed(),
-          _ComingSoon(title: 'Comms', icon: Icons.chat_bubble_outline),
-          _ComingSoon(title: 'Search', icon: Icons.search),
-          _ComingSoon(title: 'Trade', icon: Icons.storefront_outlined),
+        children: [
+          _HomeFeed(key: ValueKey(_refresh)),
+          const _ComingSoon(title: 'Comms', icon: Icons.chat_bubble_outline),
+          const _ComingSoon(title: 'Search', icon: Icons.search),
+          const _ComingSoon(title: 'Trade', icon: Icons.storefront_outlined),
         ],
       ),
       bottomNavigationBar: Container(
@@ -117,23 +120,144 @@ class _NavButton extends StatelessWidget {
   }
 }
 
-class _HomeFeed extends StatelessWidget {
-  const _HomeFeed();
+class _HomeFeed extends StatefulWidget {
+  const _HomeFeed({super.key});
+
+  @override
+  State<_HomeFeed> createState() => _HomeFeedState();
+}
+
+class _HomeFeedState extends State<_HomeFeed> {
+  late Future<List<Map<String, dynamic>>> _future = _load();
+
+  Future<List<Map<String, dynamic>>> _load() async {
+    final rows = await Supabase.instance.client
+        .from('posts')
+        .select('id, body, created_at, profiles(username, display_name)')
+        .order('created_at', ascending: false)
+        .limit(30);
+    return List<Map<String, dynamic>>.from(rows);
+  }
+
+  Future<void> _reload() async {
+    setState(() => _future = _load());
+    await _future;
+  }
 
   @override
   Widget build(BuildContext context) {
     return SafeArea(
       bottom: false,
-      child: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          const _TopBar(),
-          const _StoriesRow(),
-          const SizedBox(height: 12),
-          const _SkeletonPost(),
-          const _SkeletonPost(),
-        ],
+      child: RefreshIndicator(
+        onRefresh: _reload,
+        child: ListView(
+          padding: EdgeInsets.zero,
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            const _TopBar(),
+            const _StoriesRow(),
+            const SizedBox(height: 12),
+            FutureBuilder<List<Map<String, dynamic>>>(
+              future: _future,
+              builder: (context, snap) {
+                if (snap.connectionState != ConnectionState.done) {
+                  return const Column(children: [
+                    _SkeletonPost(),
+                    _SkeletonPost(),
+                  ]);
+                }
+                if (snap.hasError) {
+                  return const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Center(
+                      child: Text(
+                        'Could not load posts. Pull down to try again.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: VColors.textSecondary),
+                      ),
+                    ),
+                  );
+                }
+                final posts = snap.data ?? [];
+                if (posts.isEmpty) {
+                  return const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Center(
+                      child: Text(
+                        'No posts yet. Tap + to make the first one.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: VColors.textSecondary),
+                      ),
+                    ),
+                  );
+                }
+                return Column(
+                  children: [for (final p in posts) _PostCard(post: p)],
+                );
+              },
+            ),
+          ],
+        ),
       ),
+    );
+  }
+}
+
+String _timeAgo(String iso) {
+  final t = DateTime.tryParse(iso)?.toLocal();
+  if (t == null) return '';
+  final d = DateTime.now().difference(t);
+  if (d.inMinutes < 1) return 'now';
+  if (d.inMinutes < 60) return '${d.inMinutes}m';
+  if (d.inHours < 24) return '${d.inHours}h';
+  return '${d.inDays}d';
+}
+
+class _PostCard extends StatelessWidget {
+  const _PostCard({required this.post});
+
+  final Map<String, dynamic> post;
+
+  @override
+  Widget build(BuildContext context) {
+    final profile = post['profiles'] as Map<String, dynamic>?;
+    final name = (profile?['display_name'] ?? profile?['username'] ?? 'V user')
+        .toString();
+    final body = (post['body'] ?? '').toString();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withAlpha(25),
+                ),
+                child: const Icon(Icons.person, color: Colors.white54),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(name,
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w600)),
+              ),
+              Text(_timeAgo((post['created_at'] ?? '').toString()),
+                  style: const TextStyle(color: VColors.textSecondary)),
+            ],
+          ),
+        ),
+        if (body.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Text(body, style: const TextStyle(fontSize: 16, height: 1.4)),
+          ),
+        Divider(height: 1, color: Colors.white.withAlpha(20)),
+      ],
     );
   }
 }
@@ -157,7 +281,6 @@ class _TopBar extends StatelessWidget {
 }
 
 /// Placeholder avatar with the green "online" dot.
-/// Later this shows the signed-in user's real profile picture.
 class _ProfileAvatar extends StatelessWidget {
   const _ProfileAvatar({required this.size});
 
@@ -214,7 +337,8 @@ class _StoriesRow extends StatelessWidget {
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white.withAlpha(200), width: 1.5),
+                  border: Border.all(
+                      color: Colors.white.withAlpha(200), width: 1.5),
                 ),
                 child: _ProfileAvatar(size: 72),
               ),
@@ -272,12 +396,8 @@ class _SkeletonPost extends StatelessWidget {
             ],
           ),
         ),
-        AspectRatio(
-          aspectRatio: 1,
-          child: Container(color: Colors.white.withAlpha(14)),
-        ),
         const Padding(
-          padding: EdgeInsets.fromLTRB(20, 16, 20, 24),
+          padding: EdgeInsets.fromLTRB(20, 4, 20, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
