@@ -6,6 +6,7 @@ import '../style.dart';
 import '../widgets/auth_options_card.dart';
 import '../widgets/v_background.dart';
 import '../widgets/v_logo.dart';
+import 'email_entry_screen.dart';
 import 'home_screen.dart';
 
 /// One screen, two looks:
@@ -39,7 +40,9 @@ class AuthLandingScreen extends StatelessWidget {
         width: w,
         onGoogle: () => _soon(context, 'Google sign-in is coming next'),
         onPhone: () => _soon(context, 'Phone sign-in is coming next'),
-        onEmail: () => _soon(context, 'Email sign-up is coming next'),
+        onEmail: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const EmailEntryScreen()),
+        ),
       ),
     );
 
