@@ -2,17 +2,19 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../style.dart';
-
 /// The glass card holding Google / Phone / Email.
+/// [width] is the screen width; every size inside scales from it, so the
+/// card keeps the same proportions as the design on any phone.
 class AuthOptionsCard extends StatelessWidget {
   const AuthOptionsCard({
     super.key,
+    required this.width,
     required this.onGoogle,
     required this.onPhone,
     required this.onEmail,
   });
 
+  final double width;
   final VoidCallback onGoogle;
   final VoidCallback onPhone;
   final VoidCallback onEmail;
@@ -22,25 +24,28 @@ class AuthOptionsCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white.withAlpha(10),
-        borderRadius: BorderRadius.circular(32),
+        borderRadius: BorderRadius.circular(width * 0.08),
         border: Border.all(color: Colors.white.withAlpha(30)),
       ),
       child: Column(
         children: [
           _OptionRow(
-            icon: const GoogleG(size: 28),
+            width: width,
+            icon: GoogleG(size: width * 0.06),
             label: 'Continue with Google',
             onTap: onGoogle,
           ),
-          const _RowDivider(),
+          _RowDivider(width: width),
           _OptionRow(
-            icon: const Icon(Icons.phone, size: 26),
+            width: width,
+            icon: Icon(Icons.phone, size: width * 0.058),
             label: 'Continue with Phone',
             onTap: onPhone,
           ),
-          const _RowDivider(),
+          _RowDivider(width: width),
           _OptionRow(
-            icon: const Icon(Icons.mail, size: 26),
+            width: width,
+            icon: Icon(Icons.mail, size: width * 0.058),
             label: 'Continue with Email',
             onTap: onEmail,
           ),
@@ -51,12 +56,14 @@ class AuthOptionsCard extends StatelessWidget {
 }
 
 class _RowDivider extends StatelessWidget {
-  const _RowDivider();
+  const _RowDivider({required this.width});
+
+  final double width;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
+      padding: EdgeInsets.symmetric(horizontal: width * 0.074),
       child: Divider(height: 1, color: Colors.white.withAlpha(20)),
     );
   }
@@ -64,11 +71,13 @@ class _RowDivider extends StatelessWidget {
 
 class _OptionRow extends StatelessWidget {
   const _OptionRow({
+    required this.width,
     required this.icon,
     required this.label,
     required this.onTap,
   });
 
+  final double width;
   final Widget icon;
   final String label;
   final VoidCallback onTap;
@@ -77,20 +86,26 @@ class _OptionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(32),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-        child: Row(
-          children: [
-            SizedBox(width: 36, child: Center(child: icon)),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(left: 24),
-                child: Text(label, style: const TextStyle(fontSize: 18)),
+      borderRadius: BorderRadius.circular(width * 0.08),
+      child: SizedBox(
+        height: width * 0.157,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: width * 0.074),
+          child: Row(
+            children: [
+              SizedBox(width: width * 0.06, child: Center(child: icon)),
+              SizedBox(width: width * 0.075),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: width * 0.036),
+                ),
               ),
-            ),
-            const Icon(Icons.chevron_right, color: Colors.white),
-          ],
+              Icon(Icons.chevron_right, color: Colors.white, size: width * 0.06),
+            ],
+          ),
         ),
       ),
     );

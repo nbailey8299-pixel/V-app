@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../style.dart';
@@ -9,6 +11,9 @@ import 'home_screen.dart';
 /// One screen, two looks:
 ///  - isSignup = false -> Login landing (logo centred)
 ///  - isSignup = true  -> "Create Account"
+///
+/// Positions and sizes are fractions of the screen, measured from the
+/// design pictures, so the layout matches on any phone.
 class AuthLandingScreen extends StatelessWidget {
   const AuthLandingScreen({super.key, this.isSignup = false});
 
@@ -24,105 +29,150 @@ class AuthLandingScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final card = AuthOptionsCard(
-      onGoogle: () => _soon(context, 'Google sign-in is coming next'),
-      onPhone: () => _soon(context, 'Phone sign-in is coming next'),
-      onEmail: () => _soon(context, 'Email sign-up is coming next'),
+    final size = MediaQuery.of(context).size;
+    final w = math.min(size.width, 520.0);
+    final h = size.height;
+
+    final card = SizedBox(
+      width: w * 0.824,
+      child: AuthOptionsCard(
+        width: w,
+        onGoogle: () => _soon(context, 'Google sign-in is coming next'),
+        onPhone: () => _soon(context, 'Phone sign-in is coming next'),
+        onEmail: () => _soon(context, 'Email sign-up is coming next'),
+      ),
     );
 
     return Scaffold(
       body: VBackground(
-        child: SafeArea(
-          child: isSignup
-              ? _buildSignup(context, card)
-              : _buildLogin(context, card),
-        ),
+        child: isSignup
+            ? _buildSignup(context, w, h, card)
+            : _buildLogin(context, w, h, card),
       ),
     );
   }
 
-  Widget _buildLogin(BuildContext context, Widget card) {
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // TEMPORARY preview shortcut: long-press the V to open Home.
-            // Removed once real sign-in works.
-            GestureDetector(
-              onLongPress: () => Navigator.of(context).push(
-                fadeRoute(const HomeScreen()),
-              ),
-              child: const VLogo(width: 120),
+  Widget _buildLogin(BuildContext context, double w, double h, Widget card) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // TEMPORARY preview shortcut: long-press the V to open Home.
+        // Removed once real sign-in works.
+        _centered(
+          h * 0.244,
+          GestureDetector(
+            onLongPress: () => Navigator.of(context).push(
+              fadeRoute(const HomeScreen()),
             ),
-            const SizedBox(height: 72),
-            card,
-            const SizedBox(height: 32),
-            const _OrDivider(),
-            const SizedBox(height: 28),
-            _SwitchLink(
-              prompt: "Don't have an account?",
-              action: 'Sign up',
-              onTap: () => Navigator.of(context).push(
-                fadeRoute(const AuthLandingScreen(isSignup: true)),
-              ),
-            ),
-          ],
+            child: VLogo(width: w * 0.141),
+          ),
         ),
-      ),
+        _centered(h * 0.409, card),
+        _centered(
+          h * 0.667,
+          SizedBox(width: w * 0.824, child: _OrDivider(w: w)),
+        ),
+        _centered(
+          h * 0.72,
+          _SwitchLink(
+            w: w,
+            prompt: "Don't have an account?",
+            action: 'Sign up',
+            onTap: () => Navigator.of(context).push(
+              fadeRoute(const AuthLandingScreen(isSignup: true)),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _buildSignup(BuildContext context, Widget card) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(32, 24, 32, 32),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _BackButton(onTap: () => Navigator.of(context).pop()),
-          const SizedBox(height: 24),
-          const Center(child: VLogo(width: 100)),
-          const SizedBox(height: 56),
-          const Text.rich(
-            TextSpan(
-              style: TextStyle(fontSize: 38, fontWeight: FontWeight.w500),
-              children: [
-                TextSpan(text: 'Create ', style: TextStyle(color: Colors.white)),
-                TextSpan(text: 'Account', style: TextStyle(color: VColors.accent)),
-              ],
-            ),
+  Widget _buildSignup(BuildContext context, double w, double h, Widget card) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Positioned(
+          top: h * 0.045,
+          left: w * 0.049,
+          child: _BackButton(
+            size: w * 0.088,
+            onTap: () => Navigator.of(context).pop(),
           ),
-          const SizedBox(height: 12),
-          const Text(
-            'Join the community and be part of something bigger.',
-            style: TextStyle(
-              color: VColors.textSecondary,
-              fontSize: 18,
-              height: 1.4,
-            ),
+        ),
+        _centered(h * 0.196, VLogo(width: w * 0.122)),
+        Positioned(
+          top: h * 0.313,
+          left: w * 0.102,
+          right: w * 0.05,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text.rich(
+                TextSpan(
+                  style: TextStyle(
+                    fontSize: w * 0.085,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  children: const [
+                    TextSpan(
+                      text: 'Create ',
+                      style: TextStyle(color: Colors.white),
+                    ),
+                    TextSpan(
+                      text: 'Account',
+                      style: TextStyle(color: VColors.accent),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(height: w * 0.03),
+              SizedBox(
+                width: w * 0.62,
+                child: Text(
+                  'Join the community and be part of something bigger.',
+                  style: TextStyle(
+                    color: VColors.textSecondary,
+                    fontSize: w * 0.036,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 40),
-          card,
-          const SizedBox(height: 32),
-          const _OrDivider(),
-          const SizedBox(height: 28),
-          Center(
-            child: _SwitchLink(
-              prompt: 'Already have an account?',
-              action: 'Log in',
-              onTap: () => Navigator.of(context).pop(),
-            ),
+        ),
+        _centered(h * 0.464, card),
+        _centered(
+          h * 0.715,
+          SizedBox(width: w * 0.824, child: _OrDivider(w: w)),
+        ),
+        _centered(
+          h * 0.752,
+          _SwitchLink(
+            w: w,
+            prompt: 'Already have an account?',
+            action: 'Log in',
+            onTap: () => Navigator.of(context).pop(),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
-class _BackButton extends StatelessWidget {
-  const _BackButton({required this.onTap});
+/// Places [child] horizontally centred, [top] pixels from the top.
+Widget _centered(double top, Widget child) {
+  return Positioned(
+    top: top,
+    left: 0,
+    right: 0,
+    child: Center(child: child),
+  );
+}
 
+class _BackButton extends StatelessWidget {
+  const _BackButton({required this.size, required this.onTap});
+
+  final double size;
   final VoidCallback onTap;
 
   @override
@@ -131,31 +181,38 @@ class _BackButton extends StatelessWidget {
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        width: 44,
-        height: 44,
+        width: size,
+        height: size,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: Colors.black.withAlpha(120),
+          color: Colors.white.withAlpha(12),
           border: Border.all(color: Colors.white.withAlpha(40)),
         ),
-        child: const Icon(Icons.chevron_left, color: Colors.white),
+        child: Icon(Icons.chevron_left, color: Colors.white, size: size * 0.7),
       ),
     );
   }
 }
 
 class _OrDivider extends StatelessWidget {
-  const _OrDivider();
+  const _OrDivider({required this.w});
+
+  final double w;
 
   @override
   Widget build(BuildContext context) {
-    final line = Expanded(child: Divider(height: 1, color: Colors.white.withAlpha(35)));
+    final line = Expanded(
+      child: Divider(height: 1, color: Colors.white.withAlpha(35)),
+    );
     return Row(
       children: [
         line,
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 16),
-          child: Text('or', style: TextStyle(color: VColors.textSecondary, fontSize: 16)),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: w * 0.04),
+          child: Text(
+            'or',
+            style: TextStyle(color: VColors.textSecondary, fontSize: w * 0.036),
+          ),
         ),
         line,
       ],
@@ -165,11 +222,13 @@ class _OrDivider extends StatelessWidget {
 
 class _SwitchLink extends StatelessWidget {
   const _SwitchLink({
+    required this.w,
     required this.prompt,
     required this.action,
     required this.onTap,
   });
 
+  final double w;
   final String prompt;
   final String action;
   final VoidCallback onTap;
@@ -181,16 +240,16 @@ class _SwitchLink extends StatelessWidget {
       children: [
         Text(
           '$prompt ',
-          style: const TextStyle(color: VColors.textSecondary, fontSize: 16),
+          style: TextStyle(color: VColors.textSecondary, fontSize: w * 0.036),
         ),
         GestureDetector(
           onTap: onTap,
           behavior: HitTestBehavior.opaque,
           child: Text(
             action,
-            style: const TextStyle(
+            style: TextStyle(
               color: VColors.accent,
-              fontSize: 16,
+              fontSize: w * 0.036,
               fontWeight: FontWeight.w500,
             ),
           ),
