@@ -69,7 +69,7 @@ class _EmailVerifyScreenState extends State<EmailVerifyScreen> {
       );
       if (!mounted) return;
       Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const SetPasswordScreen()),
+        MaterialPageRoute(builder: (_) => SetPasswordScreen(email: widget.email)),
       );
     } on AuthException {
       if (mounted) showAuthError(context, 'Wrong or expired code.');

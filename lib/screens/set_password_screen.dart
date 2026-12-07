@@ -5,7 +5,9 @@ import '../widgets/auth_kit.dart';
 import 'home_screen.dart';
 
 class SetPasswordScreen extends StatefulWidget {
-  const SetPasswordScreen({super.key});
+  const SetPasswordScreen({super.key, required this.email});
+
+  final String email;
 
   @override
   State<SetPasswordScreen> createState() => _SetPasswordScreenState();
@@ -33,16 +35,28 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
   Future<void> _continue() async {
     setState(() => _loading = true);
     try {
-      await Supabase.instance.client.auth
-          .updateUser(UserAttributes(password: _pw.text));
+      final res = await Supabase.instance.client.auth
+          .signUp(email: widget.email, password: _pw.text);
       if (!mounted) return;
-      // Account is ready: go to Home and clear the login screens behind it.
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const HomeScreen()),
-        (route) => false,
-      );
+      if (res.session != null) {
+        // Account created and signed in: go to Home, clear login screens.
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const HomeScreen()),
+          (route) => false,
+        );
+      } else {
+        showAuthError(context,
+            'Email confirmation is still ON in Supabase. Turn off "Confirm email".');
+      }
     } on AuthException catch (e) {
-      if (mounted) showAuthError(context, e.message);
+      if (!mounted) return;
+      final m = e.message.toLowerCase();
+      showAuthError(
+        context,
+        m.contains('already')
+            ? 'This email already has an account. Log in instead.'
+            : e.message,
+      );
     } catch (_) {
       if (mounted) showAuthError(context, 'Something went wrong. Try again.');
     } finally {
