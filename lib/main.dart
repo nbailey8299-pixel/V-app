@@ -7,10 +7,14 @@ import 'style.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Supabase.initialize(
-    url: Config.supabaseUrl,
-    anonKey: Config.supabaseAnonKey,
-  );
+  try {
+    await Supabase.initialize(
+      url: Config.supabaseUrl,
+      anonKey: Config.supabaseAnonKey,
+    ).timeout(const Duration(seconds: 8));
+  } catch (e) {
+    debugPrint('Supabase init failed: $e');
+  }
   runApp(const VApp());
 }
 
