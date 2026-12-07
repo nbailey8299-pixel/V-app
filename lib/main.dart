@@ -2,24 +2,31 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'config.dart';
+import 'screens/home_screen.dart';
 import 'screens/splash_screen.dart';
 import 'style.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  var signedIn = false;
   try {
     await Supabase.initialize(
       url: Config.supabaseUrl,
       anonKey: Config.supabaseAnonKey,
     ).timeout(const Duration(seconds: 8));
+    // Supabase keeps the session on the device, so this is true if the
+    // person logged in before and did not log out.
+    signedIn = Supabase.instance.client.auth.currentSession != null;
   } catch (e) {
     debugPrint('Supabase init failed: $e');
   }
-  runApp(const VApp());
+  runApp(VApp(signedIn: signedIn));
 }
 
 class VApp extends StatelessWidget {
-  const VApp({super.key});
+  const VApp({super.key, this.signedIn = false});
+
+  final bool signedIn;
 
   @override
   Widget build(BuildContext context) {
@@ -27,7 +34,7 @@ class VApp extends StatelessWidget {
       title: 'V',
       debugShowCheckedModeBanner: false,
       theme: buildVTheme(),
-      home: const SplashScreen(),
+      home: signedIn ? const HomeScreen() : const SplashScreen(),
     );
   }
 }

@@ -8,6 +8,7 @@ import '../widgets/v_background.dart';
 import '../widgets/v_logo.dart';
 import 'email_entry_screen.dart';
 import 'home_screen.dart';
+import 'login_screen.dart';
 
 /// One screen, two looks:
 ///  - isSignup = false -> Login landing (logo centred)
@@ -41,7 +42,10 @@ class AuthLandingScreen extends StatelessWidget {
         onGoogle: () => _soon(context, 'Google sign-in is coming next'),
         onPhone: () => _soon(context, 'Phone sign-in is coming next'),
         onEmail: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const EmailEntryScreen()),
+          MaterialPageRoute(
+            builder: (_) =>
+                isSignup ? const EmailEntryScreen() : const LoginScreen(),
+          ),
         ),
       ),
     );
