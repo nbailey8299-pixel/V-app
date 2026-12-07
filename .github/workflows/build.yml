@@ -16,6 +16,7 @@ jobs:
           channel: stable
           cache: true
 
+      # Platform folders are generated in the cloud, so the repo stays small.
       - name: Generate web platform files
         run: flutter create . --platforms=web --project-name v_app
 
@@ -23,7 +24,12 @@ jobs:
 
       - run: flutter build web --release
 
+      # Each build gets its own name (v-web-5, v-web-6, ...) so an old
+      # download can never be mistaken for a new one.
+      # compression-level 0 stores files uncompressed, which avoids the
+      # "invalid compressed data" errors when unzipping in Termux.
       - uses: actions/upload-artifact@v4
         with:
-          name: v-web
+          name: v-web-${{ github.run_number }}
           path: build/web
+          compression-level: 0
