@@ -1,9 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../style.dart';
-import '../widgets/v_logo.dart';
+import '../widgets/auth_kit.dart' show VMark;
 import 'create_post_screen.dart';
+
+const _grey = Color(0xFF8A8A8A);
+const _dark = Color(0xFF111111);
+
+void _toast(BuildContext context, String msg) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: const Color(0xFF1A1A1A),
+      duration: const Duration(seconds: 2),
+    ));
+}
 
 /// Main shell: the feed plus the bottom navigation.
 class HomeScreen extends StatefulWidget {
@@ -14,7 +26,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  // 0 = Home, 1 = Comms, 2 = Search, 3 = Trade. Plus is an action, not a tab.
+  // 0 = Home, 1 = Comms, 2 = Search. Plus is an action. Trade is locked.
   int _index = 0;
   int _refresh = 0; // bump to reload the feed
 
@@ -30,23 +42,29 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Widget _nav(IconData icon, VoidCallback onTap, {bool on = false}) {
+    return IconButton(
+      onPressed: onTap,
+      iconSize: 29,
+      color: on ? Colors.white : const Color(0xFFB5B5B5),
+      icon: Icon(icon),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.black,
       body: IndexedStack(
         index: _index,
         children: [
           _HomeFeed(key: ValueKey(_refresh)),
           const _ComingSoon(title: 'Comms', icon: Icons.chat_bubble_outline),
           const _ComingSoon(title: 'Search', icon: Icons.search),
-          const _ComingSoon(title: 'Trade', icon: Icons.storefront_outlined),
         ],
       ),
       bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          color: VColors.background,
-          border: Border(top: BorderSide(color: Colors.white.withAlpha(20))),
-        ),
+        color: Colors.black,
         child: SafeArea(
           top: false,
           child: SizedBox(
@@ -54,36 +72,17 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _NavButton(
-                  icon: Icons.home_outlined,
-                  tooltip: 'Home',
-                  selected: _index == 0,
-                  onTap: () => setState(() => _index = 0),
-                ),
-                _NavButton(
-                  icon: Icons.chat_bubble_outline,
-                  tooltip: 'Comms',
-                  selected: _index == 1,
-                  onTap: () => setState(() => _index = 1),
-                ),
-                _NavButton(
-                  icon: Icons.search,
-                  tooltip: 'Search',
-                  selected: _index == 2,
-                  onTap: () => setState(() => _index = 2),
-                ),
-                _NavButton(
-                  icon: Icons.add,
-                  tooltip: 'Create post',
-                  size: 36,
-                  onTap: _onPlus,
-                ),
-                _NavButton(
-                  icon: Icons.storefront_outlined,
-                  tooltip: 'Trade',
-                  selected: _index == 3,
-                  onTap: () => setState(() => _index = 3),
-                ),
+                _nav(_index == 0 ? Icons.home_filled : Icons.home_outlined,
+                    () => setState(() => _index = 0),
+                    on: _index == 0),
+                _nav(Icons.chat_bubble_outline,
+                    () => setState(() => _index = 1),
+                    on: _index == 1),
+                _nav(Icons.search, () => setState(() => _index = 2),
+                    on: _index == 2),
+                _nav(Icons.add_box_outlined, _onPlus),
+                _nav(Icons.repeat,
+                    () => _toast(context, 'Trade unlocks when V reaches 3,000 users')),
               ],
             ),
           ),
@@ -93,33 +92,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class _NavButton extends StatelessWidget {
-  const _NavButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.selected = false,
-    this.size = 28,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final bool selected;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      onPressed: onTap,
-      tooltip: tooltip,
-      iconSize: size,
-      color: selected ? VColors.accent : Colors.white,
-      icon: Icon(icon),
-    );
-  }
-}
-
+// ---------------------------------------------------------------------------
+// Feed
+// ---------------------------------------------------------------------------
 class _HomeFeed extends StatefulWidget {
   const _HomeFeed({super.key});
 
@@ -128,20 +103,62 @@ class _HomeFeed extends StatefulWidget {
 }
 
 class _HomeFeedState extends State<_HomeFeed> {
-  late Future<List<Map<String, dynamic>>> _future = _load();
+  final _sb = Supabase.instance.client;
+  late Future<List<Map<String, dynamic>>> _posts = _loadPosts();
+  late Future<List<Map<String, dynamic>>> _statuses = _loadStatuses();
+  late Future<Map<String, dynamic>?> _me = _loadMe();
 
-  Future<List<Map<String, dynamic>>> _load() async {
-    final rows = await Supabase.instance.client
+  Future<List<Map<String, dynamic>>> _loadPosts() async {
+    final rows = await _sb
         .from('posts')
-        .select('id, body, created_at, profiles(username, display_name)')
+        .select(
+            'id, author_id, body, image_urls, image_ratios, created_at, profiles(username, display_name, avatar_url, is_verified)')
         .order('created_at', ascending: false)
         .limit(30);
     return List<Map<String, dynamic>>.from(rows);
   }
 
+  Future<List<Map<String, dynamic>>> _loadStatuses() async {
+    try {
+      final rows = await _sb
+          .from('statuses')
+          .select('author_id, created_at, profiles(username, display_name, avatar_url)')
+          .order('created_at', ascending: false)
+          .limit(30);
+      final seen = <String>{};
+      final out = <Map<String, dynamic>>[];
+      for (final r in rows) {
+        if (seen.add(r['author_id'].toString())) {
+          out.add(Map<String, dynamic>.from(r));
+        }
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<Map<String, dynamic>?> _loadMe() async {
+    try {
+      return await _sb
+          .from('profiles')
+          .select('avatar_url, display_name, username')
+          .eq('id', _sb.auth.currentUser!.id)
+          .maybeSingle();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _reload() async {
-    setState(() => _future = _load());
-    await _future;
+    setState(() {
+      _posts = _loadPosts();
+      _statuses = _loadStatuses();
+      _me = _loadMe();
+    });
+    try {
+      await _posts;
+    } catch (_) {}
   }
 
   @override
@@ -149,22 +166,36 @@ class _HomeFeedState extends State<_HomeFeed> {
     return SafeArea(
       bottom: false,
       child: RefreshIndicator(
+        color: Colors.black,
+        backgroundColor: Colors.white,
         onRefresh: _reload,
         child: ListView(
           padding: EdgeInsets.zero,
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
-            const _TopBar(),
-            const _StoriesRow(),
-            const SizedBox(height: 12),
+            FutureBuilder<Map<String, dynamic>?>(
+              future: _me,
+              builder: (context, snap) => Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                child: Row(children: [
+                  const VMark(width: 38),
+                  const Spacer(),
+                  _Avatar(url: snap.data?['avatar_url']?.toString(), size: 40),
+                ]),
+              ),
+            ),
+            _StatusRow(statuses: _statuses),
+            const SizedBox(height: 14),
             FutureBuilder<List<Map<String, dynamic>>>(
-              future: _future,
+              future: _posts,
               builder: (context, snap) {
                 if (snap.connectionState != ConnectionState.done) {
-                  return const Column(children: [
-                    _SkeletonPost(),
-                    _SkeletonPost(),
-                  ]);
+                  return const Padding(
+                    padding: EdgeInsets.all(40),
+                    child: Center(
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white)),
+                  );
                 }
                 if (snap.hasError) {
                   return const Padding(
@@ -173,7 +204,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                       child: Text(
                         'Could not load posts. Pull down to try again.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: VColors.textSecondary),
+                        style: TextStyle(color: _grey),
                       ),
                     ),
                   );
@@ -186,16 +217,23 @@ class _HomeFeedState extends State<_HomeFeed> {
                       child: Text(
                         'No posts yet. Tap + to make the first one.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: VColors.textSecondary),
+                        style: TextStyle(color: _grey),
                       ),
                     ),
                   );
                 }
-                return Column(
-                  children: [for (final p in posts) _PostCard(post: p)],
-                );
+                return Column(children: [
+                  for (final p in posts)
+                    _PostCard(
+                      key: ValueKey(p['id']),
+                      post: p,
+                      mine: p['author_id'] == _sb.auth.currentUser?.id,
+                      onChanged: _reload,
+                    ),
+                ]);
               },
             ),
+            const SizedBox(height: 30),
           ],
         ),
       ),
@@ -203,211 +241,334 @@ class _HomeFeedState extends State<_HomeFeed> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Status row (viewing and creating statuses comes later)
+// ---------------------------------------------------------------------------
+class _StatusRow extends StatelessWidget {
+  const _StatusRow({required this.statuses});
+
+  final Future<List<Map<String, dynamic>>> statuses;
+
+  Widget _item(BuildContext context, Widget circle, String label) {
+    return GestureDetector(
+      onTap: () => _toast(context, 'Status is coming soon'),
+      child: Padding(
+        padding: const EdgeInsets.only(right: 14),
+        child: SizedBox(
+          width: 74,
+          child: Column(children: [
+            circle,
+            const SizedBox(height: 8),
+            Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 12.5)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 112,
+      child: FutureBuilder<List<Map<String, dynamic>>>(
+        future: statuses,
+        builder: (context, snap) {
+          final list = snap.data ?? [];
+          return ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.only(left: 16),
+            children: [
+              _item(
+                context,
+                Container(
+                  width: 70,
+                  height: 70,
+                  decoration: const BoxDecoration(
+                      color: _dark, shape: BoxShape.circle),
+                  child: const Icon(Icons.add, color: Colors.white, size: 30),
+                ),
+                'Your Status',
+              ),
+              for (final s in list)
+                _item(
+                  context,
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                    child: _Avatar(
+                      url: (s['profiles'] as Map?)?['avatar_url']?.toString(),
+                      size: 64,
+                    ),
+                  ),
+                  ((s['profiles'] as Map?)?['display_name'] ??
+                          (s['profiles'] as Map?)?['username'] ??
+                          'V user')
+                      .toString(),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// One post: header, text, photos (each keeps its own shape), action icons
+// ---------------------------------------------------------------------------
 String _timeAgo(String iso) {
   final t = DateTime.tryParse(iso)?.toLocal();
   if (t == null) return '';
   final d = DateTime.now().difference(t);
   if (d.inMinutes < 1) return 'now';
-  if (d.inMinutes < 60) return '${d.inMinutes}m';
-  if (d.inHours < 24) return '${d.inHours}h';
-  return '${d.inDays}d';
+  if (d.inMinutes < 60) return '${d.inMinutes}m ago';
+  if (d.inHours < 24) return '${d.inHours}h ago';
+  return '${d.inDays}d ago';
 }
 
 class _PostCard extends StatelessWidget {
-  const _PostCard({required this.post});
+  const _PostCard({
+    super.key,
+    required this.post,
+    required this.mine,
+    required this.onChanged,
+  });
 
   final Map<String, dynamic> post;
+  final bool mine;
+  final Future<void> Function() onChanged;
+
+  Future<void> _menu(BuildContext context) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (mine)
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.white),
+              title: const Text('Delete post',
+                  style: TextStyle(color: Colors.white)),
+              onTap: () async {
+                Navigator.of(sheet).pop();
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (d) => AlertDialog(
+                    backgroundColor: const Color(0xFF111111),
+                    title: const Text('Delete this post?',
+                        style: TextStyle(color: Colors.white)),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(d).pop(false),
+                        child: const Text('Cancel'),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.of(d).pop(true),
+                        child: const Text('Delete'),
+                      ),
+                    ],
+                  ),
+                );
+                if (ok == true) {
+                  try {
+                    await Supabase.instance.client
+                        .from('posts')
+                        .delete()
+                        .eq('id', post['id']);
+                    await onChanged();
+                  } catch (_) {
+                    if (context.mounted) {
+                      _toast(context, 'Could not delete the post.');
+                    }
+                  }
+                }
+              },
+            )
+          else
+            ListTile(
+              leading: const Icon(Icons.flag_outlined, color: Colors.white),
+              title:
+                  const Text('Report', style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                _toast(context, 'Reporting is coming soon');
+              },
+            ),
+        ]),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final profile = post['profiles'] as Map<String, dynamic>?;
+    final profile = post['profiles'] as Map?;
     final name = (profile?['display_name'] ?? profile?['username'] ?? 'V user')
         .toString();
+    final verified = profile?['is_verified'] == true;
     final body = (post['body'] ?? '').toString();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
+    final urls = List<String>.from(post['image_urls'] ?? const []);
+    final ratios = [
+      for (final r in (post['image_ratios'] as List? ?? const []))
+        (r as num).toDouble(),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 22),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withAlpha(25),
-                ),
-                child: const Icon(Icons.person, color: Colors.white54),
+          padding: const EdgeInsets.fromLTRB(16, 0, 4, 10),
+          child: Row(children: [
+            _Avatar(url: profile?['avatar_url']?.toString(), size: 46),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Flexible(
+                      child: Text(name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600)),
+                    ),
+                    if (verified) ...[
+                      const SizedBox(width: 6),
+                      const Icon(Icons.verified, size: 17, color: Colors.white),
+                    ],
+                  ]),
+                  Text(_timeAgo((post['created_at'] ?? '').toString()),
+                      style: const TextStyle(color: _grey, fontSize: 13)),
+                ],
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(name,
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w600)),
-              ),
-              Text(_timeAgo((post['created_at'] ?? '').toString()),
-                  style: const TextStyle(color: VColors.textSecondary)),
-            ],
-          ),
+            ),
+            IconButton(
+              onPressed: () => _menu(context),
+              icon: const Icon(Icons.more_vert, color: Colors.white),
+            ),
+          ]),
         ),
         if (body.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-            child: Text(body, style: const TextStyle(fontSize: 16, height: 1.4)),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Text(body,
+                style: const TextStyle(
+                    color: Colors.white, fontSize: 17, height: 1.35)),
           ),
-        Divider(height: 1, color: Colors.white.withAlpha(20)),
-      ],
+        _PostMedia(urls: urls, ratios: ratios),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+          child: Row(children: [
+            for (final icon in const [
+              Icons.favorite_border,
+              Icons.chat_bubble_outline,
+              Icons.repeat,
+              Icons.send_outlined,
+            ])
+              IconButton(
+                onPressed: () => _toast(context, 'Coming soon'),
+                icon: Icon(icon, color: Colors.white, size: 27),
+              ),
+          ]),
+        ),
+      ]),
     );
   }
 }
 
-class _TopBar extends StatelessWidget {
-  const _TopBar();
+/// Edge to edge, no frame. One photo keeps its own shape (tall or wide,
+/// within limits). 2 to 4 photos use a tidy grid.
+class _PostMedia extends StatelessWidget {
+  const _PostMedia({required this.urls, required this.ratios});
+
+  final List<String> urls;
+  final List<double> ratios;
+
+  double _r(int i) {
+    final v = i < ratios.length ? ratios[i] : 1.0;
+    return v.clamp(0.6, 1.9).toDouble();
+  }
+
+  Widget _img(int i, double ratio) =>
+      AspectRatio(aspectRatio: ratio, child: _NetImg(urls[i]));
+
+  Widget _row(int a, int b) => Row(children: [
+        Expanded(child: _img(a, 1)),
+        const SizedBox(width: 2),
+        Expanded(child: _img(b, 1)),
+      ]);
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-      child: Row(
-        children: [
-          const SizedBox(width: 44),
-          const Expanded(child: Center(child: VLogo(width: 40))),
-          _ProfileAvatar(size: 44),
-        ],
+    switch (urls.length) {
+      case 0:
+        return const SizedBox.shrink();
+      case 1:
+        return _img(0, _r(0));
+      case 2:
+        return _row(0, 1);
+      case 3:
+        return Column(children: [
+          _img(0, _r(0)),
+          const SizedBox(height: 2),
+          _row(1, 2),
+        ]);
+      default:
+        return Column(children: [
+          _row(0, 1),
+          const SizedBox(height: 2),
+          _row(2, 3),
+        ]);
+    }
+  }
+}
+
+class _NetImg extends StatelessWidget {
+  const _NetImg(this.url);
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    return Image.network(
+      url,
+      fit: BoxFit.cover,
+      loadingBuilder: (context, child, progress) =>
+          progress == null ? child : Container(color: _dark),
+      errorBuilder: (context, error, stack) => Container(
+        color: _dark,
+        child: const Icon(Icons.broken_image_outlined, color: _grey),
       ),
     );
   }
 }
 
-/// Placeholder avatar with the green "online" dot.
-class _ProfileAvatar extends StatelessWidget {
-  const _ProfileAvatar({required this.size});
-
+class _Avatar extends StatelessWidget {
+  const _Avatar({required this.url, required this.size});
+  final String? url;
   final double size;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.white.withAlpha(25),
-            ),
-            child: Icon(Icons.person, color: Colors.white54, size: size * 0.55),
-          ),
-          Positioned(
-            right: 0,
-            bottom: 0,
-            child: Container(
-              width: size * 0.28,
-              height: size * 0.28,
-              decoration: BoxDecoration(
-                color: const Color(0xFF22C55E),
-                shape: BoxShape.circle,
-                border: Border.all(color: VColors.background, width: 2),
-              ),
-            ),
-          ),
-        ],
+    final has = url != null && url!.isNotEmpty;
+    return ClipOval(
+      child: Container(
+        width: size,
+        height: size,
+        color: const Color(0xFF1C1C1C),
+        child: has
+            ? Image.network(url!,
+                fit: BoxFit.cover,
+                errorBuilder: (c, e, s) =>
+                    Icon(Icons.person, color: _grey, size: size * 0.55))
+            : Icon(Icons.person, color: _grey, size: size * 0.55),
       ),
-    );
-  }
-}
-
-class _StoriesRow extends StatelessWidget {
-  const _StoriesRow();
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-      child: Row(
-        children: [
-          Column(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                      color: Colors.white.withAlpha(200), width: 1.5),
-                ),
-                child: _ProfileAvatar(size: 72),
-              ),
-              const SizedBox(height: 8),
-              const Text('Your story', style: TextStyle(fontSize: 13)),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Bar extends StatelessWidget {
-  const _Bar({required this.width});
-
-  final double width;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: width,
-      height: 12,
-      decoration: BoxDecoration(
-        color: Colors.white.withAlpha(22),
-        borderRadius: BorderRadius.circular(6),
-      ),
-    );
-  }
-}
-
-/// Grey placeholder shown while posts load.
-class _SkeletonPost extends StatelessWidget {
-  const _SkeletonPost();
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withAlpha(22),
-                ),
-              ),
-              const SizedBox(width: 12),
-              const _Bar(width: 160),
-            ],
-          ),
-        ),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(20, 4, 20, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _Bar(width: 260),
-              SizedBox(height: 8),
-              _Bar(width: 180),
-            ],
-          ),
-        ),
-      ],
     );
   }
 }
@@ -421,19 +582,14 @@ class _ComingSoon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 48, color: VColors.textSecondary),
-          const SizedBox(height: 16),
-          Text(title, style: const TextStyle(fontSize: 20)),
-          const SizedBox(height: 6),
-          const Text(
-            'Coming soon',
-            style: TextStyle(color: VColors.textSecondary),
-          ),
-        ],
-      ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 48, color: _grey),
+        const SizedBox(height: 16),
+        Text(title,
+            style: const TextStyle(color: Colors.white, fontSize: 20)),
+        const SizedBox(height: 6),
+        const Text('Coming soon', style: TextStyle(color: _grey)),
+      ]),
     );
   }
 }
