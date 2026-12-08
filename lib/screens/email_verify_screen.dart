@@ -4,11 +4,21 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart';
+import 'sending_code_screen.dart';
 import 'set_password_screen.dart';
 
+/// Supabase email codes last 3000 seconds (set in the dashboard).
+const int kCodeSeconds = 3000;
+
 class EmailVerifyScreen extends StatefulWidget {
-  const EmailVerifyScreen({super.key, required this.email});
+  const EmailVerifyScreen({
+    super.key,
+    required this.email,
+    this.purpose = CodePurpose.signup,
+  });
+
   final String email;
+  final CodePurpose purpose;
 
   @override
   State<EmailVerifyScreen> createState() => _EmailVerifyScreenState();
@@ -17,7 +27,7 @@ class EmailVerifyScreen extends StatefulWidget {
 class _EmailVerifyScreenState extends State<EmailVerifyScreen> {
   String _code = '';
   bool _loading = false;
-  int _left = 60;
+  int _left = kCodeSeconds;
   Timer? _timer;
 
   @override
@@ -34,28 +44,34 @@ class _EmailVerifyScreenState extends State<EmailVerifyScreen> {
 
   void _startTimer() {
     _timer?.cancel();
-    setState(() => _left = 60);
+    setState(() => _left = kCodeSeconds);
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (_left <= 1) {
-        t.cancel();
-      }
-      if (mounted) setState(() => _left = _left - 1);
+      if (!mounted) return;
+      if (_left <= 1) t.cancel();
+      setState(() => _left = _left - 1);
     });
   }
 
-  String get _masked {
-    final parts = widget.email.split('@');
-    if (parts.length != 2 || parts[0].isEmpty) return widget.email;
-    return '${parts[0][0]}***@${parts[1]}';
+  String get _clock {
+    final m = (_left ~/ 60).toString();
+    final s = (_left % 60).toString().padLeft(2, '0');
+    return '$m:$s';
   }
 
   Future<void> _resend() async {
     try {
-      await Supabase.instance.client.auth
-          .signInWithOtp(email: widget.email, shouldCreateUser: true);
+      final auth = Supabase.instance.client.auth;
+      if (widget.purpose == CodePurpose.signup) {
+        await auth.signInWithOtp(email: widget.email, shouldCreateUser: true);
+      } else {
+        await auth.resetPasswordForEmail(widget.email);
+      }
       _startTimer();
+      if (mounted) showAuthError(context, 'A new code was sent.');
     } on AuthException catch (e) {
       if (mounted) showAuthError(context, e.message);
+    } catch (_) {
+      if (mounted) showAuthError(context, 'Could not send the code.');
     }
   }
 
@@ -65,12 +81,15 @@ class _EmailVerifyScreenState extends State<EmailVerifyScreen> {
       await Supabase.instance.client.auth.verifyOTP(
         email: widget.email,
         token: _code,
-        type: OtpType.email,
+        type: widget.purpose == CodePurpose.reset
+            ? OtpType.recovery
+            : OtpType.email,
       );
       if (!mounted) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => SetPasswordScreen(email: widget.email)),
-      );
+      Navigator.of(context).pushReplacement(MaterialPageRoute(
+        builder: (_) =>
+            SetPasswordScreen(reset: widget.purpose == CodePurpose.reset),
+      ));
     } on AuthException {
       if (mounted) showAuthError(context, 'Wrong or expired code.');
     } catch (_) {
@@ -82,50 +101,42 @@ class _EmailVerifyScreenState extends State<EmailVerifyScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final canResend = _left <= 0;
     return AuthScaffold(children: [
-      AuthTitle(
-        white: 'Verify Your',
-        teal: 'Email',
-        sub: "We've sent a 6-digit code to",
-        highlight: _masked,
+      const AuthTitle(
+        white: 'Check your email',
+        sub:
+            "We've sent a verification code to your email address. Enter the code below.",
       ),
-      const SizedBox(height: 36),
+      const SizedBox(height: 30),
       CodeBoxes(onChanged: (v) => setState(() => _code = v)),
-      const SizedBox(height: 28),
+      const SizedBox(height: 22),
       Center(
-        child: GestureDetector(
-          onTap: canResend ? _resend : null,
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.refresh, color: canResend ? kTeal : kMuted, size: 24),
-            const SizedBox(width: 12),
-            Text('Resend Code',
-                style: TextStyle(
-                    color: canResend ? kTeal : kMuted, fontSize: 16)),
-            if (!canResend) ...[
-              const SizedBox(width: 10),
-              Text('in ${_left}s',
-                  style: const TextStyle(color: kTeal, fontSize: 16)),
-            ],
-          ]),
-        ),
+        child: _left > 0
+            ? Text.rich(
+                TextSpan(children: [
+                  const TextSpan(
+                      text: 'Code expires in ',
+                      style: TextStyle(color: kMuted)),
+                  TextSpan(
+                      text: _clock, style: const TextStyle(color: Colors.white)),
+                ]),
+                style: const TextStyle(fontSize: 15),
+              )
+            : const Text('Code expired',
+                style: TextStyle(color: kMuted, fontSize: 15)),
       ),
-      const SizedBox(height: 56),
+      const SizedBox(height: 26),
       GlowButton(
-        label: 'Verify',
-        enabled: _code.length == 6,
+        label: 'Verify Code',
+        enabled: _code.length == 6 && _left > 0,
         loading: _loading,
         onTap: _verify,
       ),
       const SizedBox(height: 24),
-      Center(
-        child: GestureDetector(
-          onTap: () => Navigator.of(context).pop(),
-          child: const Text.rich(TextSpan(children: [
-            TextSpan(text: 'Wrong email?  ', style: TextStyle(color: kMuted)),
-            TextSpan(text: 'Go back', style: TextStyle(color: kTeal)),
-          ]), style: TextStyle(fontSize: 16)),
-        ),
+      SwitchLink(
+        prompt: "Didn't receive the code?",
+        action: 'Resend Code',
+        onTap: _resend,
       ),
     ]);
   }

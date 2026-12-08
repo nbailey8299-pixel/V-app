@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart';
+import 'email_entry_screen.dart';
+import 'forgot_password_screen.dart';
 import 'home_screen.dart';
 
-/// Log in for people who already have an account (email + password).
+/// Log in with email + password.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -16,6 +18,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _loading = false;
+  bool _remember = false;
 
   static final _valid = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
   bool get _ok =>
@@ -57,12 +60,8 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return AuthScaffold(children: [
-      const AuthTitle(
-        white: 'Welcome',
-        teal: 'Back',
-        sub: 'Log in to continue.',
-      ),
-      const SizedBox(height: 32),
+      const AuthTitle(white: 'Welcome back', sub: 'Login to continue to V'),
+      const SizedBox(height: 28),
       AuthField(
         hint: 'Email address',
         icon: Icons.mail_outline,
@@ -70,7 +69,7 @@ class _LoginScreenState extends State<LoginScreen> {
         keyboardType: TextInputType.emailAddress,
         onChanged: (_) => setState(() {}),
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: 14),
       AuthField(
         hint: 'Password',
         icon: Icons.lock_outline,
@@ -78,12 +77,61 @@ class _LoginScreenState extends State<LoginScreen> {
         obscure: true,
         onChanged: (_) => setState(() {}),
       ),
-      const SizedBox(height: 40),
+      const SizedBox(height: 14),
+      Row(children: [
+        GestureDetector(
+          onTap: () => setState(() => _remember = !_remember),
+          behavior: HitTestBehavior.opaque,
+          child: Row(children: [
+            Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: _remember ? Colors.white : Colors.transparent,
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(color: const Color(0xFF8A8A8A), width: 1.5),
+              ),
+              child: _remember
+                  ? const Icon(Icons.check, size: 16, color: Colors.black)
+                  : null,
+            ),
+            const SizedBox(width: 10),
+            const Text('Remember me',
+                style: TextStyle(color: kMuted, fontSize: 14)),
+          ]),
+        ),
+        const Spacer(),
+        GestureDetector(
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
+          ),
+          behavior: HitTestBehavior.opaque,
+          child: const Text('Forgot password?',
+              style: TextStyle(color: Colors.white, fontSize: 14)),
+        ),
+      ]),
+      const SizedBox(height: 22),
       GlowButton(
-        label: 'Log in',
+        label: 'Login',
         enabled: _ok,
         loading: _loading,
         onTap: _login,
+      ),
+      const SizedBox(height: 22),
+      const OrDivider(),
+      const SizedBox(height: 22),
+      DarkButton(
+        icon: const GoogleG(),
+        label: 'Continue with Google',
+        onTap: () => showAuthError(context, 'Google sign-in is coming soon'),
+      ),
+      const SizedBox(height: 24),
+      SwitchLink(
+        prompt: "Don't have an account?",
+        action: 'Sign up',
+        onTap: () => Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const EmailEntryScreen()),
+        ),
       ),
     ]);
   }

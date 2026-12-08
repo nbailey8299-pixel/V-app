@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../widgets/auth_kit.dart';
-import 'set_password_screen.dart';
+import 'login_screen.dart';
+import 'sending_code_screen.dart';
 
-/// Step 1 of sign-up: ask for the email, then go to Set Password.
-/// (Temporary quick route: no email code yet. The code screens stay in the
-/// project and come back when custom SMTP is set up.)
+/// Sign-up step 1: email, then a 6-digit code, then create password.
 class EmailEntryScreen extends StatefulWidget {
   const EmailEntryScreen({super.key});
 
@@ -26,21 +25,22 @@ class _EmailEntryScreenState extends State<EmailEntryScreen> {
   }
 
   void _next() {
-    final email = _email.text.trim().toLowerCase();
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => SetPasswordScreen(email: email)),
-    );
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => SendingCodeScreen(
+        email: _email.text.trim().toLowerCase(),
+        purpose: CodePurpose.signup,
+      ),
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
     return AuthScaffold(children: [
       const AuthTitle(
-        white: 'Enter Your',
-        teal: 'Email',
-        sub: 'Use the email you want for your account.',
+        white: 'Enter your email',
+        sub: "We'll send a verification code to your email",
       ),
-      const SizedBox(height: 32),
+      const SizedBox(height: 30),
       AuthField(
         hint: 'Email address',
         icon: Icons.mail_outline,
@@ -48,11 +48,23 @@ class _EmailEntryScreenState extends State<EmailEntryScreen> {
         keyboardType: TextInputType.emailAddress,
         onChanged: (_) => setState(() {}),
       ),
-      const SizedBox(height: 40),
-      GlowButton(
-        label: 'Continue',
-        enabled: _ok,
-        onTap: _next,
+      const SizedBox(height: 16),
+      GlowButton(label: 'Continue', enabled: _ok, onTap: _next),
+      const SizedBox(height: 22),
+      const OrDivider(),
+      const SizedBox(height: 22),
+      DarkButton(
+        icon: const GoogleG(),
+        label: 'Continue with Google',
+        onTap: () => showAuthError(context, 'Google sign-in is coming soon'),
+      ),
+      const SizedBox(height: 24),
+      SwitchLink(
+        prompt: 'Already have an account?',
+        action: 'Login',
+        onTap: () => Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+        ),
       ),
     ]);
   }

@@ -1,13 +1,39 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-const kTeal = Color(0xFF14E8C0);
+import 'v_mark_image.dart';
+
+// Pure black / white / grey look.
+// (kTeal keeps its old name so older files still compile, but it is white now.)
+const kTeal = Colors.white;
 const kMuted = Color(0xFF9A9A9A);
-const kFieldFill = Color(0xFF0B0B0B);
-const kFieldBorder = Color(0xFF2E2E2E);
+const kFieldFill = Color(0xFF111111);
+const kFieldBorder = Color(0xFF2A2A2A);
+
+final Uint8List _logoBytes = base64Decode(kVLogoBase64);
 
 // ---------------------------------------------------------------------------
-// Page frame: pure black + glowing streaks, logo, back button
+// The V logo
+// ---------------------------------------------------------------------------
+class VMark extends StatelessWidget {
+  const VMark({super.key, this.width = 74});
+  final double width;
+
+  @override
+  Widget build(BuildContext context) => Image.memory(
+        _logoBytes,
+        width: width,
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+      );
+}
+
+// ---------------------------------------------------------------------------
+// Page frame: pure black, logo, plain back arrow
 // ---------------------------------------------------------------------------
 class AuthScaffold extends StatelessWidget {
   const AuthScaffold({super.key, required this.children, this.showBack = true});
@@ -16,200 +42,51 @@ class AuthScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final h = MediaQuery.of(context).size.height;
+    final size = MediaQuery.of(context).size;
     return Scaffold(
       backgroundColor: Colors.black,
-      body: CustomPaint(
-        painter: _StreakPainter(),
-        child: SafeArea(
-          child: Stack(children: [
-            SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(height: h * 0.13),
-                  const Center(child: VMark()),
-                  SizedBox(height: h * 0.09),
-                  ...children,
-                  const SizedBox(height: 40),
-                ],
+      body: SafeArea(
+        child: Stack(children: [
+          SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 26),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(height: size.height * 0.22),
+                Center(child: VMark(width: size.width * 0.15)),
+                SizedBox(height: size.height * 0.045),
+                ...children,
+                const SizedBox(height: 40),
+              ],
+            ),
+          ),
+          if (showBack)
+            Positioned(
+              left: 10,
+              top: 8,
+              child: GestureDetector(
+                onTap: () => Navigator.of(context).maybePop(),
+                behavior: HitTestBehavior.opaque,
+                child: const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Icon(Icons.chevron_left, color: Colors.white, size: 34),
+                ),
               ),
             ),
-            if (showBack)
-              Positioned(left: 16, top: 12, child: const _BackBtn()),
-          ]),
-        ),
+        ]),
       ),
     );
   }
 }
 
-class _BackBtn extends StatelessWidget {
-  const _BackBtn();
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => Navigator.of(context).maybePop(),
-      child: Container(
-        width: 46,
-        height: 46,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: kFieldFill,
-          border: Border.all(color: kFieldBorder),
-        ),
-        child: const Icon(Icons.chevron_left, color: Colors.white, size: 28),
-      ),
-    );
-  }
-}
-
-// Streaks: bright glowing line + dim inner line in top-left and bottom-right,
-// faint band + soft glow on the right side. Everything else stays black.
-class _StreakPainter extends CustomPainter {
-  @override
-  void paint(Canvas c, Size s) {
-    final w = s.width, h = s.height;
-
-    void fill(Path p, Rect r, Alignment a, Alignment b, double alpha) {
-      c.drawPath(
-        p,
-        Paint()
-          ..shader = LinearGradient(
-            begin: a,
-            end: b,
-            colors: [kTeal.withOpacity(alpha), kTeal.withOpacity(0)],
-          ).createShader(r),
-      );
-    }
-
-    void glowLine(Offset a, Offset b, double glow) {
-      if (glow > 0) {
-        c.drawLine(
-          a,
-          b,
-          Paint()
-            ..color = kTeal.withOpacity(glow)
-            ..strokeWidth = 7
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
-        );
-      }
-      c.drawLine(
-        a,
-        b,
-        Paint()
-          ..color = kTeal
-          ..strokeWidth = glow > 0 ? 2.2 : 1.2,
-      );
-    }
-
-    // ---- top-left
-    final tlWide = Path()
-      ..moveTo(0, 0)
-      ..lineTo(w * 0.47, 0)
-      ..lineTo(w * 0.27, h * 0.095)
-      ..lineTo(0, h * 0.17)
-      ..close();
-    fill(tlWide, Rect.fromLTWH(0, 0, w * 0.47, h * 0.17), Alignment.topLeft,
-        Alignment.bottomRight, 0.10);
-    final tl = Path()
-      ..moveTo(0, 0)
-      ..lineTo(w * 0.29, 0)
-      ..lineTo(0, h * 0.19)
-      ..close();
-    fill(tl, Rect.fromLTWH(0, 0, w * 0.29, h * 0.19), Alignment.topLeft,
-        Alignment.bottomRight, 0.30);
-    glowLine(Offset(0, h * 0.19), Offset(w * 0.29, 0), 0.55);
-    glowLine(Offset(0, h * 0.165), Offset(w * 0.17, h * 0.095), 0);
-
-    // ---- right side band + soft glow (very faint)
-    final mid = Path()
-      ..moveTo(w, h * 0.21)
-      ..lineTo(w, h * 0.52)
-      ..lineTo(w * 0.66, h * 0.44)
-      ..close();
-    fill(mid, Rect.fromLTWH(w * 0.66, h * 0.21, w * 0.34, h * 0.31),
-        Alignment.centerRight, Alignment.centerLeft, 0.07);
-    c.drawCircle(
-      Offset(w, h * 0.48),
-      w * 0.28,
-      Paint()
-        ..shader = RadialGradient(colors: [
-          kTeal.withOpacity(0.12),
-          kTeal.withOpacity(0),
-        ]).createShader(
-            Rect.fromCircle(center: Offset(w, h * 0.48), radius: w * 0.28)),
-    );
-
-    // ---- bottom-right
-    final brWide = Path()
-      ..moveTo(w * 0.45, h)
-      ..lineTo(w, h * 0.74)
-      ..lineTo(w, h * 0.81)
-      ..lineTo(w * 0.68, h)
-      ..close();
-    fill(brWide, Rect.fromLTWH(w * 0.45, h * 0.74, w * 0.55, h * 0.26),
-        Alignment.bottomRight, Alignment.topLeft, 0.07);
-    final br = Path()
-      ..moveTo(w * 0.68, h)
-      ..lineTo(w, h)
-      ..lineTo(w, h * 0.807)
-      ..close();
-    fill(br, Rect.fromLTWH(w * 0.68, h * 0.807, w * 0.32, h * 0.193),
-        Alignment.bottomRight, Alignment.topLeft, 0.30);
-    glowLine(Offset(w * 0.68, h), Offset(w, h * 0.807), 0.55);
-    glowLine(Offset(w * 0.75, h), Offset(w, h * 0.845), 0);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter old) => false;
-}
-
 // ---------------------------------------------------------------------------
-// Simple V mark. Swap for your own VLogo widget later if you prefer.
-// ---------------------------------------------------------------------------
-class VMark extends StatelessWidget {
-  const VMark({super.key});
-  @override
-  Widget build(BuildContext context) =>
-      const SizedBox(width: 68, height: 50, child: CustomPaint(painter: _VPainter()));
-}
-
-class _VPainter extends CustomPainter {
-  const _VPainter();
-  @override
-  void paint(Canvas c, Size s) {
-    final sx = s.width / 110, sy = s.height / 80;
-    Offset p(double x, double y) => Offset(x * sx, y * sy);
-    final left = Path()
-      ..moveTo(p(0, 0).dx, p(0, 0).dy)
-      ..lineTo(p(28, 0).dx, p(28, 0).dy)
-      ..lineTo(p(60, 62).dx, p(60, 62).dy)
-      ..lineTo(p(55, 80).dx, p(55, 80).dy)
-      ..close();
-    final right = Path()
-      ..moveTo(p(110, 0).dx, p(110, 0).dy)
-      ..lineTo(p(86, 0).dx, p(86, 0).dy)
-      ..lineTo(p(58, 58).dx, p(58, 58).dy)
-      ..lineTo(p(55, 80).dx, p(55, 80).dy)
-      ..close();
-    c.drawPath(right, Paint()..color = const Color(0xFF9E9E9E));
-    c.drawPath(left, Paint()..color = Colors.white);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter old) => false;
-}
-
-// ---------------------------------------------------------------------------
-// Title: white text + teal highlighted word, then subtitle
+// Centered title + subtitle (+ optional highlighted line)
 // ---------------------------------------------------------------------------
 class AuthTitle extends StatelessWidget {
   const AuthTitle({
     super.key,
     required this.white,
-    required this.teal,
+    this.teal = '',
     required this.sub,
     this.highlight,
   });
@@ -218,25 +95,32 @@ class AuthTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text.rich(TextSpan(children: [
-        TextSpan(text: '$white ', style: const TextStyle(color: Colors.white)),
-        TextSpan(text: teal, style: const TextStyle(color: kTeal)),
-      ]), style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w500)),
+    return Column(children: [
+      Text(
+        teal.isEmpty ? white : '$white $teal',
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+            color: Colors.white, fontSize: 26, fontWeight: FontWeight.w500),
+      ),
       const SizedBox(height: 10),
-      Text(sub, style: const TextStyle(color: kMuted, fontSize: 15, height: 1.35)),
+      Text(
+        sub,
+        textAlign: TextAlign.center,
+        style: const TextStyle(color: kMuted, fontSize: 15, height: 1.35),
+      ),
       if (highlight != null) ...[
         const SizedBox(height: 4),
         Text(highlight!,
+            textAlign: TextAlign.center,
             style: const TextStyle(
-                color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
+                color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
       ],
     ]);
   }
 }
 
 // ---------------------------------------------------------------------------
-// Pill text field: grey outline normally, teal outline + glow when focused
+// Pill text field: dark fill, no border until focused
 // ---------------------------------------------------------------------------
 class AuthField extends StatefulWidget {
   const AuthField({
@@ -280,18 +164,16 @@ class _AuthFieldState extends State<AuthField> {
     final f = _focus.hasFocus;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 150),
-      height: 58,
+      height: 56,
       padding: const EdgeInsets.symmetric(horizontal: 20),
       decoration: BoxDecoration(
         color: kFieldFill,
         borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: f ? kTeal : kFieldBorder, width: f ? 1.4 : 1),
-        boxShadow: f
-            ? [BoxShadow(color: kTeal.withOpacity(0.25), blurRadius: 16)]
-            : const [],
+        border: Border.all(
+            color: f ? const Color(0xFF4A4A4A) : Colors.transparent, width: 1),
       ),
       child: Row(children: [
-        Icon(widget.icon, color: kMuted, size: 24),
+        Icon(widget.icon, color: Colors.white, size: 24),
         const SizedBox(width: 16),
         Expanded(
           child: TextField(
@@ -300,12 +182,12 @@ class _AuthFieldState extends State<AuthField> {
             obscureText: _hidden,
             keyboardType: widget.keyboardType,
             onChanged: widget.onChanged,
-            cursorColor: kTeal,
-            style: const TextStyle(color: Colors.white, fontSize: 17),
+            cursorColor: Colors.white,
+            style: const TextStyle(color: Colors.white, fontSize: 16),
             decoration: InputDecoration(
               border: InputBorder.none,
               hintText: widget.hint,
-              hintStyle: const TextStyle(color: kMuted, fontSize: 17),
+              hintStyle: const TextStyle(color: kMuted, fontSize: 16),
             ),
           ),
         ),
@@ -324,7 +206,7 @@ class _AuthFieldState extends State<AuthField> {
 }
 
 // ---------------------------------------------------------------------------
-// 6 code boxes: only the box being typed in glows teal
+// 6 code boxes
 // ---------------------------------------------------------------------------
 class CodeBoxes extends StatefulWidget {
   const CodeBoxes({super.key, required this.onChanged});
@@ -366,8 +248,7 @@ class _CodeBoxesState extends State<CodeBoxes> {
             final active = _f.hasFocus && i == text.length;
             final filled = i < text.length;
             return Expanded(
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 120),
+              child: Container(
                 height: 58,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
@@ -375,13 +256,9 @@ class _CodeBoxesState extends State<CodeBoxes> {
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
                     color: active
-                        ? kTeal
-                        : (filled ? const Color(0xFF5A5A5A) : kFieldBorder),
-                    width: active ? 1.6 : 1,
+                        ? const Color(0xFF777777)
+                        : (filled ? const Color(0xFF555555) : kFieldBorder),
                   ),
-                  boxShadow: active
-                      ? [BoxShadow(color: kTeal.withOpacity(0.35), blurRadius: 14)]
-                      : const [],
                 ),
                 child: filled
                     ? Text(text[i],
@@ -397,7 +274,6 @@ class _CodeBoxesState extends State<CodeBoxes> {
           }),
         ),
       ),
-      // hidden field that actually receives the typing
       Opacity(
         opacity: 0,
         child: SizedBox(
@@ -425,7 +301,7 @@ class _CodeBoxesState extends State<CodeBoxes> {
 }
 
 // ---------------------------------------------------------------------------
-// Pill button: grey and flat when disabled, teal outline + glow when enabled
+// Main button: dark when off, white when ready
 // ---------------------------------------------------------------------------
 class GlowButton extends StatelessWidget {
   const GlowButton({
@@ -445,36 +321,142 @@ class GlowButton extends StatelessWidget {
       onTap: enabled && !loading ? onTap : null,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        height: 58,
+        height: 56,
         alignment: Alignment.center,
         decoration: BoxDecoration(
+          color: enabled ? Colors.white : kFieldFill,
           borderRadius: BorderRadius.circular(30),
-          gradient: LinearGradient(colors: [
-            const Color(0xFF0D0D0D),
-            enabled ? kTeal.withOpacity(0.16) : const Color(0xFF0D0D0D),
-          ]),
-          border: Border.all(
-            color: enabled ? kTeal : kFieldBorder,
-            width: enabled ? 1.5 : 1,
-          ),
-          boxShadow: enabled
-              ? [BoxShadow(color: kTeal.withOpacity(0.35), blurRadius: 18)]
-              : const [],
         ),
         child: loading
             ? const SizedBox(
                 width: 22,
                 height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2, color: kTeal))
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: Colors.black))
             : Text(label,
                 style: TextStyle(
-                  color: enabled ? Colors.white : kMuted,
-                  fontSize: 18,
+                  color: enabled ? Colors.black : const Color(0xFFCFCFCF),
+                  fontSize: 17,
                   fontWeight: FontWeight.w500,
                 )),
       ),
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// Dark pill with an icon (Google, Email...) that is always "on"
+// ---------------------------------------------------------------------------
+class DarkButton extends StatelessWidget {
+  const DarkButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+  final Widget icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 56,
+        decoration: BoxDecoration(
+          color: kFieldFill,
+          borderRadius: BorderRadius.circular(30),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            icon,
+            const SizedBox(width: 14),
+            Text(label,
+                style: const TextStyle(color: Colors.white, fontSize: 16)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class OrDivider extends StatelessWidget {
+  const OrDivider({super.key});
+  @override
+  Widget build(BuildContext context) {
+    const line = Expanded(child: Divider(height: 1, color: kFieldBorder));
+    return const Row(children: [
+      line,
+      Padding(
+        padding: EdgeInsets.symmetric(horizontal: 16),
+        child: Text('or', style: TextStyle(color: kMuted, fontSize: 15)),
+      ),
+      line,
+    ]);
+  }
+}
+
+class SwitchLink extends StatelessWidget {
+  const SwitchLink({
+    super.key,
+    required this.prompt,
+    required this.action,
+    required this.onTap,
+  });
+  final String prompt, action;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+      Text('$prompt ', style: const TextStyle(color: kMuted, fontSize: 15)),
+      GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Text(action,
+            style: const TextStyle(
+                color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500)),
+      ),
+    ]);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Google "G"
+// ---------------------------------------------------------------------------
+class GoogleG extends StatelessWidget {
+  const GoogleG({super.key, this.size = 22});
+  final double size;
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(size: Size(size, size), painter: _GPainter());
+}
+
+class _GPainter extends CustomPainter {
+  @override
+  void paint(Canvas c, Size s) {
+    final r = s.width / 2;
+    final stroke = s.width * 0.22;
+    final rect = Rect.fromCircle(center: Offset(r, r), radius: r - stroke / 2);
+    double d(double deg) => deg * math.pi / 180;
+    Paint p(Color col) => Paint()
+      ..color = col
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke;
+    c.drawArc(rect, d(-140), d(95), false, p(const Color(0xFFEA4335)));
+    c.drawArc(rect, d(140), d(80), false, p(const Color(0xFFFBBC05)));
+    c.drawArc(rect, d(45), d(95), false, p(const Color(0xFF34A853)));
+    c.drawArc(rect, d(-5), d(50), false, p(const Color(0xFF4285F4)));
+    c.drawRect(
+      Rect.fromLTWH(r, r - stroke / 2, r, stroke),
+      Paint()..color = const Color(0xFF4285F4),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
 }
 
 void showAuthError(BuildContext context, String msg) {
