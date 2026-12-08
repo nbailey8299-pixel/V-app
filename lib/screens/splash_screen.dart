@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../style.dart';
-import '../widgets/v_logo.dart';
 import 'auth_landing_screen.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -21,7 +20,7 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void initState() {
     super.initState();
-    Future.delayed(const Duration(milliseconds: 2400), () {
+    Future.delayed(const Duration(milliseconds: 2200), () {
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         fadeRoute(const AuthLandingScreen()),
@@ -37,67 +36,71 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   Widget build(BuildContext context) {
+    final width = MediaQuery.of(context).size.width * 0.34;
     return Scaffold(
       backgroundColor: Colors.black,
-      body: FadeTransition(
-        opacity: CurvedAnimation(parent: _controller, curve: Curves.easeOut),
-        child: const _SplashContent(),
+      body: Center(
+        child: FadeTransition(
+          opacity: CurvedAnimation(parent: _controller, curve: Curves.easeOut),
+          child: CustomPaint(
+            size: Size(width, width / 1.5519),
+            painter: _VPainter(),
+          ),
+        ),
       ),
     );
   }
 }
 
-/// Layout measured from the design picture (941 px wide), so it keeps the
-/// same proportions on every screen size.
-class _SplashContent extends StatelessWidget {
-  const _SplashContent();
-
-  static const _tagline = 'YOUR SOCIAL GAMING APP';
+class _VPainter extends CustomPainter {
+  static const List<List<Offset>> _shapes = [
+    [
+      Offset(0.0000, 0.0024),
+      Offset(0.0473, 0.0296),
+      Offset(0.0932, 0.0703),
+      Offset(0.1348, 0.1238),
+      Offset(0.1745, 0.1917),
+      Offset(0.2120, 0.2764),
+      Offset(0.3937, 0.7292),
+      Offset(0.4678, 0.9241),
+      Offset(0.4931, 0.9992),
+      Offset(0.5543, 0.8554),
+      Offset(0.6541, 0.6470),
+      Offset(0.8791, 0.2117),
+      Offset(0.7514, 0.2572),
+      Offset(0.7478, 0.2612),
+      Offset(0.6238, 0.5439),
+      Offset(0.4956, 0.8594),
+      Offset(0.2187, 0.0016),
+    ],
+    [
+      Offset(0.9995, 0.0008),
+      Offset(0.7808, 0.0016),
+      Offset(0.7174, 0.1246),
+      Offset(0.5347, 0.4617),
+      Offset(0.6083, 0.4265),
+      Offset(0.7324, 0.1965),
+      Offset(0.9192, 0.1278),
+    ],
+  ];
 
   @override
-  Widget build(BuildContext context) {
-    final width = MediaQuery.of(context).size.width;
-
-    final logoWidth = width * 0.2295; // V is 23% of the screen width
-    final fontSize = width * 0.0269; // tagline letter size
-    final targetTextWidth = width * 0.5452; // tagline is 54.5% of the width
-    final gap = width * 0.0468 - fontSize * 0.2; // space between V and tagline
-
-    final style = TextStyle(
-      color: Colors.white,
-      fontSize: fontSize,
-      fontWeight: FontWeight.w300,
-      height: 1,
-    );
-
-    // Find the letter spacing that makes the tagline exactly as wide as
-    // it is in the design.
-    final painter = TextPainter(
-      text: TextSpan(text: _tagline, style: style),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    final spacing = (targetTextWidth - painter.width) / (_tagline.length - 1);
-
-    return Align(
-      // The whole block sits a touch below the exact centre, like the design.
-      alignment: const Alignment(0, 0.016),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          VLogo(width: logoWidth),
-          SizedBox(height: gap),
-          Padding(
-            // Cancels the extra space Flutter adds after the last letter.
-            padding: EdgeInsets.only(left: spacing),
-            child: Text(
-              _tagline,
-              maxLines: 1,
-              softWrap: false,
-              style: style.copyWith(letterSpacing: spacing),
-            ),
-          ),
-        ],
-      ),
-    );
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFFEDEDEB)
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+    for (final shape in _shapes) {
+      final path = Path()
+        ..moveTo(shape.first.dx * size.width, shape.first.dy * size.height);
+      for (final p in shape.skip(1)) {
+        path.lineTo(p.dx * size.width, p.dy * size.height);
+      }
+      path.close();
+      canvas.drawPath(path, paint);
+    }
   }
+
+  @override
+  bool shouldRepaint(covariant _VPainter old) => false;
 }
