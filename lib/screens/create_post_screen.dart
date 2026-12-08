@@ -1,5 +1,4 @@
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -77,7 +76,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       );
       for (final f in files.take(room)) {
         final bytes = await f.readAsBytes();
-        final img = await ui.decodeImageFromList(bytes);
+        final img = await decodeImageFromList(bytes);
         final ratio = img.width / img.height;
         img.dispose();
         if (!mounted) return;
