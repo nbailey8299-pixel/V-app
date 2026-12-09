@@ -115,6 +115,21 @@ class _PostEngagementState extends State<PostEngagement> {
     );
   }
 
+  Widget _icon(IconData icon, VoidCallback onTap, {double turn = 0}) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: SizedBox(
+        width: 32,
+        height: 38,
+        child: Transform.rotate(
+          angle: turn,
+          child: Icon(icon, color: Colors.white, size: 26),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -140,31 +155,16 @@ class _PostEngagementState extends State<PostEngagement> {
           ),
         ]),
       Padding(
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
         child: Row(children: [
-          IconButton(
-            onPressed: () => _setLiked(!_liked),
-            icon: Icon(_liked ? Icons.favorite : Icons.favorite_border,
-                color: Colors.white, size: 27),
-          ),
-          IconButton(
-            onPressed: () => showCommentsSheet(context, widget.postId),
-            icon: const Icon(Icons.chat_bubble_outline,
-                color: Colors.white, size: 27),
-          ),
-          IconButton(
-            onPressed: () => _toast('Repost is coming soon'),
-            icon: const Icon(Icons.repeat, color: Colors.white, size: 27),
-          ),
+          _icon(_liked ? Icons.favorite : Icons.favorite_border,
+              () => _setLiked(!_liked)),
+          _icon(Icons.chat_bubble_outline,
+              () => showCommentsSheet(context, widget.postId)),
+          _icon(Icons.sync, () => _toast('Repost is coming soon')),
           const Spacer(),
-          IconButton(
-            onPressed: () => _toast('Share is coming soon'),
-            icon: Transform.rotate(
-              angle: -0.5,
-              child: const Icon(Icons.send_outlined,
-                  color: Colors.white, size: 25),
-            ),
-          ),
+          _icon(Icons.send_outlined, () => _toast('Share is coming soon'),
+              turn: -0.45),
         ]),
       ),
     ]);

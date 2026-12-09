@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'post_engagement.dart';
 import 'profile_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -132,21 +133,6 @@ String _timeAgo(String iso) {
   if (d.inMinutes < 60) return '${d.inMinutes}m ago';
   if (d.inHours < 24) return '${d.inHours}h ago';
   return '${d.inDays}d ago';
-}
-
-Widget _postIcon(BuildContext context, IconData icon, {double turn = 0}) {
-  return GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap: () => vToast(context, 'Coming soon'),
-    child: SizedBox(
-      width: 32,
-      height: 38,
-      child: Transform.rotate(
-        angle: turn,
-        child: Icon(icon, color: Colors.white, size: 26),
-      ),
-    ),
-  );
 }
 
 class PostCard extends StatelessWidget {
@@ -291,16 +277,11 @@ class PostCard extends StatelessWidget {
                 style: const TextStyle(
                     color: Colors.white, fontSize: 17, height: 1.35)),
           ),
-        _PostMedia(urls: urls, ratios: ratios),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-          child: Row(children: [
-            _postIcon(context, Icons.favorite_border),
-            _postIcon(context, Icons.chat_bubble_outline),
-            _postIcon(context, Icons.sync),
-            const Spacer(),
-            _postIcon(context, Icons.send_outlined, turn: -0.45),
-          ]),
+        PostEngagement(
+          postId: post['id'].toString(),
+          urls: urls,
+          mediaBuilder: (wrap) =>
+              _PostMedia(urls: urls, ratios: ratios, wrap: wrap),
         ),
       ]),
     );
@@ -309,11 +290,17 @@ class PostCard extends StatelessWidget {
 
 /// Edge to edge, no frame. One photo keeps its own shape (tall or wide,
 /// within limits). 2 to 4 photos use a tidy grid.
+/// Every photo is wrapped so a tap opens it and a double tap likes the post.
 class _PostMedia extends StatelessWidget {
-  const _PostMedia({required this.urls, required this.ratios});
+  const _PostMedia({
+    required this.urls,
+    required this.ratios,
+    required this.wrap,
+  });
 
   final List<String> urls;
   final List<double> ratios;
+  final TileWrap wrap;
 
   double _r(int i) {
     final v = i < ratios.length ? ratios[i] : 1.0;
@@ -321,7 +308,7 @@ class _PostMedia extends StatelessWidget {
   }
 
   Widget _img(int i, double ratio) =>
-      AspectRatio(aspectRatio: ratio, child: _NetImg(urls[i]));
+      wrap(i, AspectRatio(aspectRatio: ratio, child: _NetImg(urls[i])));
 
   Widget _row(int a, int b) => Row(children: [
         Expanded(child: _img(a, 1)),
