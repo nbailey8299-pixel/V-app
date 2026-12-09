@@ -1,0 +1,414 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+const _grey = Color(0xFF8A8A8A);
+const _bg = Color(0xFF0B0B0B);
+const _fill = Color(0xFF161616);
+
+/// Opens the comments of a post as a bottom sheet.
+Future<void> showCommentsSheet(BuildContext context, String postId) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: _bg,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+    ),
+    builder: (sheet) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(sheet).viewInsets.bottom),
+      child: SizedBox(
+        height: MediaQuery.of(sheet).size.height * 0.8,
+        child: _CommentsBody(postId: postId),
+      ),
+    ),
+  );
+}
+
+String _ago(String iso) {
+  final t = DateTime.tryParse(iso)?.toLocal();
+  if (t == null) return '';
+  final d = DateTime.now().difference(t);
+  if (d.inMinutes < 1) return 'now';
+  if (d.inMinutes < 60) return '${d.inMinutes}m';
+  if (d.inHours < 24) return '${d.inHours}h';
+  return '${d.inDays}d';
+}
+
+class _Av extends StatelessWidget {
+  const _Av(this.url, this.size);
+  final String? url;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final has = url != null && url!.isNotEmpty;
+    return ClipOval(
+      child: Container(
+        width: size,
+        height: size,
+        color: const Color(0xFF1C1C1C),
+        child: has
+            ? Image.network(url!,
+                fit: BoxFit.cover,
+                errorBuilder: (c, e, s) =>
+                    Icon(Icons.person, color: _grey, size: size * 0.55))
+            : Icon(Icons.person, color: _grey, size: size * 0.55),
+      ),
+    );
+  }
+}
+
+class _CommentsBody extends StatefulWidget {
+  const _CommentsBody({required this.postId});
+  final String postId;
+
+  @override
+  State<_CommentsBody> createState() => _CommentsBodyState();
+}
+
+class _CommentsBodyState extends State<_CommentsBody> {
+  final _sb = Supabase.instance.client;
+  final _input = TextEditingController();
+  List<Map<String, dynamic>> _all = [];
+  Set<String> _myLikes = {};
+  bool _loading = true;
+  bool _sending = false;
+  String? _error;
+  Map<String, dynamic>? _replyTo;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  void _toast(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+      ));
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = await _sb
+          .from('comments')
+          .select(
+              'id, parent_id, author_id, body, created_at, profiles(username, display_name, avatar_url, is_verified)')
+          .eq('post_id', widget.postId)
+          .order('created_at', ascending: true)
+          .limit(300);
+      final list = List<Map<String, dynamic>>.from(rows);
+      final ids = [for (final c in list) c['id'].toString()];
+      var mine = <String>{};
+      if (ids.isNotEmpty) {
+        final likes = await _sb
+            .from('comment_likes')
+            .select('comment_id')
+            .inFilter('comment_id', ids)
+            .eq('user_id', _sb.auth.currentUser!.id);
+        mine = {for (final l in likes) l['comment_id'].toString()};
+      }
+      if (!mounted) return;
+      setState(() {
+        _all = list;
+        _myLikes = mine;
+        _loading = false;
+        _error = null;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Could not load comments.';
+        });
+      }
+    }
+  }
+
+  String _nameOf(Map<String, dynamic> c) {
+    final p = c['profiles'] as Map?;
+    return (p?['username'] ?? p?['display_name'] ?? 'user').toString();
+  }
+
+  Future<void> _send() async {
+    var text = _input.text.trim();
+    if (text.isEmpty || _sending) return;
+    String? parentId;
+    final r = _replyTo;
+    if (r != null) {
+      parentId = (r['parent_id'] ?? r['id']).toString();
+      // replying to a reply: keep one level, but tag the person
+      if (r['parent_id'] != null) text = '@${_nameOf(r)} $text';
+    }
+    setState(() => _sending = true);
+    try {
+      await _sb.from('comments').insert({
+        'post_id': widget.postId,
+        'body': text,
+        'parent_id': parentId,
+      });
+      _input.clear();
+      _replyTo = null;
+      await _load();
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Could not send your comment.');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _toggleLike(String id) async {
+    final has = _myLikes.contains(id);
+    setState(() => has ? _myLikes.remove(id) : _myLikes.add(id));
+    try {
+      if (has) {
+        await _sb
+            .from('comment_likes')
+            .delete()
+            .eq('comment_id', id)
+            .eq('user_id', _sb.auth.currentUser!.id);
+      } else {
+        await _sb.from('comment_likes').insert({'comment_id': id});
+      }
+    } on PostgrestException catch (e) {
+      if (e.code != '23505') {
+        if (mounted) {
+          setState(() => has ? _myLikes.add(id) : _myLikes.remove(id));
+          _toast('Could not update your like.');
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => has ? _myLikes.add(id) : _myLikes.remove(id));
+        _toast('Could not update your like.');
+      }
+    }
+  }
+
+  Future<void> _delete(Map<String, dynamic> c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        backgroundColor: const Color(0xFF111111),
+        title: const Text('Delete this comment?',
+            style: TextStyle(color: Colors.white)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(d).pop(false),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.of(d).pop(true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _sb.from('comments').delete().eq('id', c['id']);
+      await _load();
+    } catch (_) {
+      _toast('Could not delete the comment.');
+    }
+  }
+
+  Widget _tile(Map<String, dynamic> c, {required bool reply}) {
+    final p = c['profiles'] as Map?;
+    final name = (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
+    final id = c['id'].toString();
+    final liked = _myLikes.contains(id);
+    final mine = c['author_id'] == _sb.auth.currentUser?.id;
+    return GestureDetector(
+      onLongPress: mine ? () => _delete(c) : null,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(reply ? 58 : 16, 10, 8, 4),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _Av(p?['avatar_url']?.toString(), reply ? 28 : 36),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Flexible(
+                    child: Text(name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600)),
+                  ),
+                  if (p?['is_verified'] == true) ...[
+                    const SizedBox(width: 4),
+                    const Icon(Icons.verified, size: 14, color: Colors.white),
+                  ],
+                  const SizedBox(width: 8),
+                  Text(_ago((c['created_at'] ?? '').toString()),
+                      style: const TextStyle(color: _grey, fontSize: 12)),
+                ]),
+                const SizedBox(height: 2),
+                Text((c['body'] ?? '').toString(),
+                    style: const TextStyle(
+                        color: Colors.white, fontSize: 15, height: 1.3)),
+                GestureDetector(
+                  onTap: () => setState(() => _replyTo = c),
+                  behavior: HitTestBehavior.opaque,
+                  child: const Padding(
+                    padding: EdgeInsets.only(top: 6, bottom: 2),
+                    child: Text('Reply',
+                        style: TextStyle(color: _grey, fontSize: 13)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _toggleLike(id),
+            icon: Icon(liked ? Icons.favorite : Icons.favorite_border,
+                size: 20, color: liked ? Colors.white : _grey),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _list() {
+    if (_loading) {
+      return const Center(
+        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: Text(_error!, style: const TextStyle(color: _grey)),
+      );
+    }
+    final top = [for (final c in _all) if (c['parent_id'] == null) c];
+    if (top.isEmpty) {
+      return const Center(
+        child: Text('No comments yet. Start the conversation.',
+            style: TextStyle(color: _grey)),
+      );
+    }
+    final children = <Widget>[];
+    for (final c in top) {
+      children.add(_tile(c, reply: false));
+      for (final r in _all) {
+        if (r['parent_id'] != null &&
+            r['parent_id'].toString() == c['id'].toString()) {
+          children.add(_tile(r, reply: true));
+        }
+      }
+    }
+    return ListView(padding: const EdgeInsets.only(bottom: 10), children: children);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canSend = _input.text.trim().isNotEmpty && !_sending;
+    return Column(children: [
+      const SizedBox(height: 10),
+      Container(
+        width: 42,
+        height: 4,
+        decoration: BoxDecoration(
+          color: const Color(0xFF3A3A3A),
+          borderRadius: BorderRadius.circular(2),
+        ),
+      ),
+      const Padding(
+        padding: EdgeInsets.symmetric(vertical: 14),
+        child: Text('Comments',
+            style: TextStyle(
+                color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
+      ),
+      Expanded(child: _list()),
+      if (_replyTo != null)
+        Container(
+          width: double.infinity,
+          color: _fill,
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          child: Row(children: [
+            Expanded(
+              child: Text('Replying to @${_nameOf(_replyTo!)}',
+                  style: const TextStyle(color: _grey, fontSize: 13)),
+            ),
+            GestureDetector(
+              onTap: () => setState(() => _replyTo = null),
+              child: const Padding(
+                padding: EdgeInsets.all(6),
+                child: Icon(Icons.close, size: 18, color: _grey),
+              ),
+            ),
+          ]),
+        ),
+      SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          child: Row(children: [
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: _fill,
+                  borderRadius: BorderRadius.circular(26),
+                ),
+                child: TextField(
+                  controller: _input,
+                  onChanged: (_) => setState(() {}),
+                  maxLength: 1000,
+                  minLines: 1,
+                  maxLines: 4,
+                  cursorColor: Colors.white,
+                  style: const TextStyle(color: Colors.white, fontSize: 16),
+                  buildCounter: (context,
+                          {required currentLength,
+                          required isFocused,
+                          maxLength}) =>
+                      null,
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    hintText: 'Add a comment...',
+                    hintStyle: TextStyle(color: _grey),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: canSend ? _send : null,
+              child: Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: canSend ? Colors.white : _fill,
+                  shape: BoxShape.circle,
+                ),
+                child: _sending
+                    ? const Padding(
+                        padding: EdgeInsets.all(13),
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.black),
+                      )
+                    : Icon(Icons.arrow_upward,
+                        color: canSend ? Colors.black : _grey),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    ]);
+  }
+}
