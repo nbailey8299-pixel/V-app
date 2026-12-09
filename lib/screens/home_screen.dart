@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -5,10 +6,11 @@ import '../widgets/auth_kit.dart' show VMark;
 import 'create_post_screen.dart';
 import 'home_widgets.dart';
 import 'profile_screen.dart';
+import 'search_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 
-/// Main shell: the feed plus the bottom navigation.
+/// Main shell: Home feed and bottom navigation.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -17,14 +19,18 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  // 0 = Home, 1 = Comms, 2 = Search. Plus is an action. Trade is locked.
+  // 0 = Home, 1 = Comms, 2 = Search.
+  // Plus is an action. Trade remains locked.
   int _index = 0;
-  int _refresh = 0; // bump to reload the feed
+  int _refresh = 0;
 
   Future<void> _onPlus() async {
     final posted = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => const CreatePostScreen()),
+      MaterialPageRoute(
+        builder: (_) => const CreatePostScreen(),
+      ),
     );
+
     if (posted == true && mounted) {
       setState(() {
         _index = 0;
@@ -33,12 +39,24 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Widget _nav(IconData icon, VoidCallback onTap, {bool on = false}) {
-    return IconButton(
-      onPressed: onTap,
-      iconSize: 29,
-      color: on ? Colors.white : const Color(0xFF9A9A9A),
-      icon: Icon(icon),
+  Widget _nav(
+    IconData icon,
+    String label,
+    VoidCallback onTap, {
+    bool on = false,
+  }) {
+    return Expanded(
+      child: IconButton(
+        tooltip: label,
+        onPressed: onTap,
+        iconSize: 30,
+        constraints: const BoxConstraints(
+          minWidth: 52,
+          minHeight: 56,
+        ),
+        color: on ? Colors.white : const Color(0xFF8A8A8A),
+        icon: Icon(icon),
+      ),
     );
   }
 
@@ -50,8 +68,11 @@ class _HomeScreenState extends State<HomeScreen> {
         index: _index,
         children: [
           _HomeFeed(key: ValueKey(_refresh)),
-          const _ComingSoon(title: 'Comms', icon: Icons.chat_bubble_outline),
-          const _ComingSoon(title: 'Search', icon: Icons.search),
+          const _ComingSoon(
+            title: 'Comms',
+            icon: Icons.chat_bubble_outline,
+          ),
+          const SearchScreen(),
         ],
       ),
       bottomNavigationBar: Container(
@@ -59,20 +80,40 @@ class _HomeScreenState extends State<HomeScreen> {
         child: SafeArea(
           top: false,
           child: SizedBox(
-            height: 60,
+            height: 64,
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _nav(Icons.home_outlined, () => setState(() => _index = 0),
-                    on: _index == 0),
-                _nav(Icons.chat_bubble_outline,
-                    () => setState(() => _index = 1),
-                    on: _index == 1),
-                _nav(Icons.search, () => setState(() => _index = 2),
-                    on: _index == 2),
-                _nav(Icons.add, _onPlus),
-                _nav(Icons.sell_outlined,
-                    () => vToast(context, 'Trade unlocks when V reaches 3,000 users')),
+                _nav(
+                  Icons.home_outlined,
+                  'Home',
+                  () => setState(() => _index = 0),
+                  on: _index == 0,
+                ),
+                _nav(
+                  Icons.chat_bubble_outline,
+                  'Comms',
+                  () => setState(() => _index = 1),
+                  on: _index == 1,
+                ),
+                _nav(
+                  Icons.search_rounded,
+                  'Search',
+                  () => setState(() => _index = 2),
+                  on: _index == 2,
+                ),
+                _nav(
+                  Icons.add_rounded,
+                  'Create post',
+                  _onPlus,
+                ),
+                _nav(
+                  Icons.swap_horiz_rounded,
+                  'Trade',
+                  () => vToast(
+                    context,
+                    'Trade unlocks when V reaches 3,000 users',
+                  ),
+                ),
               ],
             ),
           ),
@@ -83,8 +124,9 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 // ---------------------------------------------------------------------------
-// Feed
+// Home feed
 // ---------------------------------------------------------------------------
+
 class _HomeFeed extends StatefulWidget {
   const _HomeFeed({super.key});
 
@@ -94,6 +136,7 @@ class _HomeFeed extends StatefulWidget {
 
 class _HomeFeedState extends State<_HomeFeed> {
   final _sb = Supabase.instance.client;
+
   late Future<List<Map<String, dynamic>>> _posts = _loadPosts();
   late Future<List<Map<String, dynamic>>> _statuses = _loadStatuses();
   late Future<Map<String, dynamic>?> _me = _loadMe();
@@ -102,9 +145,12 @@ class _HomeFeedState extends State<_HomeFeed> {
     final rows = await _sb
         .from('posts')
         .select(
-            'id, author_id, body, image_urls, image_ratios, created_at, profiles(username, display_name, avatar_url, is_verified)')
+          'id, author_id, body, image_urls, image_ratios, created_at, '
+          'profiles(username, display_name, avatar_url, is_verified)',
+        )
         .order('created_at', ascending: false)
         .limit(30);
+
     return List<Map<String, dynamic>>.from(rows);
   }
 
@@ -112,16 +158,22 @@ class _HomeFeedState extends State<_HomeFeed> {
     try {
       final rows = await _sb
           .from('statuses')
-          .select('author_id, created_at, profiles(username, display_name, avatar_url)')
+          .select(
+            'author_id, created_at, '
+            'profiles(username, display_name, avatar_url)',
+          )
           .order('created_at', ascending: false)
           .limit(30);
+
       final seen = <String>{};
       final out = <Map<String, dynamic>>[];
+
       for (final r in rows) {
         if (seen.add(r['author_id'].toString())) {
           out.add(Map<String, dynamic>.from(r));
         }
       }
+
       return out;
     } catch (_) {
       return [];
@@ -130,10 +182,13 @@ class _HomeFeedState extends State<_HomeFeed> {
 
   Future<Map<String, dynamic>?> _loadMe() async {
     try {
+      final user = _sb.auth.currentUser;
+      if (user == null) return null;
+
       return await _sb
           .from('profiles')
           .select('avatar_url, display_name, username')
-          .eq('id', _sb.auth.currentUser!.id)
+          .eq('id', user.id)
           .maybeSingle();
     } catch (_) {
       return null;
@@ -146,6 +201,7 @@ class _HomeFeedState extends State<_HomeFeed> {
       _statuses = _loadStatuses();
       _me = _loadMe();
     });
+
     try {
       await _posts;
     } catch (_) {}
@@ -166,10 +222,14 @@ class _HomeFeedState extends State<_HomeFeed> {
                 alignment: Alignment.centerRight,
                 child: GestureDetector(
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const ProfileScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const ProfileScreen(),
+                    ),
                   ),
                   child: VAvatar(
-                      url: snap.data?['avatar_url']?.toString(), size: 50),
+                    url: snap.data?['avatar_url']?.toString(),
+                    size: 50,
+                  ),
                 ),
               ),
             ],
@@ -187,10 +247,14 @@ class _HomeFeedState extends State<_HomeFeed> {
           return const Padding(
             padding: EdgeInsets.all(40),
             child: Center(
-                child: CircularProgressIndicator(
-                    strokeWidth: 2, color: Colors.white)),
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
+            ),
           );
         }
+
         if (snap.hasError) {
           return const Padding(
             padding: EdgeInsets.all(32),
@@ -203,7 +267,9 @@ class _HomeFeedState extends State<_HomeFeed> {
             ),
           );
         }
+
         final posts = snap.data ?? [];
+
         if (posts.isEmpty) {
           return const Padding(
             padding: EdgeInsets.all(32),
@@ -216,15 +282,18 @@ class _HomeFeedState extends State<_HomeFeed> {
             ),
           );
         }
-        return Column(children: [
-          for (final p in posts)
-            PostCard(
-              key: ValueKey(p['id']),
-              post: p,
-              mine: p['author_id'] == _sb.auth.currentUser?.id,
-              onChanged: _reload,
-            ),
-        ]);
+
+        return Column(
+          children: [
+            for (final p in posts)
+              PostCard(
+                key: ValueKey(p['id']),
+                post: p,
+                mine: p['author_id'] == _sb.auth.currentUser?.id,
+                onChanged: _reload,
+              ),
+          ],
+        );
       },
     );
   }
@@ -254,8 +323,15 @@ class _HomeFeedState extends State<_HomeFeed> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Coming soon pages
+// ---------------------------------------------------------------------------
+
 class _ComingSoon extends StatelessWidget {
-  const _ComingSoon({required this.title, required this.icon});
+  const _ComingSoon({
+    required this.title,
+    required this.icon,
+  });
 
   final String title;
   final IconData icon;
@@ -263,13 +339,25 @@ class _ComingSoon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 48, color: _grey),
-        const SizedBox(height: 16),
-        Text(title, style: const TextStyle(color: Colors.white, fontSize: 20)),
-        const SizedBox(height: 6),
-        const Text('Coming soon', style: TextStyle(color: _grey)),
-      ]),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 48, color: _grey),
+          const SizedBox(height: 16),
+          Text(
+            title,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 20,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Coming soon',
+            style: TextStyle(color: _grey),
+          ),
+        ],
+      ),
     );
   }
 }
