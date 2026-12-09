@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -142,11 +141,13 @@ class _HomeFeedState extends State<_HomeFeed> {
   late Future<Map<String, dynamic>?> _me = _loadMe();
 
   Future<List<Map<String, dynamic>>> _loadPosts() async {
+    // "profiles!author_id" tells the database which link to use, because
+    // likes and comments tables also connect posts and profiles.
     final rows = await _sb
         .from('posts')
         .select(
           'id, author_id, body, image_urls, image_ratios, created_at, '
-          'profiles(username, display_name, avatar_url, is_verified)',
+          'profiles!author_id(username, display_name, avatar_url, is_verified)',
         )
         .order('created_at', ascending: false)
         .limit(30);
@@ -256,13 +257,15 @@ class _HomeFeedState extends State<_HomeFeed> {
         }
 
         if (snap.hasError) {
-          return const Padding(
-            padding: EdgeInsets.all(32),
+          // The error text under the message is temporary, for debugging.
+          return Padding(
+            padding: const EdgeInsets.all(32),
             child: Center(
               child: Text(
-                'Could not load posts. Pull down to try again.',
+                'Could not load posts. Pull down to try again.\n\n'
+                '${snap.error}',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: _grey),
+                style: const TextStyle(color: _grey, fontSize: 12),
               ),
             ),
           );
