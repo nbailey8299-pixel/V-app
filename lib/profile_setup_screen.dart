@@ -1,0 +1,564 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'home_screen.dart';
+
+// Profile screen palette: pure black, white and grey only.
+const _grey = Color(0xFF8A8A8A);
+const _line = Color(0xFF3A3A3A);
+const _fill = Color(0xFF121212);
+
+const _platformList = ['PC', 'PlayStation', 'Xbox', 'Mobile', 'Switch'];
+const _lookingList = ['Squad', 'Casual play', 'Ranked', 'Friends'];
+
+/// Used right after sign-up, and again later to edit the profile
+/// (tap the profile picture on Home).
+class ProfileSetupScreen extends StatefulWidget {
+  const ProfileSetupScreen({super.key, this.editing = false});
+
+  /// true = opened from the profile (go back and refresh after saving)
+  /// false = first time after sign-up (go on to Home)
+  final bool editing;
+
+  @override
+  State<ProfileSetupScreen> createState() => _ProfileSetupScreenState();
+}
+
+class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
+  final _sb = Supabase.instance.client;
+  final _picker = ImagePicker();
+
+  final _username = TextEditingController();
+  final _display = TextEditingController();
+  final _bio = TextEditingController();
+  final _country = TextEditingController();
+  final _search = TextEditingController();
+  final _ids = {
+    'Discord': TextEditingController(),
+    'PSN': TextEditingController(),
+    'Steam': TextEditingController(),
+    'Xbox': TextEditingController(),
+  };
+
+  bool _loading = true;
+  bool _saving = false;
+  String? _avatarUrl, _bannerUrl;
+  Uint8List? _avatarBytes, _bannerBytes;
+  List<String> _allGames = [];
+  final Set<String> _tags = {};
+  final Set<String> _platforms = {};
+  String? _lookingFor;
+
+  static final _userRe = RegExp(r'^[a-z0-9_.]{3,20}$');
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_username, _display, _bio, _country, _search]) {
+      c.dispose();
+    }
+    for (final c in _ids.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _init() async {
+    try {
+      final uid = _sb.auth.currentUser!.id;
+      final p =
+          await _sb.from('profiles').select().eq('id', uid).maybeSingle();
+      final games = await _sb.from('games').select('name').order('name');
+      _allGames = [for (final g in games) g['name'].toString()];
+      if (p != null) {
+        _username.text = (p['username'] ?? '').toString();
+        _display.text = (p['display_name'] ?? '').toString();
+        _bio.text = (p['bio'] ?? '').toString();
+        _country.text = (p['country'] ?? '').toString();
+        _lookingFor = p['looking_for']?.toString();
+        _avatarUrl = p['avatar_url']?.toString();
+        _bannerUrl = p['banner_url']?.toString();
+        _tags.addAll(List<String>.from(p['game_tags'] ?? []));
+        _platforms.addAll(List<String>.from(p['platforms'] ?? []));
+        final ids = Map<String, dynamic>.from(p['gamer_ids'] ?? {});
+        for (final e in _ids.entries) {
+          e.value.text = (ids[e.key] ?? '').toString();
+        }
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _loading = false);
+  }
+
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+      ));
+  }
+
+  // ---- validation ----
+  int get _words {
+    final t = _bio.text.trim();
+    return t.isEmpty ? 0 : t.split(RegExp(r'\s+')).length;
+  }
+
+  String? get _missing {
+    if (!_userRe.hasMatch(_username.text.trim().toLowerCase())) {
+      return 'Username: 3 to 20 letters, numbers, _ or .';
+    }
+    if (_display.text.trim().isEmpty) return 'Add a display name';
+    if (_words > 30) return 'Bio is over 30 words';
+    if (_tags.length < 2) return 'Pick at least 2 game tags';
+    return null;
+  }
+
+  // ---- images ----
+  Future<void> _pick(bool avatar) async {
+    final f = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: avatar ? 512 : 1280,
+      imageQuality: 80,
+    );
+    if (f == null) return;
+    final bytes = await f.readAsBytes();
+    setState(() {
+      if (avatar) {
+        _avatarBytes = bytes;
+      } else {
+        _bannerBytes = bytes;
+      }
+    });
+  }
+
+  Future<String> _upload(String bucket, String name, Uint8List bytes) async {
+    final path = '${_sb.auth.currentUser!.id}/$name';
+    await _sb.storage.from(bucket).uploadBinary(
+          path,
+          bytes,
+          fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'),
+        );
+    final url = _sb.storage.from(bucket).getPublicUrl(path);
+    return '$url?v=${DateTime.now().millisecondsSinceEpoch}';
+  }
+
+  // ---- game tags ----
+  List<String> get _shown {
+    final q = _search.text.trim().toLowerCase();
+    final list = _allGames
+        .where((g) => q.isEmpty || g.toLowerCase().contains(q))
+        .toList();
+    list.sort((a, b) =>
+        (_tags.contains(b) ? 1 : 0) - (_tags.contains(a) ? 1 : 0));
+    return list;
+  }
+
+  bool get _canAdd {
+    final q = _search.text.trim().toLowerCase();
+    return q.isNotEmpty && !_allGames.any((g) => g.toLowerCase() == q);
+  }
+
+  void _toggleTag(String g) {
+    setState(() {
+      if (_tags.contains(g)) {
+        _tags.remove(g);
+      } else if (_tags.length < 7) {
+        _tags.add(g);
+      } else {
+        _snack('You can pick up to 7 game tags.');
+      }
+    });
+  }
+
+  Future<void> _addGame() async {
+    final name = _search.text.trim();
+    if (_tags.length >= 7) {
+      _snack('You can pick up to 7 game tags.');
+      return;
+    }
+    try {
+      await _sb.from('games').insert({'name': name});
+    } on PostgrestException catch (e) {
+      if (e.code != '23505') {
+        _snack(e.message);
+        return;
+      }
+    }
+    setState(() {
+      if (!_allGames.contains(name)) _allGames.add(name);
+      _tags.add(name);
+      _search.clear();
+    });
+  }
+
+  // ---- save ----
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      var avatar = _avatarUrl, banner = _bannerUrl;
+      if (_avatarBytes != null) {
+        avatar = await _upload('avatars', 'avatar.jpg', _avatarBytes!);
+      }
+      if (_bannerBytes != null) {
+        banner = await _upload('banners', 'banner.jpg', _bannerBytes!);
+      }
+      final ids = <String, String>{
+        for (final e in _ids.entries)
+          if (e.value.text.trim().isNotEmpty) e.key: e.value.text.trim(),
+      };
+      await _sb.from('profiles').update({
+        'username': _username.text.trim().toLowerCase(),
+        'display_name': _display.text.trim(),
+        'bio': _bio.text.trim(),
+        'country': _country.text.trim(),
+        'looking_for': _lookingFor,
+        'platforms': _platforms.toList(),
+        'game_tags': _tags.toList(),
+        'gamer_ids': ids,
+        'avatar_url': avatar,
+        'banner_url': banner,
+      }).eq('id', _sb.auth.currentUser!.id);
+      if (!mounted) return;
+      if (widget.editing) {
+        Navigator.of(context).pop(true);
+      } else {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const HomeScreen()),
+          (route) => false,
+        );
+      }
+    } on PostgrestException catch (e) {
+      _snack(e.code == '23505' ? 'That username is taken.' : e.message);
+    } catch (_) {
+      _snack('Could not save. Try again.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  // ---- small builders ----
+  Widget _label(String t) => Padding(
+        padding: const EdgeInsets.only(top: 26, bottom: 10),
+        child: Text(t.toUpperCase(),
+            style: const TextStyle(
+                color: _grey, fontSize: 12, letterSpacing: 1.2)),
+      );
+
+  Widget _field(
+    TextEditingController c,
+    String hint, {
+    List<TextInputFormatter>? formatters,
+    int? maxLength,
+  }) {
+    return TextField(
+      controller: c,
+      onChanged: (_) => setState(() {}),
+      inputFormatters: formatters,
+      maxLength: maxLength,
+      cursorColor: Colors.white,
+      style: const TextStyle(color: Colors.white, fontSize: 15),
+      decoration: InputDecoration(
+        hintText: hint,
+        hintStyle: const TextStyle(color: _grey),
+        counterText: '',
+        isDense: true,
+        filled: true,
+        fillColor: _fill,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _line),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Colors.white),
+        ),
+      ),
+    );
+  }
+
+  Widget _chip(String label, bool on, VoidCallback onTap, {IconData? icon}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: on ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: on ? Colors.white : _line),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (icon != null) ...[
+            Icon(icon, size: 16, color: on ? Colors.black : Colors.white),
+            const SizedBox(width: 6),
+          ],
+          Text(label,
+              style: TextStyle(
+                  color: on ? Colors.black : Colors.white, fontSize: 14)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _banner() {
+    if (_bannerBytes != null) {
+      return Image.memory(_bannerBytes!, fit: BoxFit.cover);
+    }
+    if (_bannerUrl != null && _bannerUrl!.isNotEmpty) {
+      return Image.network(_bannerUrl!, fit: BoxFit.cover);
+    }
+    return Container(color: const Color(0xFF1C1C1C));
+  }
+
+  Widget _avatar() {
+    Widget img;
+    if (_avatarBytes != null) {
+      img = Image.memory(_avatarBytes!, fit: BoxFit.cover);
+    } else if (_avatarUrl != null && _avatarUrl!.isNotEmpty) {
+      img = Image.network(_avatarUrl!, fit: BoxFit.cover);
+    } else {
+      img = const Icon(Icons.person, color: _grey, size: 48);
+    }
+    return GestureDetector(
+      onTap: () => _pick(true),
+      child: Stack(clipBehavior: Clip.none, children: [
+        Container(
+          width: 96,
+          height: 96,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: const Color(0xFF2A2A2A),
+            border: Border.all(color: Colors.black, width: 4),
+          ),
+          child: ClipOval(child: Center(child: img)),
+        ),
+        Positioned(
+          right: 0,
+          bottom: 0,
+          child: Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white,
+              border: Border.all(color: Colors.black, width: 2),
+            ),
+            child: const Icon(Icons.camera_alt, size: 14, color: Colors.black),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(
+        backgroundColor: Colors.black,
+        body: Center(child: CircularProgressIndicator(color: Colors.white)),
+      );
+    }
+    const bannerH = 190.0;
+    final top = MediaQuery.of(context).padding.top;
+    final missing = _missing;
+    final ready = missing == null;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: ListView(
+        padding: EdgeInsets.zero,
+        children: [
+          SizedBox(
+            height: bannerH + 60,
+            child: Stack(clipBehavior: Clip.none, children: [
+              // banner, fading into the black background
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: bannerH,
+                child: GestureDetector(
+                  onTap: () => _pick(false),
+                  child: Stack(fit: StackFit.expand, children: [
+                    _banner(),
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.transparent, Colors.black],
+                          stops: [0.35, 1.0],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: top + 10,
+                      right: 14,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withAlpha(150),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: _line),
+                        ),
+                        child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.image_outlined,
+                              size: 15, color: Colors.white),
+                          SizedBox(width: 6),
+                          Text('Banner',
+                              style: TextStyle(
+                                  color: Colors.white, fontSize: 13)),
+                        ]),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+              if (Navigator.of(context).canPop())
+                Positioned(
+                  top: top + 8,
+                  left: 12,
+                  child: GestureDetector(
+                    onTap: () => Navigator.of(context).pop(),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.black.withAlpha(150),
+                        border: Border.all(color: _line),
+                      ),
+                      child: const Icon(Icons.chevron_left,
+                          color: Colors.white),
+                    ),
+                  ),
+                ),
+              Positioned(left: 20, top: bannerH - 48, child: _avatar()),
+              Positioned(
+                left: 20 + 96 + 14,
+                right: 20,
+                top: bannerH - 48,
+                child: Column(children: [
+                  _field(
+                    _username,
+                    'Username',
+                    maxLength: 20,
+                    formatters: [
+                      FilteringTextInputFormatter.allow(
+                          RegExp(r'[a-zA-Z0-9_.]')),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  _field(_display, 'Display name', maxLength: 30),
+                ]),
+              ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 40),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _label('Bio'),
+                TextField(
+                  controller: _bio,
+                  onChanged: (_) => setState(() {}),
+                  maxLines: 3,
+                  minLines: 1,
+                  cursorColor: Colors.white,
+                  style: const TextStyle(color: Colors.white, fontSize: 16),
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: EdgeInsets.zero,
+                    hintText: 'Write a short bio',
+                    hintStyle: TextStyle(color: _grey),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text('$_words/30 words',
+                    style: TextStyle(
+                        color: _words > 30 ? Colors.white : _grey,
+                        fontSize: 12)),
+                _label('Platforms'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final p in _platformList)
+                    _chip(p, _platforms.contains(p), () {
+                      setState(() {
+                        if (!_platforms.remove(p)) _platforms.add(p);
+                      });
+                    }),
+                ]),
+                _label('Looking for'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final l in _lookingList)
+                    _chip(l, _lookingFor == l, () {
+                      setState(() => _lookingFor = _lookingFor == l ? null : l);
+                    }),
+                ]),
+                _label('Gamer IDs'),
+                for (final e in _ids.entries) ...[
+                  _field(e.value, e.key, maxLength: 40),
+                  const SizedBox(height: 8),
+                ],
+                _label('Country'),
+                _field(_country, 'Country', maxLength: 40),
+                _label('Game tags  ${_tags.length}/7'),
+                _field(_search, 'Search games or add your own', maxLength: 40),
+                const SizedBox(height: 12),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  if (_canAdd)
+                    _chip('Add "${_search.text.trim()}"', false, _addGame,
+                        icon: Icons.add),
+                  for (final g in _shown)
+                    _chip(g, _tags.contains(g), () => _toggleTag(g)),
+                ]),
+                const SizedBox(height: 32),
+                if (!ready)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(missing ?? '',
+                        style: const TextStyle(color: _grey, fontSize: 13)),
+                  ),
+                GestureDetector(
+                  onTap: ready && !_saving ? _save : null,
+                  child: Container(
+                    height: 56,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: ready ? Colors.white : _fill,
+                      borderRadius: BorderRadius.circular(28),
+                      border: Border.all(color: ready ? Colors.white : _line),
+                    ),
+                    child: _saving
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.black))
+                        : Text('Save profile',
+                            style: TextStyle(
+                                color: ready ? Colors.black : _grey,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w600)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

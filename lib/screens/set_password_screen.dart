@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart';
 import 'home_screen.dart';
+import 'profile_setup_screen.dart';
 
 /// Used twice:
 ///  - after the sign-up code is verified (reset = false)
@@ -43,7 +44,11 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           .updateUser(UserAttributes(password: _pw.text));
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const HomeScreen()),
+        MaterialPageRoute(
+          builder: (_) => widget.reset
+              ? const HomeScreen()
+              : const ProfileSetupScreen(),
+        ),
         (route) => false,
       );
     } on AuthException catch (e) {

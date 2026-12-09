@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'profile_setup_screen.dart';
+
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 
@@ -59,6 +61,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       await _posts;
     } catch (_) {}
+  }
+
+  /// Opens Edit Profile. When it saves, reload this screen.
+  Future<void> _edit() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => const ProfileSetupScreen(editing: true),
+      ),
+    );
+    if (saved == true && mounted) await _reload();
   }
 
   @override
@@ -210,7 +222,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     if (_mine) ...[
                       const SizedBox(width: 10),
                       GestureDetector(
-                        onTap: () => _toast(context, 'Edit profile is coming soon'),
+                        onTap: _edit,
                         child: const Icon(Icons.edit_outlined,
                             size: 20, color: Colors.white),
                       ),
@@ -292,7 +304,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             right: 0,
             bottom: 0,
             child: GestureDetector(
-              onTap: () => _toast(context, 'Change photo is coming soon'),
+              onTap: _edit,
               child: Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
