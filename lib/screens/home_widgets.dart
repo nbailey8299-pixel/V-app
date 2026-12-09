@@ -1,0 +1,374 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'profile_screen.dart';
+
+const _grey = Color(0xFF8A8A8A);
+const _dark = Color(0xFF111111);
+
+void vToast(BuildContext context, String msg) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: const Color(0xFF1A1A1A),
+      duration: const Duration(seconds: 2),
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// Avatar
+// ---------------------------------------------------------------------------
+class VAvatar extends StatelessWidget {
+  const VAvatar({super.key, required this.url, required this.size});
+  final String? url;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final has = url != null && url!.isNotEmpty;
+    return ClipOval(
+      child: Container(
+        width: size,
+        height: size,
+        color: const Color(0xFF1C1C1C),
+        child: has
+            ? Image.network(url!,
+                fit: BoxFit.cover,
+                errorBuilder: (c, e, s) =>
+                    Icon(Icons.person, color: _grey, size: size * 0.55))
+            : Icon(Icons.person, color: _grey, size: size * 0.55),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Status row (viewing and creating statuses comes later)
+// ---------------------------------------------------------------------------
+class StatusRow extends StatelessWidget {
+  const StatusRow({super.key, required this.statuses});
+
+  final Future<List<Map<String, dynamic>>> statuses;
+
+  Widget _item(BuildContext context, Widget circle, String label) {
+    return GestureDetector(
+      onTap: () => vToast(context, 'Status is coming soon'),
+      child: Padding(
+        padding: const EdgeInsets.only(right: 14),
+        child: SizedBox(
+          width: 74,
+          child: Column(children: [
+            circle,
+            const SizedBox(height: 8),
+            Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 12.5)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 112,
+      child: FutureBuilder<List<Map<String, dynamic>>>(
+        future: statuses,
+        builder: (context, snap) {
+          final list = snap.data ?? [];
+          return ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.only(left: 16),
+            children: [
+              _item(
+                context,
+                Container(
+                  width: 70,
+                  height: 70,
+                  decoration: const BoxDecoration(
+                      color: _dark, shape: BoxShape.circle),
+                  child: const Icon(Icons.add, color: Colors.white, size: 30),
+                ),
+                'Your Status',
+              ),
+              for (final s in list)
+                _item(
+                  context,
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                    child: VAvatar(
+                      url: (s['profiles'] as Map?)?['avatar_url']?.toString(),
+                      size: 64,
+                    ),
+                  ),
+                  ((s['profiles'] as Map?)?['display_name'] ??
+                          (s['profiles'] as Map?)?['username'] ??
+                          'V user')
+                      .toString(),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// One post: header, text, photos (each keeps its own shape), action icons
+// ---------------------------------------------------------------------------
+String _timeAgo(String iso) {
+  final t = DateTime.tryParse(iso)?.toLocal();
+  if (t == null) return '';
+  final d = DateTime.now().difference(t);
+  if (d.inMinutes < 1) return 'now';
+  if (d.inMinutes < 60) return '${d.inMinutes}m ago';
+  if (d.inHours < 24) return '${d.inHours}h ago';
+  return '${d.inDays}d ago';
+}
+
+Widget _postIcon(BuildContext context, IconData icon, {double turn = 0}) {
+  return GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: () => vToast(context, 'Coming soon'),
+    child: SizedBox(
+      width: 32,
+      height: 38,
+      child: Transform.rotate(
+        angle: turn,
+        child: Icon(icon, color: Colors.white, size: 26),
+      ),
+    ),
+  );
+}
+
+class PostCard extends StatelessWidget {
+  const PostCard({
+    super.key,
+    required this.post,
+    required this.mine,
+    required this.onChanged,
+  });
+
+  final Map<String, dynamic> post;
+  final bool mine;
+  final Future<void> Function() onChanged;
+
+  Future<void> _delete(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        backgroundColor: const Color(0xFF111111),
+        title: const Text('Delete this post?',
+            style: TextStyle(color: Colors.white)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(d).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(d).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await Supabase.instance.client
+          .from('posts')
+          .delete()
+          .eq('id', post['id']);
+      await onChanged();
+    } catch (_) {
+      if (context.mounted) {
+        vToast(context, 'Could not delete the post.');
+      }
+    }
+  }
+
+  Future<void> _menu(BuildContext context) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (mine)
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.white),
+              title: const Text('Delete post',
+                  style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                _delete(context);
+              },
+            )
+          else
+            ListTile(
+              leading: const Icon(Icons.flag_outlined, color: Colors.white),
+              title:
+                  const Text('Report', style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                vToast(context, 'Reporting is coming soon');
+              },
+            ),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profile = post['profiles'] as Map?;
+    final name = (profile?['display_name'] ?? profile?['username'] ?? 'V user')
+        .toString();
+    final verified = profile?['is_verified'] == true;
+    final body = (post['body'] ?? '').toString();
+    final urls = List<String>.from(post['image_urls'] ?? const []);
+    final ratios = [
+      for (final r in (post['image_ratios'] as List? ?? const []))
+        (r as num).toDouble(),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 22),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 4, 10),
+          child: Row(children: [
+            GestureDetector(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      ProfileScreen(userId: post['author_id'].toString()),
+                ),
+              ),
+              child:
+                  VAvatar(url: profile?['avatar_url']?.toString(), size: 46),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Flexible(
+                      child: Text(name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600)),
+                    ),
+                    if (verified) ...[
+                      const SizedBox(width: 6),
+                      const Icon(Icons.verified, size: 17, color: Colors.white),
+                    ],
+                  ]),
+                  Text(_timeAgo((post['created_at'] ?? '').toString()),
+                      style: const TextStyle(color: _grey, fontSize: 13)),
+                ],
+              ),
+            ),
+            IconButton(
+              onPressed: () => _menu(context),
+              icon: const Icon(Icons.more_vert, color: Colors.white),
+            ),
+          ]),
+        ),
+        if (body.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Text(body,
+                style: const TextStyle(
+                    color: Colors.white, fontSize: 17, height: 1.35)),
+          ),
+        _PostMedia(urls: urls, ratios: ratios),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+          child: Row(children: [
+            _postIcon(context, Icons.favorite_border),
+            _postIcon(context, Icons.chat_bubble_outline),
+            _postIcon(context, Icons.sync),
+            const Spacer(),
+            _postIcon(context, Icons.send_outlined, turn: -0.45),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Edge to edge, no frame. One photo keeps its own shape (tall or wide,
+/// within limits). 2 to 4 photos use a tidy grid.
+class _PostMedia extends StatelessWidget {
+  const _PostMedia({required this.urls, required this.ratios});
+
+  final List<String> urls;
+  final List<double> ratios;
+
+  double _r(int i) {
+    final v = i < ratios.length ? ratios[i] : 1.0;
+    return v.clamp(0.6, 1.9).toDouble();
+  }
+
+  Widget _img(int i, double ratio) =>
+      AspectRatio(aspectRatio: ratio, child: _NetImg(urls[i]));
+
+  Widget _row(int a, int b) => Row(children: [
+        Expanded(child: _img(a, 1)),
+        const SizedBox(width: 2),
+        Expanded(child: _img(b, 1)),
+      ]);
+
+  @override
+  Widget build(BuildContext context) {
+    switch (urls.length) {
+      case 0:
+        return const SizedBox.shrink();
+      case 1:
+        return _img(0, _r(0));
+      case 2:
+        return _row(0, 1);
+      case 3:
+        return Column(children: [
+          _img(0, _r(0)),
+          const SizedBox(height: 2),
+          _row(1, 2),
+        ]);
+      default:
+        return Column(children: [
+          _row(0, 1),
+          const SizedBox(height: 2),
+          _row(2, 3),
+        ]);
+    }
+  }
+}
+
+class _NetImg extends StatelessWidget {
+  const _NetImg(this.url);
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    return Image.network(
+      url,
+      fit: BoxFit.cover,
+      loadingBuilder: (context, child, progress) =>
+          progress == null ? child : Container(color: _dark),
+      errorBuilder: (context, error, stack) => Container(
+        color: _dark,
+        child: const Icon(Icons.broken_image_outlined, color: _grey),
+      ),
+    );
+  }
+}
