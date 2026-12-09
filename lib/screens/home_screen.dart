@@ -429,14 +429,26 @@ class _PostCard extends StatelessWidget {
                   const Text('Report', style: TextStyle(color: Colors.white)),
               onTap: () {
                 Navigator.of(sheet).pop();
-                _toast(context, 'Reporting is coming soon');
-              },
-            ),
-        ]),
-      ),
+                _toast(context, 'Reporting is class _ComingSoon extends StatelessWidget {
+  const _ComingSoon({required this.title, required this.icon});
+
+  final String title;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 48, color: _grey),
+        const SizedBox(height: 16),
+        Text(title,
+            style: const TextStyle(color: Colors.white, fontSize: 20)),
+        const SizedBox(height: 6),
+        const Text('Coming soon', style: TextStyle(color: _grey)),
+      ]),
     );
   }
-
+}
   @override
   Widget build(BuildContext context) {
     final profile = post['profiles'] as Map?;
