@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart' show VMark;
 import 'create_post_screen.dart';
+import 'profile_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
@@ -180,7 +181,13 @@ class _HomeFeedState extends State<_HomeFeed> {
                 child: Row(children: [
                   const VMark(width: 38),
                   const Spacer(),
-                  _Avatar(url: snap.data?['avatar_url']?.toString(), size: 40),
+                  GestureDetector(
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const ProfileScreen()),
+                    ),
+                    child: _Avatar(
+                        url: snap.data?['avatar_url']?.toString(), size: 40),
+                  ),
                 ]),
               ),
             ),
@@ -424,7 +431,16 @@ class _PostCard extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 4, 10),
           child: Row(children: [
-            _Avatar(url: profile?['avatar_url']?.toString(), size: 46),
+            GestureDetector(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      ProfileScreen(userId: post['author_id'].toString()),
+                ),
+              ),
+              child: _Avatar(
+                  url: profile?['avatar_url']?.toString(), size: 46),
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
