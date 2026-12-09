@@ -25,10 +25,13 @@ jobs:
           python-version: "3.12"
 
       # Sets the app name to "V", the black theme and the V icons.
+      # The script is found wherever it sits in the repo.
       - name: Brand web files (name and icons)
         run: |
           pip install pillow
-          python tools/brand_web.py
+          script=$(find . -name brand_web.py -not -path "./build/*" | head -1)
+          echo "Using script: $script"
+          python "$script"
 
       - run: flutter pub get
 
