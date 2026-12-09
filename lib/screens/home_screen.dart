@@ -47,7 +47,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return IconButton(
       onPressed: onTap,
       iconSize: 29,
-      color: on ? Colors.white : const Color(0xFFB5B5B5),
+      color: on ? Colors.white : const Color(0xFF9A9A9A),
       icon: Icon(icon),
     );
   }
@@ -73,16 +73,15 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _nav(_index == 0 ? Icons.home_filled : Icons.home_outlined,
-                    () => setState(() => _index = 0),
+                _nav(Icons.home_outlined, () => setState(() => _index = 0),
                     on: _index == 0),
                 _nav(Icons.chat_bubble_outline,
                     () => setState(() => _index = 1),
                     on: _index == 1),
                 _nav(Icons.search, () => setState(() => _index = 2),
                     on: _index == 2),
-                _nav(Icons.add_box_outlined, _onPlus),
-                _nav(Icons.repeat,
+                _nav(Icons.add, _onPlus),
+                _nav(Icons.sell_outlined,
                     () => _toast(context, 'Trade unlocks when V reaches 3,000 users')),
               ],
             ),
@@ -177,20 +176,31 @@ class _HomeFeedState extends State<_HomeFeed> {
             FutureBuilder<Map<String, dynamic>?>(
               future: _me,
               builder: (context, snap) => Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-                child: Row(children: [
-                  const VMark(width: 38),
-                  const Spacer(),
-                  GestureDetector(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const ProfileScreen()),
-                    ),
-                    child: _Avatar(
-                        url: snap.data?['avatar_url']?.toString(), size: 40),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: SizedBox(
+                  height: 52,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      const VMark(width: 40),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: GestureDetector(
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                                builder: (_) => const ProfileScreen()),
+                          ),
+                          child: _Avatar(
+                              url: snap.data?['avatar_url']?.toString(),
+                              size: 50),
+                        ),
+                      ),
+                    ],
                   ),
-                ]),
+                ),
               ),
             ),
+            const SizedBox(height: 22),
             _StatusRow(statuses: _statuses),
             const SizedBox(height: 14),
             FutureBuilder<List<Map<String, dynamic>>>(
@@ -339,6 +349,21 @@ String _timeAgo(String iso) {
   return '${d.inDays}d ago';
 }
 
+Widget _postIcon(BuildContext context, IconData icon, {double turn = 0}) {
+  return GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: () => _toast(context, 'Coming soon'),
+    child: SizedBox(
+      width: 32,
+      height: 38,
+      child: Transform.rotate(
+        angle: turn,
+        child: Icon(icon, color: Colors.white, size: 26),
+      ),
+    ),
+  );
+}
+
 class _PostCard extends StatelessWidget {
   const _PostCard({
     super.key,
@@ -480,18 +505,13 @@ class _PostCard extends StatelessWidget {
           ),
         _PostMedia(urls: urls, ratios: ratios),
         Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
           child: Row(children: [
-            for (final icon in const [
-              Icons.favorite_border,
-              Icons.chat_bubble_outline,
-              Icons.repeat,
-              Icons.send_outlined,
-            ])
-              IconButton(
-                onPressed: () => _toast(context, 'Coming soon'),
-                icon: Icon(icon, color: Colors.white, size: 27),
-              ),
+            _postIcon(context, Icons.favorite_border),
+            _postIcon(context, Icons.chat_bubble_outline),
+            _postIcon(context, Icons.sync),
+            const Spacer(),
+            _postIcon(context, Icons.send_outlined, turn: -0.45),
           ]),
         ),
       ]),
@@ -601,11 +621,4 @@ class _ComingSoon extends StatelessWidget {
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Icon(icon, size: 48, color: _grey),
         const SizedBox(height: 16),
-        Text(title,
-            style: const TextStyle(color: Colors.white, fontSize: 20)),
-        const SizedBox(height: 6),
-        const Text('Coming soon', style: TextStyle(color: _grey)),
-      ]),
-    );
-  }
-}
+        Text
