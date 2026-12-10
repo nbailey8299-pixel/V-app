@@ -1,0 +1,432 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'chat_screen.dart';
+
+const _grey = Color(0xFF8A8A8A);
+const _dark = Color(0xFF111111);
+const _line = Color(0xFF1E1E1E);
+
+/// The Comms tab: Chat, Group, Community and Huddle.
+/// Only Chat works for now. Group and Community are placeholders and
+/// Huddle stays locked until VEIL.
+class CommsScreen extends StatefulWidget {
+  const CommsScreen({super.key});
+
+  @override
+  State<CommsScreen> createState() => _CommsScreenState();
+}
+
+class _CommsScreenState extends State<CommsScreen> {
+  final _sb = Supabase.instance.client;
+  static const _tabs = ['Chat', 'Group', 'Community', 'Huddle'];
+  int _tab = 0;
+  late Future<List<Map<String, dynamic>>> _chats = _loadChats();
+
+  String get _me => _sb.auth.currentUser!.id;
+
+  Future<List<Map<String, dynamic>>> _loadChats() async {
+    final rows = await _sb.rpc('my_chats');
+    return [
+      for (final r in (rows as List)) Map<String, dynamic>.from(r as Map),
+    ];
+  }
+
+  Future<void> _reload() async {
+    setState(() => _chats = _loadChats());
+    try {
+      await _chats;
+    } catch (_) {}
+  }
+
+  void _toast(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
+  // ---- people you can start a chat with (accepted connections) ----
+  Future<List<Map<String, dynamic>>> _loadConnected() async {
+    final rows = await _sb
+        .from('connections')
+        .select('requester, addressee')
+        .eq('status', 'accepted')
+        .or('requester.eq.$_me,addressee.eq.$_me');
+    final ids = <String>[
+      for (final r in rows)
+        (r['requester'] == _me ? r['addressee'] : r['requester']).toString(),
+    ];
+    if (ids.isEmpty) return [];
+    final ps = await _sb
+        .from('profiles')
+        .select('id, username, display_name, avatar_url')
+        .or(ids.map((i) => 'id.eq.$i').join(','));
+    return List<Map<String, dynamic>>.from(ps);
+  }
+
+  Future<void> _newChat() async {
+    final picked = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      backgroundColor: _dark,
+      isScrollControlled: true,
+      builder: (sheet) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.6,
+        child: Column(children: [
+          const SizedBox(height: 16),
+          const Text('New chat',
+              style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Expanded(
+            child: FutureBuilder<List<Map<String, dynamic>>>(
+              future: _loadConnected(),
+              builder: (context, snap) {
+                if (snap.connectionState != ConnectionState.done) {
+                  return const Center(
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white),
+                  );
+                }
+                if (snap.hasError) {
+                  return const Center(
+                    child: Text('Could not load your connections.',
+                        style: TextStyle(color: _grey)),
+                  );
+                }
+                final people = snap.data ?? [];
+                if (people.isEmpty) {
+                  return const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Center(
+                      child: Text(
+                        'Connect with people first, then you can message them.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: _grey, fontSize: 15),
+                      ),
+                    ),
+                  );
+                }
+                return ListView.builder(
+                  itemCount: people.length,
+                  itemBuilder: (context, i) {
+                    final p = people[i];
+                    final name =
+                        (p['display_name'] ?? p['username'] ?? 'V user')
+                            .toString();
+                    return ListTile(
+                      leading: ChatAvatar(
+                          url: p['avatar_url']?.toString(), size: 44),
+                      title: Text(name,
+                          style: const TextStyle(color: Colors.white)),
+                      subtitle: Text('@${p['username'] ?? ''}',
+                          style: const TextStyle(color: _grey)),
+                      onTap: () => Navigator.of(sheet).pop(p),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ]),
+      ),
+    );
+    if (picked != null) await _startWith(picked);
+  }
+
+  Future<void> _startWith(Map<String, dynamic> p) async {
+    try {
+      final cid = await _sb.rpc('start_chat', params: {'other': p['id']});
+      if (!mounted) return;
+      await _open(
+        cid.toString(),
+        p['id'].toString(),
+        (p['display_name'] ?? p['username'] ?? 'V user').toString(),
+        p['avatar_url']?.toString(),
+      );
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Could not open the chat. Try again.');
+    }
+  }
+
+  Future<void> _open(
+      String cid, String otherId, String name, String? avatar) async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ChatScreen(
+        conversationId: cid,
+        otherId: otherId,
+        name: name,
+        avatarUrl: avatar,
+      ),
+    ));
+    if (mounted) _reload();
+  }
+
+  // ---- screen ----
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      floatingActionButton: _tab == 0
+          ? FloatingActionButton(
+              onPressed: _newChat,
+              backgroundColor: const Color(0xFF161616),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18)),
+              child: const Icon(Icons.add),
+            )
+          : null,
+      body: SafeArea(
+        bottom: false,
+        child: Column(children: [
+          _header(),
+          _tabBar(),
+          const SizedBox(height: 4),
+          Expanded(child: _content()),
+        ]),
+      ),
+    );
+  }
+
+  Widget _header() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+      child: Row(children: [
+        IconButton(
+          onPressed: () => _toast('Search is coming soon'),
+          icon: const Icon(Icons.search, color: Colors.white),
+        ),
+        const Expanded(
+          child: Center(
+            child: Text('Comms',
+                style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w600)),
+          ),
+        ),
+        IconButton(
+          onPressed: () => _toast('Coming soon'),
+          icon: const Icon(Icons.more_vert, color: Colors.white),
+        ),
+      ]),
+    );
+  }
+
+  Widget _tabBar() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0C0C0C),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: _line),
+      ),
+      child: Row(children: [
+        for (var i = 0; i < _tabs.length; i++)
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _tab = i),
+              child: Container(
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color:
+                      _tab == i ? const Color(0xFF1C1C1C) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Text(_tabs[i],
+                    style: TextStyle(
+                        color: _tab == i ? Colors.white : _grey,
+                        fontSize: 14.5,
+                        fontWeight:
+                            _tab == i ? FontWeight.w600 : FontWeight.w500)),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  Widget _content() {
+    switch (_tab) {
+      case 0:
+        return _chatList();
+      case 1:
+        return _placeholder(Icons.groups_outlined, 'Groups',
+            'Groups are coming soon.');
+      case 2:
+        return _placeholder(Icons.public, 'Communities',
+            'Communities are coming soon.');
+      default:
+        return _placeholder(Icons.lock_outline, 'Huddle', 'Unlock soon.');
+    }
+  }
+
+  Widget _placeholder(IconData icon, String title, String text) {
+    return Center(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, color: _grey, size: 40),
+        const SizedBox(height: 14),
+        Text(title,
+            style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w600)),
+        const SizedBox(height: 6),
+        Text(text, style: const TextStyle(color: _grey, fontSize: 15)),
+      ]),
+    );
+  }
+
+  Widget _chatList() {
+    return RefreshIndicator(
+      color: Colors.black,
+      backgroundColor: Colors.white,
+      onRefresh: _reload,
+      child: FutureBuilder<List<Map<String, dynamic>>>(
+        future: _chats,
+        builder: (context, snap) {
+          if (snap.connectionState != ConnectionState.done) {
+            return const Center(
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: Colors.white),
+            );
+          }
+          if (snap.hasError) {
+            return ListView(children: const [
+              SizedBox(height: 120),
+              Center(
+                child: Text('Could not load chats. Pull down to try again.',
+                    style: TextStyle(color: _grey)),
+              ),
+            ]);
+          }
+          final chats = snap.data ?? [];
+          if (chats.isEmpty) {
+            return ListView(children: const [
+              SizedBox(height: 120),
+              Center(
+                child: Text('No chats yet.',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600)),
+              ),
+              SizedBox(height: 8),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: 40),
+                child: Text(
+                  'Tap + to message someone you are connected with.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: _grey, fontSize: 15),
+                ),
+              ),
+            ]);
+          }
+          return ListView.builder(
+            padding: const EdgeInsets.only(bottom: 90),
+            itemCount: chats.length,
+            itemBuilder: (context, i) => _row(chats[i]),
+          );
+        },
+      ),
+    );
+  }
+
+  String _preview(Map<String, dynamic> r) {
+    if (r['last_at'] == null) return 'Say hi';
+    if (r['last_deleted'] == true) return 'Message deleted';
+    final b = (r['last_body'] ?? '').toString().replaceAll('\n', ' ');
+    return r['last_sender'] == _me ? 'You: $b' : b;
+  }
+
+  Widget _row(Map<String, dynamic> r) {
+    final name = (r['other_name'] ?? r['other_username'] ?? 'V user').toString();
+    final avatar = r['other_avatar']?.toString();
+    final unread = int.tryParse('${r['unread']}') ?? 0;
+    final at = r['last_at'] == null
+        ? null
+        : DateTime.parse(r['last_at'].toString()).toLocal();
+
+    return InkWell(
+      onTap: () => _open(
+        r['conversation_id'].toString(),
+        r['other_id'].toString(),
+        name,
+        avatar,
+      ),
+      child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(children: [
+            ChatAvatar(url: avatar, size: 54),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(name,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 3),
+                  Text(_preview(r),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: unread > 0 ? Colors.white : _grey,
+                          fontSize: 14.5)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(at == null ? '' : chatAgo(at),
+                    style: const TextStyle(color: _grey, fontSize: 13)),
+                const SizedBox(height: 6),
+                if (unread > 0)
+                  Container(
+                    constraints: const BoxConstraints(minWidth: 22),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(unread > 99 ? '99+' : '$unread',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Colors.black,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700)),
+                  )
+                else
+                  const SizedBox(height: 22),
+              ],
+            ),
+          ]),
+        ),
+        Container(
+          height: 1,
+          margin: const EdgeInsets.only(left: 84),
+          color: _line,
+        ),
+      ]),
+    );
+  }
+}
