@@ -519,7 +519,13 @@ class _HomeFeedState extends State<_HomeFeed> {
           children: [
             _header(),
             const SizedBox(height: 16),
-            StatusRow(statuses: _statuses),
+            FutureBuilder<Map<String, dynamic>?>(
+              future: _me,
+              builder: (context, snap) => StatusRow(
+                statuses: _statuses,
+                myAvatarUrl: snap.data?['avatar_url']?.toString(),
+              ),
+            ),
             const SizedBox(height: 10),
             _postList(),
             const SizedBox(height: 30),

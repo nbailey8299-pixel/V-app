@@ -242,9 +242,9 @@ class _PostEngagementState extends State<PostEngagement> {
       transitionBuilder: (child, anim) =>
           ScaleTransition(scale: anim, child: child),
       child: Icon(
-        _liked ? Icons.favorite : Icons.favorite_border,
+        _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
         key: ValueKey(_liked),
-        size: 28,
+        size: 29,
         color: _liked ? _red : Colors.white,
       ),
     );
@@ -278,8 +278,8 @@ class _PostEngagementState extends State<PostEngagement> {
           _stat(_heart(), _likes, () => _setLiked(!_liked)),
           const SizedBox(width: 24),
           _stat(
-            const Icon(Icons.chat_bubble_outline,
-                size: 26, color: Colors.white),
+            const Icon(Icons.chat_bubble_outline_rounded,
+                size: 27, color: Colors.white),
             _comments,
             _openComments,
           ),
@@ -291,8 +291,8 @@ class _PostEngagementState extends State<PostEngagement> {
               padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
               child: Transform.scale(
                 scaleX: -1,
-                child: const Icon(Icons.reply_outlined,
-                    size: 28, color: Colors.white),
+                child: const Icon(Icons.reply_rounded,
+                    size: 30, color: Colors.white),
               ),
             ),
           ),
@@ -357,7 +357,7 @@ class _HeartBurstState extends State<_HeartBurst>
                 child: Transform.scale(
                   scale: scale,
                   child: const Icon(
-                    Icons.favorite,
+                    Icons.favorite_rounded,
                     size: 90,
                     color: _red,
                     shadows: [Shadow(blurRadius: 24, color: Colors.black54)],

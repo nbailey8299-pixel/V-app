@@ -48,9 +48,12 @@ class VAvatar extends StatelessWidget {
 // Status row (viewing and creating statuses comes later)
 // ---------------------------------------------------------------------------
 class StatusRow extends StatelessWidget {
-  const StatusRow({super.key, required this.statuses});
+  const StatusRow({super.key, required this.statuses, this.myAvatarUrl});
 
   final Future<List<Map<String, dynamic>>> statuses;
+
+  /// Your own picture, shown in the "Your Status" circle.
+  final String? myAvatarUrl;
 
   Widget _item(BuildContext context, Widget circle, String label) {
     return GestureDetector(
@@ -72,6 +75,46 @@ class StatusRow extends StatelessWidget {
     );
   }
 
+  /// Your own circle: your picture in a soft ring, with a small white plus
+  /// badge sitting on the bottom right edge, partly inside the circle.
+  Widget _own(BuildContext context) {
+    return _item(
+      context,
+      SizedBox(
+        width: 64,
+        height: 64,
+        child: Stack(clipBehavior: Clip.none, children: [
+          Container(
+            width: 64,
+            height: 64,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: const Color(0xFF1C1C1C),
+              border: Border.all(color: const Color(0xFF5A5A5A), width: 1.5),
+            ),
+            child: VAvatar(url: myAvatarUrl, size: 54),
+          ),
+          Positioned(
+            right: -3,
+            bottom: -3,
+            child: Container(
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.black, width: 2),
+              ),
+              child: const Icon(Icons.add, size: 16, color: Colors.black),
+            ),
+          ),
+        ]),
+      ),
+      'Your Status',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return SizedBox(
@@ -84,17 +127,7 @@ class StatusRow extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.only(left: 16),
             children: [
-              _item(
-                context,
-                Container(
-                  width: 64,
-                  height: 64,
-                  decoration: const BoxDecoration(
-                      color: _dark, shape: BoxShape.circle),
-                  child: const Icon(Icons.add, color: Colors.white, size: 28),
-                ),
-                'Your Status',
-              ),
+              _own(context),
               for (final s in list)
                 _item(
                   context,
@@ -136,6 +169,7 @@ String _timeAgo(String iso) {
 }
 
 /// A thin line that fades out at both ends, so it blends into the background.
+/// It is a little more visible than before in the middle.
 class _FadeDivider extends StatelessWidget {
   const _FadeDivider();
 
@@ -148,12 +182,32 @@ class _FadeDivider extends StatelessWidget {
         gradient: LinearGradient(
           colors: [
             Color(0x00FFFFFF),
-            Color(0x24FFFFFF),
+            Color(0x38FFFFFF),
+            Color(0x38FFFFFF),
             Color(0x00FFFFFF),
           ],
+          stops: [0.0, 0.2, 0.8, 1.0],
         ),
       ),
     );
+  }
+}
+
+/// How tall a post's photos may get, as a share of the screen height.
+/// Each post gets one of three sizes (decided by its id, so a post always
+/// looks the same): big as before, medium, or small.
+double _heightShare(String postId) {
+  var sum = 0;
+  for (final c in postId.codeUnits) {
+    sum += c;
+  }
+  switch (sum % 3) {
+    case 0:
+      return 0.5; // big: the same as before
+    case 1:
+      return 0.4; // medium
+    default:
+      return 0.32; // small
   }
 }
 
@@ -305,8 +359,12 @@ class PostCard extends StatelessWidget {
           initialLiked: post['liked'] as bool?,
           initialLikes: (post['like_count'] as num?)?.toInt(),
           initialComments: (post['comment_count'] as num?)?.toInt(),
-          mediaBuilder: (wrap) =>
-              _PostMedia(urls: urls, ratios: ratios, wrap: wrap),
+          mediaBuilder: (wrap) => _PostMedia(
+            urls: urls,
+            ratios: ratios,
+            wrap: wrap,
+            heightShare: _heightShare(post['id'].toString()),
+          ),
         ),
         const _FadeDivider(),
       ]),
@@ -315,19 +373,22 @@ class PostCard extends StatelessWidget {
 }
 
 /// Edge to edge, no frame. Every photo keeps its own shape (tall, square
-/// or wide), but together the photos of one post never use more than half
-/// of the screen height. 2 to 4 photos use a tidy grid.
+/// or wide), but together the photos of one post never use more than
+/// [heightShare] of the screen height (0.5, 0.4 or 0.32 depending on the
+/// post). 2 to 4 photos use a tidy grid.
 /// Every photo is wrapped so a tap opens it and a double tap likes the post.
 class _PostMedia extends StatelessWidget {
   const _PostMedia({
     required this.urls,
     required this.ratios,
     required this.wrap,
+    required this.heightShare,
   });
 
   final List<String> urls;
   final List<double> ratios;
   final TileWrap wrap;
+  final double heightShare;
 
   /// The photo's own shape (width / height), but never taller than [maxH]
   /// when it is [w] wide, and never wider than 1.9.
@@ -353,8 +414,8 @@ class _PostMedia extends StatelessWidget {
     if (urls.isEmpty) return const SizedBox.shrink();
     return LayoutBuilder(builder: (context, c) {
       final w = c.maxWidth;
-      // A post's photos never use more than half of the screen height.
-      final maxH = MediaQuery.of(context).size.height * 0.5;
+      // A post's photos never use more than its share of the screen height.
+      final maxH = MediaQuery.of(context).size.height * heightShare;
       final tile = (w - 2) / 2; // one square tile in a row of two
       switch (urls.length) {
         case 1:
