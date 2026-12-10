@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart' show VMark;
+import 'comms_screen.dart';
 import 'create_post_screen.dart';
 import 'home_widgets.dart';
 import 'profile_screen.dart';
@@ -67,10 +68,7 @@ class _HomeScreenState extends State<HomeScreen> {
         index: _index,
         children: [
           _HomeFeed(key: ValueKey(_refresh)),
-          const _ComingSoon(
-            title: 'Comms',
-            icon: Icons.chat_bubble_outline,
-          ),
+          const CommsScreen(),
           const SearchScreen(),
         ],
       ),
@@ -417,7 +415,7 @@ class _NotificationsPage extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Coming soon pages
+// Coming soon pages (currently unused: Comms now opens CommsScreen)
 // ---------------------------------------------------------------------------
 
 class _ComingSoon extends StatelessWidget {
