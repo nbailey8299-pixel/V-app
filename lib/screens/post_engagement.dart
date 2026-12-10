@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../widgets/v_icons.dart';
 import 'comments_sheet.dart';
 import 'photo_viewer_screen.dart';
 
@@ -278,8 +279,7 @@ class _PostEngagementState extends State<PostEngagement> {
           _stat(_heart(), _likes, () => _setLiked(!_liked)),
           const SizedBox(width: 24),
           _stat(
-            const Icon(Icons.chat_bubble_outline_rounded,
-                size: 27, color: Colors.white),
+            const VBubbleIcon(size: 27),
             _comments,
             _openComments,
           ),

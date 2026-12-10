@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart' show VMark;
+import '../widgets/v_icons.dart';
 import 'comms_screen.dart';
 import 'create_post_screen.dart';
 import 'home_widgets.dart';
@@ -51,6 +52,7 @@ class _HomeScreenState extends State<HomeScreen> {
     VoidCallback onTap, {
     bool on = false,
     bool tile = false,
+    Widget Function(Color color, bool on)? builder,
   }) {
     return Expanded(
       child: Tooltip(
@@ -69,10 +71,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     : (on ? const Color(0xFF242424) : Colors.transparent),
                 borderRadius: BorderRadius.circular(16),
               ),
-              child: Icon(
-                on ? activeIcon : icon,
-                size: 28,
-                color: (on || tile) ? Colors.white : _grey,
+              child: Center(
+                child: builder != null
+                    ? builder((on || tile) ? Colors.white : _grey, on)
+                    : Icon(
+                        on ? activeIcon : icon,
+                        size: 28,
+                        color: (on || tile) ? Colors.white : _grey,
+                      ),
               ),
             ),
           ),
@@ -121,6 +127,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     'Comms',
                     () => setState(() => _index = 1),
                     on: _index == 1,
+                    builder: (color, on) =>
+                        VBubbleIcon(size: 28, color: color, filled: on),
                   ),
                   _nav(
                     Icons.search_rounded,
