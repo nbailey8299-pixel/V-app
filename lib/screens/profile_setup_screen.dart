@@ -37,6 +37,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   final _bio = TextEditingController();
   final _country = TextEditingController();
   final _search = TextEditingController();
+  final _gameUid = TextEditingController();
   final _ids = {
     'Discord': TextEditingController(),
     'PSN': TextEditingController(),
@@ -53,8 +54,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   final Set<String> _tags = {};
   final Set<String> _platforms = {};
   String? _lookingFor;
+  String? _uidGame;
 
   static final _userRe = RegExp(r'^[a-z0-9_.]{3,20}$');
+  static final _uidRe = RegExp(r'^[A-Za-z0-9#_-]{4,24}$');
 
   @override
   void initState() {
@@ -64,7 +67,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
   @override
   void dispose() {
-    for (final c in [_username, _display, _bio, _country, _search]) {
+    for (final c in [_username, _display, _bio, _country, _search, _gameUid]) {
       c.dispose();
     }
     for (final c in _ids.values) {
@@ -91,6 +94,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         _bio.text = (p['bio'] ?? '').toString();
         _country.text = (p['country'] ?? '').toString();
         _lookingFor = p['looking_for']?.toString();
+        _gameUid.text = (p['game_uid'] ?? '').toString();
+        final ug = (p['game_uid_game'] ?? '').toString();
+        _uidGame = ug.isEmpty ? null : ug;
         _avatarUrl = p['avatar_url']?.toString();
         _bannerUrl = p['banner_url']?.toString();
         _tags.addAll(List<String>.from(p['game_tags'] ?? []));
@@ -126,6 +132,15 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     if (_display.text.trim().isEmpty) return 'Add a display name';
     if (_words > 30) return 'Bio is over 30 words';
     if (_tags.length < 2) return 'Pick at least 2 game tags';
+    final u = _gameUid.text.trim();
+    if (u.isNotEmpty) {
+      if (_uidGame == null || !_tags.contains(_uidGame)) {
+        return 'Pick the game your UID is for';
+      }
+      if (!_uidRe.hasMatch(u)) {
+        return 'UID: 4 to 24 letters, numbers, # _ or -';
+      }
+    }
     return null;
   }
 
@@ -184,6 +199,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     setState(() {
       if (_tags.contains(g)) {
         _tags.remove(g);
+        if (_uidGame == g) _uidGame = null;
       } else if (_tags.length < 7) {
         _tags.add(g);
       } else {
@@ -218,6 +234,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         for (final e in _ids.entries)
           if (e.value.text.trim().isNotEmpty) e.key: e.value.text.trim(),
       };
+      final uidText = _gameUid.text.trim();
       await _sb.from('profiles').update({
         'username': _username.text.trim().toLowerCase(),
         'display_name': _display.text.trim(),
@@ -227,6 +244,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         'platforms': _platforms.toList(),
         'game_tags': _tags.toList(),
         'gamer_ids': ids,
+        'game_uid': uidText.isEmpty ? null : uidText,
+        'game_uid_game': uidText.isEmpty ? null : _uidGame,
         'avatar_url': avatar,
         'banner_url': banner,
       }).eq('id', _sb.auth.currentUser!.id);
@@ -513,6 +532,27 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 for (final e in _ids.entries) ...[
                   _field(e.value, e.key, maxLength: 40),
                   const SizedBox(height: 8),
+                ],
+                _label('Game UID'),
+                if (_tags.isEmpty)
+                  const Text('Pick your game tags first, then choose the game your UID is for.',
+                      style: TextStyle(color: _grey, fontSize: 13))
+                else ...[
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final g in _tags)
+                      _chip(g, _uidGame == g, () {
+                        setState(() => _uidGame = _uidGame == g ? null : g);
+                      }),
+                  ]),
+                  const SizedBox(height: 10),
+                  _field(
+                    _gameUid,
+                    _uidGame == null ? 'Pick a game above, then enter your UID' : 'Your $_uidGame UID',
+                    maxLength: 24,
+                    formatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9#_-]')),
+                    ],
+                  ),
                 ],
                 _label('Country'),
                 _field(_country, 'Country', maxLength: 40),
