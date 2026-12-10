@@ -49,6 +49,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   String? _avatarUrl, _bannerUrl;
   Uint8List? _avatarBytes, _bannerBytes;
   List<String> _allGames = [];
+  List<String> _suggested = [];
   final Set<String> _tags = {};
   final Set<String> _platforms = {};
   String? _lookingFor;
@@ -77,8 +78,13 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       final uid = _sb.auth.currentUser!.id;
       final p =
           await _sb.from('profiles').select().eq('id', uid).maybeSingle();
-      final games = await _sb.from('games').select('name').order('name');
+      final games =
+          await _sb.from('games').select('name, suggested').order('name');
       _allGames = [for (final g in games) g['name'].toString()];
+      _suggested = [
+        for (final g in games)
+          if (g['suggested'] == true) g['name'].toString(),
+      ];
       if (p != null) {
         _username.text = (p['username'] ?? '').toString();
         _display.text = (p['display_name'] ?? '').toString();
@@ -155,17 +161,23 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   // ---- game tags ----
   List<String> get _shown {
     final q = _search.text.trim().toLowerCase();
-    final list = _allGames
-        .where((g) => q.isEmpty || g.toLowerCase().contains(q))
-        .toList();
+    if (q.isEmpty) {
+      // nothing typed: your own tags first, then the suggested games
+      return [
+        ..._tags,
+        ..._suggested.where((g) => !_tags.contains(g)),
+      ];
+    }
+    final list =
+        _allGames.where((g) => g.toLowerCase().contains(q)).toList();
     list.sort((a, b) =>
         (_tags.contains(b) ? 1 : 0) - (_tags.contains(a) ? 1 : 0));
-    return list;
+    return list.take(30).toList();
   }
 
-  bool get _canAdd {
+  bool get _canRequest {
     final q = _search.text.trim().toLowerCase();
-    return q.isNotEmpty && !_allGames.any((g) => g.toLowerCase() == q);
+    return q.length >= 2 && !_allGames.any((g) => g.toLowerCase() == q);
   }
 
   void _toggleTag(String g) {
@@ -180,25 +192,15 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     });
   }
 
-  Future<void> _addGame() async {
+  Future<void> _requestGame() async {
     final name = _search.text.trim();
-    if (_tags.length >= 7) {
-      _snack('You can pick up to 7 game tags.');
-      return;
-    }
     try {
-      await _sb.from('games').insert({'name': name});
+      await _sb.from('game_requests').insert({'name': name});
+      setState(() => _search.clear());
+      _snack('Thanks! We will review "$name".');
     } on PostgrestException catch (e) {
-      if (e.code != '23505') {
-        _snack(e.message);
-        return;
-      }
+      _snack(e.message);
     }
-    setState(() {
-      if (!_allGames.contains(name)) _allGames.add(name);
-      _tags.add(name);
-      _search.clear();
-    });
   }
 
   // ---- save ----
@@ -515,11 +517,12 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 _label('Country'),
                 _field(_country, 'Country', maxLength: 40),
                 _label('Game tags  ${_tags.length}/7'),
-                _field(_search, 'Search games or add your own', maxLength: 40),
+                _field(_search, 'Search 700+ games', maxLength: 40),
                 const SizedBox(height: 12),
                 Wrap(spacing: 8, runSpacing: 8, children: [
-                  if (_canAdd)
-                    _chip('Add "${_search.text.trim()}"', false, _addGame,
+                  if (_canRequest)
+                    _chip('Request "${_search.text.trim()}"', false,
+                        _requestGame,
                         icon: Icons.add),
                   for (final g in _shown)
                     _chip(g, _tags.contains(g), () => _toggleTag(g)),
