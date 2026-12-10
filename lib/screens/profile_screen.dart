@@ -1,19 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'photo_viewer_screen.dart';
 import 'profile_setup_screen.dart';
+import 'settings_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
+const _blue = Color(0xFF4DA3FF);
 
-void _toast(BuildContext context, String msg) {
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      content: Text(msg),
-      backgroundColor: const Color(0xFF1A1A1A),
-      duration: const Duration(seconds: 2),
-    ));
+class _MenuItem {
+  _MenuItem(this.label, this.icon, this.onTap);
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
 }
 
 /// Pass a userId to show someone else. Leave it empty for your own profile.
@@ -32,13 +33,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   late final bool _mine = _uid == _sb.auth.currentUser?.id;
   late Future<Map<String, dynamic>?> _profile = _loadProfile();
   late Future<List<Map<String, dynamic>>> _posts = _loadPosts();
-  int _tab = 0; // 0 = Posts, 1 = Saved, 2 = Repost
 
   Future<Map<String, dynamic>?> _loadProfile() async {
     return await _sb
         .from('profiles')
         .select(
-            'username, display_name, avatar_url, banner_url, bio, game_tags, is_verified')
+            'username, display_name, avatar_url, banner_url, bio, game_tags, is_verified, game_uid, game_uid_game')
         .eq('id', _uid)
         .maybeSingle();
   }
@@ -63,7 +63,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     } catch (_) {}
   }
 
-  /// Opens Edit Profile. When it saves, reload this screen.
+  void _toast(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
   Future<void> _edit() async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -71,6 +80,85 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
     if (saved == true && mounted) await _reload();
+  }
+
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const SettingsScreen()),
+    );
+  }
+
+  Future<void> _menu() async {
+    void soon(String what) => _toast('$what is coming soon');
+    final items = _mine
+        ? [
+            _MenuItem('Edit profile', Icons.edit_outlined, _edit),
+            _MenuItem('About', Icons.info_outline, () => soon('About')),
+            _MenuItem('Subscription', Icons.workspace_premium_outlined,
+                () => soon('Subscription')),
+            _MenuItem('Settings', Icons.settings_outlined, _openSettings),
+            _MenuItem('Support', Icons.support_agent_outlined,
+                () => soon('Support')),
+            _MenuItem('Verification', Icons.verified_outlined,
+                () => soon('Verification')),
+          ]
+        : [
+            _MenuItem('Block', Icons.block, () => soon('Block')),
+            _MenuItem('Report', Icons.flag_outlined, () => soon('Report')),
+            _MenuItem('Share profile', Icons.share_outlined,
+                () => soon('Sharing')),
+          ];
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(height: 8),
+          for (final it in items)
+            ListTile(
+              leading: Icon(it.icon, color: Colors.white),
+              title: Text(it.label,
+                  style: const TextStyle(color: Colors.white, fontSize: 16)),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                it.onTap();
+              },
+            ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+  }
+
+  /// Tap once: small preview. Tap the preview: full screen.
+  Future<void> _previewAvatar(String url) async {
+    if (url.isEmpty) return;
+    final open = await showDialog<bool>(
+      context: context,
+      barrierColor: Colors.black87,
+      builder: (d) => Center(
+        child: GestureDetector(
+          onTap: () => Navigator.of(d).pop(true),
+          child: ClipOval(
+            child: SizedBox(
+              width: 230,
+              height: 230,
+              child: Image.network(url, fit: BoxFit.cover),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (open == true && mounted) {
+      Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => PhotoViewerScreen(urls: [url]),
+      ));
+    }
+  }
+
+  Future<void> _copyUid(String uid) async {
+    await Clipboard.setData(ClipboardData(text: uid));
+    if (mounted) _toast('UID copied');
   }
 
   @override
@@ -103,7 +191,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 return _header(context, snap.data!);
               },
             ),
-            _tabs(),
+            _postsLabel(),
             const SizedBox(height: 14),
             _body(),
             const SizedBox(height: 30),
@@ -139,14 +227,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final verified = p['is_verified'] == true;
     final banner = (p['banner_url'] ?? '').toString();
     final avatar = (p['avatar_url'] ?? '').toString();
+    final uid = (p['game_uid'] ?? '').toString();
+    final uidGame = (p['game_uid_game'] ?? '').toString();
     final tags = [
       for (final t in (p['game_tags'] as List? ?? const [])) t.toString(),
-    ];
+    ].take(6).toList();
     final top = MediaQuery.of(context).padding.top;
+    const bannerH = 150.0;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(
-        height: 200,
+        height: bannerH,
         width: double.infinity,
         child: Stack(fit: StackFit.expand, children: [
           if (banner.isEmpty)
@@ -167,7 +258,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   Color(0x00000000),
                   Color(0xFF000000),
                 ],
-                stops: [0.0, 0.5, 1.0],
+                stops: [0.0, 0.45, 1.0],
               ),
             ),
           ),
@@ -183,26 +274,48 @@ class _ProfileScreenState extends State<ProfileScreen> {
             top: top + 4,
             right: 4,
             child: IconButton(
-              onPressed: () => _toast(context, 'Coming soon'),
+              onPressed: _menu,
               icon: const Icon(Icons.more_vert, color: Colors.white),
             ),
           ),
+          if (uid.isNotEmpty && uidGame.isNotEmpty)
+            Positioned(
+              right: 14,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: GestureDetector(
+                  onTap: () => _copyUid(uid),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text('$uidGame: $uid',
+                        style: const TextStyle(
+                          color: _blue,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          shadows: [Shadow(blurRadius: 8, color: Colors.black)],
+                        )),
+                    const SizedBox(width: 6),
+                    const Icon(Icons.copy_rounded, size: 15, color: _blue),
+                  ]),
+                ),
+              ),
+            ),
         ]),
       ),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(
-            width: 104,
-            height: 68,
+            width: 92,
+            height: 56,
             child: Stack(clipBehavior: Clip.none, children: [
-              Positioned(top: -36, left: 0, child: _avatar(context, avatar)),
+              Positioned(top: -34, left: 0, child: _avatar(avatar)),
             ]),
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 12),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.only(top: 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -212,37 +325,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 24,
+                              fontSize: 21,
                               fontWeight: FontWeight.w700)),
                     ),
                     if (verified) ...[
                       const SizedBox(width: 6),
-                      const Icon(Icons.verified, size: 19, color: Colors.white),
-                    ],
-                    if (_mine) ...[
-                      const SizedBox(width: 10),
-                      GestureDetector(
-                        onTap: _edit,
-                        child: const Icon(Icons.edit_outlined,
-                            size: 20, color: Colors.white),
-                      ),
+                      const Icon(Icons.verified, size: 17, color: Colors.white),
                     ],
                   ]),
                   if (username.isNotEmpty)
                     Text('@$username',
-                        style: const TextStyle(color: _grey, fontSize: 16)),
+                        style: const TextStyle(color: _grey, fontSize: 14)),
                 ],
               ),
             ),
           ),
           if (!_mine)
             Padding(
-              padding: const EdgeInsets.only(top: 12),
+              padding: const EdgeInsets.only(top: 8),
               child: GestureDetector(
-                onTap: () => _toast(context, 'Connect is coming soon'),
+                onTap: () => _toast('Connect is coming soon'),
                 child: Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 22, vertical: 11),
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                   decoration: BoxDecoration(
                     color: const Color(0xFF1C1C1C),
                     borderRadius: BorderRadius.circular(22),
@@ -250,7 +355,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   child: const Text('Connect',
                       style: TextStyle(
                           color: Colors.white,
-                          fontSize: 16,
+                          fontSize: 15,
                           fontWeight: FontWeight.w500)),
                 ),
               ),
@@ -259,145 +364,78 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
       if (bio.isNotEmpty)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
           child: Text(bio,
               style: const TextStyle(
-                  color: Color(0xFFB5B5B5), fontSize: 17, height: 1.35)),
+                  color: Color(0xFFB5B5B5), fontSize: 15, height: 1.35)),
         ),
       if (tags.isNotEmpty)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-          child: Wrap(spacing: 10, runSpacing: 10, children: [
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Wrap(spacing: 8, runSpacing: 8, children: [
             for (final t in tags) _chip(t),
           ]),
         ),
     ]);
   }
 
-  Widget _avatar(BuildContext context, String url) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration:
-          const BoxDecoration(color: Colors.black, shape: BoxShape.circle),
-      child: Stack(children: [
-        ClipOval(
+  Widget _avatar(String url) {
+    return GestureDetector(
+      onTap: () => _previewAvatar(url),
+      child: Container(
+        padding: const EdgeInsets.all(3),
+        decoration:
+            const BoxDecoration(color: Colors.black, shape: BoxShape.circle),
+        child: ClipOval(
           child: SizedBox(
-            width: 98,
-            height: 98,
+            width: 80,
+            height: 80,
             child: url.isEmpty
                 ? const ColoredBox(
                     color: _dark,
-                    child: Icon(Icons.person, color: _grey, size: 50),
+                    child: Icon(Icons.person, color: _grey, size: 42),
                   )
                 : Image.network(
                     url,
                     fit: BoxFit.cover,
                     errorBuilder: (c, e, s) => const ColoredBox(
                       color: _dark,
-                      child: Icon(Icons.person, color: _grey, size: 50),
+                      child: Icon(Icons.person, color: _grey, size: 42),
                     ),
                   ),
           ),
         ),
-        if (_mine)
-          Positioned(
-            right: 0,
-            bottom: 0,
-            child: GestureDetector(
-              onTap: _edit,
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1C1C1C),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.black, width: 3),
-                ),
-                child: const Icon(Icons.photo_camera,
-                    size: 18, color: Colors.white),
-              ),
-            ),
-          ),
-      ]),
+      ),
     );
   }
 
   Widget _chip(String label) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
         color: _dark,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(20),
       ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        const Icon(Icons.sports_esports, size: 22, color: Colors.white),
-        const SizedBox(width: 8),
-        Text(label,
-            style: const TextStyle(
-                color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500)),
-      ]),
+      child: Text(label,
+          style: const TextStyle(
+              color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w500)),
     );
   }
 
-  Widget _tabs() {
-    final items = _mine ? [0, 1, 2] : [0, 2];
+  Widget _postsLabel() {
     return Padding(
       padding: const EdgeInsets.only(top: 18),
-      child: Row(children: [
-        for (final i in items) Expanded(child: _tabButton(i)),
-      ]),
-    );
-  }
-
-  Widget _tabButton(int i) {
-    final on = _tab == i;
-    final color = on ? Colors.white : _grey;
-    final Widget label;
-    if (i == 0) {
-      label = Text('Posts',
-          style: TextStyle(
-              color: color, fontSize: 18, fontWeight: FontWeight.w600));
-    } else if (i == 1) {
-      label = Text('Saved',
-          style: TextStyle(
-              color: color, fontSize: 18, fontWeight: FontWeight.w600));
-    } else {
-      label = Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.repeat, size: 24, color: color),
-        if (!_mine) ...[
-          const SizedBox(width: 8),
-          Text('Repost', style: TextStyle(color: color, fontSize: 17)),
-        ],
-      ]);
-    }
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() => _tab = i),
       child: Column(children: [
-        label,
+        const Text('Posts',
+            style: TextStyle(
+                color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
-        Container(
-          height: 2,
-          width: 44,
-          color: on ? Colors.white : Colors.transparent,
-        ),
+        Container(height: 2, width: 44, color: Colors.white),
       ]),
     );
   }
 
   Widget _body() {
-    if (_tab != 0) {
-      return Padding(
-        padding: const EdgeInsets.all(40),
-        child: Center(
-          child: Text(
-            _tab == 1
-                ? 'Saved posts are coming soon.'
-                : 'Reposts are coming soon.',
-            style: const TextStyle(color: _grey),
-          ),
-        ),
-      );
-    }
     return FutureBuilder<List<Map<String, dynamic>>>(
       future: _posts,
       builder: (context, snap) {
@@ -440,17 +478,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
             childAspectRatio: 0.9,
           ),
           itemCount: posts.length,
-          itemBuilder: (context, i) => _tile(context, posts[i]),
+          itemBuilder: (context, i) => _tile(posts[i]),
         );
       },
     );
   }
 
-  Widget _tile(BuildContext context, Map<String, dynamic> p) {
+  Widget _tile(Map<String, dynamic> p) {
     final urls = List<String>.from(p['image_urls'] ?? const []);
     final body = (p['body'] ?? '').toString();
     return GestureDetector(
-      onTap: () => _toast(context, 'Opening a post is coming soon'),
+      onTap: () {
+        if (urls.isNotEmpty) {
+          Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => PhotoViewerScreen(urls: urls),
+          ));
+        } else {
+          _toast('Opening text posts is coming soon');
+        }
+      },
       child: ClipRRect(
         borderRadius: BorderRadius.circular(16),
         child: Stack(fit: StackFit.expand, children: [
