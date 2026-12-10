@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 const _grey = Color(0xFF8A8A8A);
 const _bg = Color(0xFF0B0B0B);
 const _fill = Color(0xFF161616);
+const _red = Color(0xFFFF3B4F);
 
 /// Opens the comments of a post as a bottom sheet.
 Future<void> showCommentsSheet(BuildContext context, String postId) {
@@ -71,6 +72,7 @@ class _CommentsBodyState extends State<_CommentsBody> {
   final _input = TextEditingController();
   List<Map<String, dynamic>> _all = [];
   Set<String> _myLikes = {};
+  Map<String, int> _likeCounts = {};
   bool _loading = true;
   bool _sending = false;
   String? _error;
@@ -99,36 +101,45 @@ class _CommentsBodyState extends State<_CommentsBody> {
 
   Future<void> _load() async {
     try {
+      // "profiles!author_id" picks the right link between comments and
+      // people (comment likes also connect them).
       final rows = await _sb
           .from('comments')
           .select(
-              'id, parent_id, author_id, body, created_at, profiles(username, display_name, avatar_url, is_verified)')
+              'id, parent_id, author_id, body, created_at, profiles!author_id(username, display_name, avatar_url, is_verified)')
           .eq('post_id', widget.postId)
           .order('created_at', ascending: true)
           .limit(300);
       final list = List<Map<String, dynamic>>.from(rows);
       final ids = [for (final c in list) c['id'].toString()];
-      var mine = <String>{};
+      final me = _sb.auth.currentUser?.id;
+      final mine = <String>{};
+      final counts = <String, int>{};
       if (ids.isNotEmpty) {
         final likes = await _sb
             .from('comment_likes')
-            .select('comment_id')
-            .inFilter('comment_id', ids)
-            .eq('user_id', _sb.auth.currentUser!.id);
-        mine = {for (final l in likes) l['comment_id'].toString()};
+            .select('comment_id, user_id')
+            .inFilter('comment_id', ids);
+        for (final l in likes) {
+          final cid = l['comment_id'].toString();
+          counts[cid] = (counts[cid] ?? 0) + 1;
+          if (l['user_id'] == me) mine.add(cid);
+        }
       }
       if (!mounted) return;
       setState(() {
         _all = list;
         _myLikes = mine;
+        _likeCounts = counts;
         _loading = false;
         _error = null;
       });
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = 'Could not load comments.';
+          // The error text is temporary, for debugging.
+          _error = 'Could not load comments.\n\n$e';
         });
       }
     }
@@ -168,9 +179,22 @@ class _CommentsBodyState extends State<_CommentsBody> {
     }
   }
 
+  void _setCount(String id, int by) {
+    final n = (_likeCounts[id] ?? 0) + by;
+    _likeCounts[id] = n < 0 ? 0 : n;
+  }
+
   Future<void> _toggleLike(String id) async {
     final has = _myLikes.contains(id);
-    setState(() => has ? _myLikes.remove(id) : _myLikes.add(id));
+    setState(() {
+      if (has) {
+        _myLikes.remove(id);
+        _setCount(id, -1);
+      } else {
+        _myLikes.add(id);
+        _setCount(id, 1);
+      }
+    });
     try {
       if (has) {
         await _sb
@@ -182,18 +206,24 @@ class _CommentsBodyState extends State<_CommentsBody> {
         await _sb.from('comment_likes').insert({'comment_id': id});
       }
     } on PostgrestException catch (e) {
-      if (e.code != '23505') {
-        if (mounted) {
-          setState(() => has ? _myLikes.add(id) : _myLikes.remove(id));
-          _toast('Could not update your like.');
-        }
-      }
+      if (e.code != '23505') _undoLike(id, has);
     } catch (_) {
-      if (mounted) {
-        setState(() => has ? _myLikes.add(id) : _myLikes.remove(id));
-        _toast('Could not update your like.');
-      }
+      _undoLike(id, has);
     }
+  }
+
+  void _undoLike(String id, bool had) {
+    if (!mounted) return;
+    setState(() {
+      if (had) {
+        _myLikes.add(id);
+        _setCount(id, 1);
+      } else {
+        _myLikes.remove(id);
+        _setCount(id, -1);
+      }
+    });
+    _toast('Could not update your like.');
   }
 
   Future<void> _delete(Map<String, dynamic> c) async {
@@ -227,6 +257,7 @@ class _CommentsBodyState extends State<_CommentsBody> {
     final name = (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
     final id = c['id'].toString();
     final liked = _myLikes.contains(id);
+    final likes = _likeCounts[id] ?? 0;
     final mine = c['author_id'] == _sb.auth.currentUser?.id;
     return GestureDetector(
       onLongPress: mine ? () => _delete(c) : null,
@@ -272,12 +303,17 @@ class _CommentsBodyState extends State<_CommentsBody> {
               ],
             ),
           ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: () => _toggleLike(id),
-            icon: Icon(liked ? Icons.favorite : Icons.favorite_border,
-                size: 20, color: liked ? Colors.white : _grey),
-          ),
+          Column(mainAxisSize: MainAxisSize.min, children: [
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _toggleLike(id),
+              icon: Icon(liked ? Icons.favorite : Icons.favorite_border,
+                  size: 20, color: liked ? _red : _grey),
+            ),
+            if (likes > 0)
+              Text('$likes',
+                  style: const TextStyle(color: _grey, fontSize: 12)),
+          ]),
         ]),
       ),
     );
@@ -291,10 +327,18 @@ class _CommentsBodyState extends State<_CommentsBody> {
     }
     if (_error != null) {
       return Center(
-        child: Text(_error!, style: const TextStyle(color: _grey)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(_error!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: _grey, fontSize: 12)),
+        ),
       );
     }
-    final top = [for (final c in _all) if (c['parent_id'] == null) c];
+    final top = [
+      for (final c in _all)
+        if (c['parent_id'] == null) c,
+    ];
     if (top.isEmpty) {
       return const Center(
         child: Text('No comments yet. Start the conversation.',
@@ -311,7 +355,10 @@ class _CommentsBodyState extends State<_CommentsBody> {
         }
       }
     }
-    return ListView(padding: const EdgeInsets.only(bottom: 10), children: children);
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 10),
+      children: children,
+    );
   }
 
   @override

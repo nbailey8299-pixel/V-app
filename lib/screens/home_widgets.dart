@@ -58,14 +58,14 @@ class StatusRow extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.only(right: 14),
         child: SizedBox(
-          width: 74,
+          width: 68,
           child: Column(children: [
             circle,
-            const SizedBox(height: 8),
+            const SizedBox(height: 7),
             Text(label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white, fontSize: 12.5)),
+                style: const TextStyle(color: Colors.white, fontSize: 12)),
           ]),
         ),
       ),
@@ -75,7 +75,7 @@ class StatusRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 112,
+      height: 102,
       child: FutureBuilder<List<Map<String, dynamic>>>(
         future: statuses,
         builder: (context, snap) {
@@ -87,11 +87,11 @@ class StatusRow extends StatelessWidget {
               _item(
                 context,
                 Container(
-                  width: 70,
-                  height: 70,
+                  width: 64,
+                  height: 64,
                   decoration: const BoxDecoration(
                       color: _dark, shape: BoxShape.circle),
-                  child: const Icon(Icons.add, color: Colors.white, size: 30),
+                  child: const Icon(Icons.add, color: Colors.white, size: 28),
                 ),
                 'Your Status',
               ),
@@ -106,7 +106,7 @@ class StatusRow extends StatelessWidget {
                     ),
                     child: VAvatar(
                       url: (s['profiles'] as Map?)?['avatar_url']?.toString(),
-                      size: 64,
+                      size: 58,
                     ),
                   ),
                   ((s['profiles'] as Map?)?['display_name'] ??
@@ -123,7 +123,7 @@ class StatusRow extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// One post: header, text, photos (each keeps its own shape), action icons
+// One post: header, text, photos (each keeps its own shape), action row
 // ---------------------------------------------------------------------------
 String _timeAgo(String iso) {
   final t = DateTime.tryParse(iso)?.toLocal();
@@ -133,6 +133,28 @@ String _timeAgo(String iso) {
   if (d.inMinutes < 60) return '${d.inMinutes}m ago';
   if (d.inHours < 24) return '${d.inHours}h ago';
   return '${d.inDays}d ago';
+}
+
+/// A thin line that fades out at both ends, so it blends into the background.
+class _FadeDivider extends StatelessWidget {
+  const _FadeDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 1,
+      margin: const EdgeInsets.only(top: 6),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            Color(0x00FFFFFF),
+            Color(0x24FFFFFF),
+            Color(0x00FFFFFF),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class PostCard extends StatelessWidget {
@@ -225,10 +247,10 @@ class PostCard extends StatelessWidget {
     ];
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 22),
+      padding: const EdgeInsets.only(bottom: 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 4, 10),
+          padding: const EdgeInsets.fromLTRB(16, 0, 4, 8),
           child: Row(children: [
             GestureDetector(
               onTap: () => Navigator.of(context).push(
@@ -238,9 +260,9 @@ class PostCard extends StatelessWidget {
                 ),
               ),
               child:
-                  VAvatar(url: profile?['avatar_url']?.toString(), size: 46),
+                  VAvatar(url: profile?['avatar_url']?.toString(), size: 42),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 11),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -251,38 +273,42 @@ class PostCard extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 17,
+                              fontSize: 15,
                               fontWeight: FontWeight.w600)),
                     ),
                     if (verified) ...[
-                      const SizedBox(width: 6),
-                      const Icon(Icons.verified, size: 17, color: Colors.white),
+                      const SizedBox(width: 5),
+                      const Icon(Icons.verified, size: 15, color: Colors.white),
                     ],
                   ]),
                   Text(_timeAgo((post['created_at'] ?? '').toString()),
-                      style: const TextStyle(color: _grey, fontSize: 13)),
+                      style: const TextStyle(color: _grey, fontSize: 12)),
                 ],
               ),
             ),
             IconButton(
               onPressed: () => _menu(context),
-              icon: const Icon(Icons.more_vert, color: Colors.white),
+              icon: const Icon(Icons.more_vert, color: Colors.white, size: 22),
             ),
           ]),
         ),
         if (body.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: Text(body,
                 style: const TextStyle(
-                    color: Colors.white, fontSize: 17, height: 1.35)),
+                    color: Colors.white, fontSize: 15, height: 1.35)),
           ),
         PostEngagement(
           postId: post['id'].toString(),
           urls: urls,
+          initialLiked: post['liked'] as bool?,
+          initialLikes: (post['like_count'] as num?)?.toInt(),
+          initialComments: (post['comment_count'] as num?)?.toInt(),
           mediaBuilder: (wrap) =>
               _PostMedia(urls: urls, ratios: ratios, wrap: wrap),
         ),
+        const _FadeDivider(),
       ]),
     );
   }

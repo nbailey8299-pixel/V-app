@@ -152,7 +152,48 @@ class _HomeFeedState extends State<_HomeFeed> {
         .order('created_at', ascending: false)
         .limit(30);
 
-    return List<Map<String, dynamic>>.from(rows);
+    final posts = [
+      for (final r in rows) Map<String, dynamic>.from(r as Map),
+    ];
+    if (posts.isEmpty) return posts;
+
+    final ids = [for (final p in posts) p['id'].toString()];
+
+    // Which of these posts did I like?
+    var mine = <String>{};
+    try {
+      final me = _sb.auth.currentUser?.id;
+      if (me != null) {
+        final likes = await _sb
+            .from('post_likes')
+            .select('post_id')
+            .eq('user_id', me)
+            .inFilter('post_id', ids);
+        mine = {for (final l in likes) l['post_id'].toString()};
+      }
+    } catch (_) {}
+
+    // Like and comment counts for everyone (from the post_stats view).
+    var stats = <String, Map<String, dynamic>>{};
+    try {
+      final rowsStats = await _sb
+          .from('post_stats')
+          .select('post_id, like_count, comment_count')
+          .inFilter('post_id', ids);
+      stats = {
+        for (final s in rowsStats)
+          s['post_id'].toString(): Map<String, dynamic>.from(s as Map),
+      };
+    } catch (_) {}
+
+    for (final p in posts) {
+      final id = p['id'].toString();
+      final s = stats[id];
+      p['liked'] = mine.contains(id);
+      p['like_count'] = (s?['like_count'] as num?)?.toInt() ?? 0;
+      p['comment_count'] = (s?['comment_count'] as num?)?.toInt() ?? 0;
+    }
+    return posts;
   }
 
   Future<List<Map<String, dynamic>>> _loadStatuses() async {
@@ -212,15 +253,14 @@ class _HomeFeedState extends State<_HomeFeed> {
     return FutureBuilder<Map<String, dynamic>?>(
       future: _me,
       builder: (context, snap) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
         child: SizedBox(
-          height: 52,
+          height: 48,
           child: Stack(
             alignment: Alignment.center,
             children: [
-              const VMark(width: 40),
               Align(
-                alignment: Alignment.centerRight,
+                alignment: Alignment.centerLeft,
                 child: GestureDetector(
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
@@ -229,7 +269,27 @@ class _HomeFeedState extends State<_HomeFeed> {
                   ),
                   child: VAvatar(
                     url: snap.data?['avatar_url']?.toString(),
-                    size: 50,
+                    size: 42,
+                  ),
+                ),
+              ),
+              const VMark(width: 36),
+              Align(
+                alignment: Alignment.centerRight,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const _NotificationsPage(),
+                    ),
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(
+                      Icons.notifications_none_rounded,
+                      size: 28,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ),
@@ -314,12 +374,42 @@ class _HomeFeedState extends State<_HomeFeed> {
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
             _header(),
-            const SizedBox(height: 22),
+            const SizedBox(height: 16),
             StatusRow(statuses: _statuses),
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
             _postList(),
             const SizedBox(height: 30),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Notifications (placeholder until notifications exist)
+// ---------------------------------------------------------------------------
+
+class _NotificationsPage extends StatelessWidget {
+  const _NotificationsPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: Colors.white),
+        title: const Text(
+          'Notifications',
+          style: TextStyle(color: Colors.white, fontSize: 18),
+        ),
+      ),
+      body: const Center(
+        child: Text(
+          'No notifications yet.',
+          style: TextStyle(color: _grey),
         ),
       ),
     );

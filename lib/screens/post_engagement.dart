@@ -7,17 +7,21 @@ import 'photo_viewer_screen.dart';
 /// Wraps one photo tile so it reacts to tap and double tap.
 typedef TileWrap = Widget Function(int index, Widget tile);
 
-/// The photos of a post plus the row of buttons under them.
-/// - tap a photo: open it full screen
+const _red = Color(0xFFFF3B4F);
+
+/// The photos of a post plus the row under them:
+/// heart (with count), comment bubble (with count) and share.
+/// - tap a photo: it zooms open full screen
 /// - double tap a photo: like the post
-/// - heart: like or unlike, speech bubble: comments
-/// Repost and share are placeholders for now.
 class PostEngagement extends StatefulWidget {
   const PostEngagement({
     super.key,
     required this.postId,
     required this.urls,
     required this.mediaBuilder,
+    this.initialLiked,
+    this.initialLikes,
+    this.initialComments,
   });
 
   final String postId;
@@ -26,20 +30,37 @@ class PostEngagement extends StatefulWidget {
   /// Builds the photo layout. Call `wrap(index, tile)` around every photo tile.
   final Widget Function(TileWrap wrap) mediaBuilder;
 
+  /// Filled in by the feed. When missing, this widget loads them itself.
+  final bool? initialLiked;
+  final int? initialLikes;
+  final int? initialComments;
+
   @override
   State<PostEngagement> createState() => _PostEngagementState();
 }
 
 class _PostEngagementState extends State<PostEngagement> {
   final _sb = Supabase.instance.client;
-  bool _liked = false;
+  late bool _liked = widget.initialLiked ?? false;
+  late int _likes = widget.initialLikes ?? 0;
+  late int _comments = widget.initialComments ?? 0;
   bool _busy = false;
   bool _burst = false;
+
+  String get _prefix => 'p${widget.postId}_';
 
   @override
   void initState() {
     super.initState();
-    _loadLiked();
+    if (widget.initialLiked == null) _loadLiked();
+    if (widget.initialLikes == null || widget.initialComments == null) {
+      _loadCounts();
+    }
+  }
+
+  int _bump(int by) {
+    final n = _likes + by;
+    return n < 0 ? 0 : n;
   }
 
   void _toast(String msg) {
@@ -64,10 +85,28 @@ class _PostEngagementState extends State<PostEngagement> {
     } catch (_) {}
   }
 
+  Future<void> _loadCounts() async {
+    try {
+      final r = await _sb
+          .from('post_stats')
+          .select('like_count, comment_count')
+          .eq('post_id', widget.postId)
+          .maybeSingle();
+      if (r == null || !mounted) return;
+      setState(() {
+        _likes = (r['like_count'] as num?)?.toInt() ?? _likes;
+        _comments = (r['comment_count'] as num?)?.toInt() ?? _comments;
+      });
+    } catch (_) {}
+  }
+
   Future<void> _setLiked(bool want) async {
     if (_busy || want == _liked) return;
     _busy = true;
-    setState(() => _liked = want);
+    setState(() {
+      _liked = want;
+      _likes = _bump(want ? 1 : -1);
+    });
     try {
       final uid = _sb.auth.currentUser!.id;
       if (want) {
@@ -80,15 +119,22 @@ class _PostEngagementState extends State<PostEngagement> {
             .eq('user_id', uid);
       }
     } on PostgrestException catch (e) {
-      if (e.code != '23505') {
-        if (mounted) {
-          setState(() => _liked = !want);
-          _toast('Could not update your like.');
-        }
+      if (e.code == '23505') {
+        // Already liked before: just sync the real numbers.
+        _loadCounts();
+      } else if (mounted) {
+        setState(() {
+          _liked = !want;
+          _likes = _bump(want ? -1 : 1);
+        });
+        _toast('Could not update your like.');
       }
     } catch (_) {
       if (mounted) {
-        setState(() => _liked = !want);
+        setState(() {
+          _liked = !want;
+          _likes = _bump(want ? -1 : 1);
+        });
         _toast('Could not update your like.');
       }
     } finally {
@@ -104,28 +150,83 @@ class _PostEngagementState extends State<PostEngagement> {
     });
   }
 
-  Widget _wrap(int index, Widget tile) {
-    return GestureDetector(
-      onTap: () => Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) =>
-            PhotoViewerScreen(urls: widget.urls, initialIndex: index),
-      )),
-      onDoubleTap: _doubleTap,
-      child: tile,
+  Future<void> _openComments() async {
+    await showCommentsSheet(context, widget.postId);
+    if (mounted) _loadCounts();
+  }
+
+  void _share() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          _shareTile(sheet, Icons.sync, 'Repost'),
+          _shareTile(sheet, Icons.send_outlined, 'Send to a friend'),
+          _shareTile(sheet, Icons.link, 'Copy link'),
+        ]),
+      ),
     );
   }
 
-  Widget _icon(IconData icon, VoidCallback onTap, {double turn = 0}) {
+  Widget _shareTile(BuildContext sheet, IconData icon, String label) {
+    return ListTile(
+      leading: Icon(icon, color: Colors.white),
+      title: Text(label, style: const TextStyle(color: Colors.white)),
+      onTap: () {
+        Navigator.of(sheet).pop();
+        _toast('$label is coming soon');
+      },
+    );
+  }
+
+  Widget _wrap(int index, Widget tile) {
+    return GestureDetector(
+      onTap: () => openPhotoViewer(
+        context,
+        urls: widget.urls,
+        initialIndex: index,
+        heroPrefix: _prefix,
+      ),
+      onDoubleTap: _doubleTap,
+      child: Hero(tag: '$_prefix$index', child: tile),
+    );
+  }
+
+  String _fmt(int n) {
+    if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
+    if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}K';
+    return '$n';
+  }
+
+  Widget _stat(Widget icon, int count, VoidCallback onTap) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: SizedBox(
-        width: 32,
-        height: 38,
-        child: Transform.rotate(
-          angle: turn,
-          child: Icon(icon, color: Colors.white, size: 26),
-        ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          icon,
+          const SizedBox(width: 7),
+          Text(
+            _fmt(count),
+            style: const TextStyle(color: Colors.white, fontSize: 15),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _heart() {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 180),
+      transitionBuilder: (child, anim) =>
+          ScaleTransition(scale: anim, child: child),
+      child: Icon(
+        _liked ? Icons.favorite : Icons.favorite_border,
+        key: ValueKey(_liked),
+        size: 28,
+        color: _liked ? _red : Colors.white,
       ),
     );
   }
@@ -147,7 +248,7 @@ class _PostEngagementState extends State<PostEngagement> {
                 child: const Icon(
                   Icons.favorite,
                   size: 96,
-                  color: Colors.white,
+                  color: _red,
                   shadows: [Shadow(blurRadius: 24, color: Colors.black54)],
                 ),
               ),
@@ -155,16 +256,29 @@ class _PostEngagementState extends State<PostEngagement> {
           ),
         ]),
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
         child: Row(children: [
-          _icon(_liked ? Icons.favorite : Icons.favorite_border,
-              () => _setLiked(!_liked)),
-          _icon(Icons.chat_bubble_outline,
-              () => showCommentsSheet(context, widget.postId)),
-          _icon(Icons.sync, () => _toast('Repost is coming soon')),
+          _stat(_heart(), _likes, () => _setLiked(!_liked)),
+          const SizedBox(width: 24),
+          _stat(
+            const Icon(Icons.chat_bubble_outline,
+                size: 26, color: Colors.white),
+            _comments,
+            _openComments,
+          ),
           const Spacer(),
-          _icon(Icons.send_outlined, () => _toast('Share is coming soon'),
-              turn: -0.45),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _share,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              child: Transform.scale(
+                scaleX: -1,
+                child: const Icon(Icons.reply_outlined,
+                    size: 28, color: Colors.white),
+              ),
+            ),
+          ),
         ]),
       ),
     ]);
