@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -121,6 +123,77 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 // ---------------------------------------------------------------------------
+// The V logo at the top. It reacts while you pull down to refresh:
+// it grows as you pull, then spins while the feed reloads.
+// ---------------------------------------------------------------------------
+
+class _PullLogo extends StatefulWidget {
+  const _PullLogo({required this.pull, required this.refreshing});
+
+  final ValueNotifier<double> pull;
+  final ValueNotifier<bool> refreshing;
+
+  @override
+  State<_PullLogo> createState() => _PullLogoState();
+}
+
+class _PullLogoState extends State<_PullLogo>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    widget.refreshing.addListener(_sync);
+  }
+
+  void _sync() {
+    if (widget.refreshing.value) {
+      _c.repeat();
+    } else {
+      _c.stop();
+      _c.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.refreshing.removeListener(_sync);
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([widget.pull, widget.refreshing, _c]),
+      builder: (context, _) {
+        final refreshing = widget.refreshing.value;
+        final p = (widget.pull.value / 90).clamp(0.0, 1.0);
+        final scale = refreshing
+            ? 1.18 + 0.1 * math.sin(_c.value * 2 * math.pi)
+            : 1.0 + 0.4 * p;
+        final spin = refreshing ? _c.value * 2 * math.pi : 0.0;
+        return Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.002)
+            ..rotateY(spin)
+            ..scale(scale),
+          child: Opacity(
+            opacity: refreshing ? 1.0 : 0.55 + 0.45 * p,
+            child: const VMark(width: 36),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Home feed
 // ---------------------------------------------------------------------------
 
@@ -137,6 +210,17 @@ class _HomeFeedState extends State<_HomeFeed> {
   late Future<List<Map<String, dynamic>>> _posts = _loadPosts();
   late Future<List<Map<String, dynamic>>> _statuses = _loadStatuses();
   late Future<Map<String, dynamic>?> _me = _loadMe();
+
+  final _pull = ValueNotifier<double>(0);
+  final _refreshing = ValueNotifier<bool>(false);
+  bool _armed = false;
+
+  @override
+  void dispose() {
+    _pull.dispose();
+    _refreshing.dispose();
+    super.dispose();
+  }
 
   Future<List<Map<String, dynamic>>> _loadPosts() async {
     // "profiles!author_id" tells the database which link to use, because
@@ -247,6 +331,35 @@ class _HomeFeedState extends State<_HomeFeed> {
     } catch (_) {}
   }
 
+  Future<void> _doRefresh() async {
+    if (_refreshing.value) return;
+    _refreshing.value = true;
+    await _reload();
+    await Future.delayed(const Duration(milliseconds: 350));
+    if (mounted) _refreshing.value = false;
+  }
+
+  /// Watches the pull-down. When you pull past the line and let go,
+  /// the feed reloads and the V logo spins.
+  bool _onScroll(ScrollNotification n) {
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    final over = n.metrics.pixels < 0 ? -n.metrics.pixels : 0.0;
+
+    if (n is ScrollUpdateNotification) {
+      _pull.value = over;
+      if (n.dragDetails != null) {
+        _armed = over >= 80;
+      } else if (_armed) {
+        _armed = false;
+        _doRefresh();
+      }
+    } else if (n is ScrollEndNotification) {
+      _pull.value = 0;
+      _armed = false;
+    }
+    return false;
+  }
+
   Widget _header() {
     return FutureBuilder<Map<String, dynamic>?>(
       future: _me,
@@ -259,21 +372,6 @@ class _HomeFeedState extends State<_HomeFeed> {
             children: [
               Align(
                 alignment: Alignment.centerLeft,
-                child: GestureDetector(
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const ProfileScreen(),
-                    ),
-                  ),
-                  child: VAvatar(
-                    url: snap.data?['avatar_url']?.toString(),
-                    size: 42,
-                  ),
-                ),
-              ),
-              const VMark(width: 36),
-              Align(
-                alignment: Alignment.centerRight,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () => Navigator.of(context).push(
@@ -288,6 +386,21 @@ class _HomeFeedState extends State<_HomeFeed> {
                       size: 28,
                       color: Colors.white,
                     ),
+                  ),
+                ),
+              ),
+              _PullLogo(pull: _pull, refreshing: _refreshing),
+              Align(
+                alignment: Alignment.centerRight,
+                child: GestureDetector(
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const ProfileScreen(),
+                    ),
+                  ),
+                  child: VAvatar(
+                    url: snap.data?['avatar_url']?.toString(),
+                    size: 42,
                   ),
                 ),
               ),
@@ -363,13 +476,13 @@ class _HomeFeedState extends State<_HomeFeed> {
   Widget build(BuildContext context) {
     return SafeArea(
       bottom: false,
-      child: RefreshIndicator(
-        color: Colors.black,
-        backgroundColor: Colors.white,
-        onRefresh: _reload,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
         child: ListView(
           padding: EdgeInsets.zero,
-          physics: const AlwaysScrollableScrollPhysics(),
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
           children: [
             _header(),
             const SizedBox(height: 16),
@@ -409,45 +522,6 @@ class _NotificationsPage extends StatelessWidget {
           'No notifications yet.',
           style: TextStyle(color: _grey),
         ),
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Coming soon pages (currently unused: Comms now opens CommsScreen)
-// ---------------------------------------------------------------------------
-
-class _ComingSoon extends StatelessWidget {
-  const _ComingSoon({
-    required this.title,
-    required this.icon,
-  });
-
-  final String title;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 48, color: _grey),
-          const SizedBox(height: 16),
-          Text(
-            title,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 20,
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Coming soon',
-            style: TextStyle(color: _grey),
-          ),
-        ],
       ),
     );
   }
