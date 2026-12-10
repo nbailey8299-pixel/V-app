@@ -41,23 +41,42 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// One icon in the floating bottom bar.
+  /// [on] = the current tab (soft rounded highlight, white icon).
+  /// [tile] = the Plus button (always a small rounded tile).
   Widget _nav(
     IconData icon,
+    IconData activeIcon,
     String label,
     VoidCallback onTap, {
     bool on = false,
+    bool tile = false,
   }) {
     return Expanded(
-      child: IconButton(
-        tooltip: label,
-        onPressed: onTap,
-        iconSize: 30,
-        constraints: const BoxConstraints(
-          minWidth: 52,
-          minHeight: 56,
+      child: Tooltip(
+        message: label,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              width: 54,
+              height: 46,
+              decoration: BoxDecoration(
+                color: tile
+                    ? const Color(0xFF2E2E2E)
+                    : (on ? const Color(0xFF242424) : Colors.transparent),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(
+                on ? activeIcon : icon,
+                size: 28,
+                color: (on || tile) ? Colors.white : _grey,
+              ),
+            ),
+          ),
         ),
-        color: on ? Colors.white : const Color(0xFF8A8A8A),
-        icon: Icon(icon),
       ),
     );
   }
@@ -78,42 +97,56 @@ class _HomeScreenState extends State<HomeScreen> {
         color: Colors.black,
         child: SafeArea(
           top: false,
-          child: SizedBox(
-            height: 64,
-            child: Row(
-              children: [
-                _nav(
-                  Icons.home_outlined,
-                  'Home',
-                  () => setState(() => _index = 0),
-                  on: _index == 0,
-                ),
-                _nav(
-                  Icons.chat_bubble_outline,
-                  'Comms',
-                  () => setState(() => _index = 1),
-                  on: _index == 1,
-                ),
-                _nav(
-                  Icons.search_rounded,
-                  'Search',
-                  () => setState(() => _index = 2),
-                  on: _index == 2,
-                ),
-                _nav(
-                  Icons.add_rounded,
-                  'Create post',
-                  _onPlus,
-                ),
-                _nav(
-                  Icons.swap_horiz_rounded,
-                  'Trade',
-                  () => vToast(
-                    context,
-                    'Trade unlocks when V reaches 3,000 users',
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+            child: Container(
+              height: 66,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF141414),
+                borderRadius: BorderRadius.circular(34),
+              ),
+              child: Row(
+                children: [
+                  _nav(
+                    Icons.home_outlined,
+                    Icons.home_rounded,
+                    'Home',
+                    () => setState(() => _index = 0),
+                    on: _index == 0,
                   ),
-                ),
-              ],
+                  _nav(
+                    Icons.chat_bubble_outline_rounded,
+                    Icons.chat_bubble_rounded,
+                    'Comms',
+                    () => setState(() => _index = 1),
+                    on: _index == 1,
+                  ),
+                  _nav(
+                    Icons.search_rounded,
+                    Icons.search_rounded,
+                    'Search',
+                    () => setState(() => _index = 2),
+                    on: _index == 2,
+                  ),
+                  _nav(
+                    Icons.add_rounded,
+                    Icons.add_rounded,
+                    'Create post',
+                    _onPlus,
+                    tile: true,
+                  ),
+                  _nav(
+                    Icons.swap_horiz_rounded,
+                    Icons.swap_horiz_rounded,
+                    'Trade',
+                    () => vToast(
+                      context,
+                      'Trade unlocks when V reaches 3,000 users',
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
