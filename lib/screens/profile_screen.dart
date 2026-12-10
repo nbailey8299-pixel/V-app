@@ -233,7 +233,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       for (final t in (p['game_tags'] as List? ?? const [])) t.toString(),
     ].take(6).toList();
     final top = MediaQuery.of(context).padding.top;
-    const bannerH = 150.0;
+    // Banner height: change this one number to make the banner taller/shorter.
+    const bannerH = 120.0;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(
@@ -351,6 +352,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   decoration: BoxDecoration(
                     color: const Color(0xFF1C1C1C),
                     borderRadius: BorderRadius.circular(22),
+                    // soft blue outline so it looks tappable
+                    border: Border.all(
+                        color: _blue.withAlpha(120), width: 1.2),
                   ),
                   child: const Text('Connect',
                       style: TextStyle(
@@ -372,7 +376,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (tags.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Wrap(spacing: 8, runSpacing: 8, children: [
+          child: Wrap(spacing: 4, runSpacing: 6, children: [
             for (final t in tags) _chip(t),
           ]),
         ),
