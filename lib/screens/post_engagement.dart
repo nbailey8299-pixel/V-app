@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -11,8 +13,9 @@ const _red = Color(0xFFFF3B4F);
 
 /// The photos of a post plus the row under them:
 /// heart (with count), comment bubble (with count) and share.
-/// - tap a photo: it zooms open full screen
-/// - double tap a photo: like the post
+/// - tap a photo: it opens full screen
+/// - double tap a photo: likes the post, and a heart pops up right where
+///   you tapped, tilted a little
 class PostEngagement extends StatefulWidget {
   const PostEngagement({
     super.key,
@@ -39,15 +42,25 @@ class PostEngagement extends StatefulWidget {
   State<PostEngagement> createState() => _PostEngagementState();
 }
 
+class _Burst {
+  const _Burst(this.id, this.pos, this.tilt);
+  final int id;
+  final Offset pos;
+  final double tilt;
+}
+
 class _PostEngagementState extends State<PostEngagement> {
   final _sb = Supabase.instance.client;
   late bool _liked = widget.initialLiked ?? false;
   late int _likes = widget.initialLikes ?? 0;
   late int _comments = widget.initialComments ?? 0;
   bool _busy = false;
-  bool _burst = false;
 
-  String get _prefix => 'p${widget.postId}_';
+  final _mediaKey = GlobalKey();
+  final _rng = math.Random();
+  final List<_Burst> _bursts = [];
+  int _burstId = 0;
+  Offset? _lastTap;
 
   @override
   void initState() {
@@ -142,12 +155,22 @@ class _PostEngagementState extends State<PostEngagement> {
     }
   }
 
+  /// Double tap: like the post and pop a heart where the finger landed.
   void _doubleTap() {
     _setLiked(true);
-    setState(() => _burst = true);
-    Future.delayed(const Duration(milliseconds: 750), () {
-      if (mounted) setState(() => _burst = false);
-    });
+    final box = _mediaKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final global = _lastTap;
+    final pos = global == null
+        ? box.size.center(Offset.zero)
+        : box.globalToLocal(global);
+    // a small random tilt, to the left or to the right
+    final tilt = (_rng.nextDouble() - 0.5) * 0.6;
+    setState(() => _bursts.add(_Burst(_burstId++, pos, tilt)));
+  }
+
+  void _removeBurst(int id) {
+    if (mounted) setState(() => _bursts.removeWhere((b) => b.id == id));
   }
 
   Future<void> _openComments() async {
@@ -182,14 +205,10 @@ class _PostEngagementState extends State<PostEngagement> {
 
   Widget _wrap(int index, Widget tile) {
     return GestureDetector(
-      onTap: () => openPhotoViewer(
-        context,
-        urls: widget.urls,
-        initialIndex: index,
-        heroPrefix: _prefix,
-      ),
+      onTap: () => openPhotoViewer(context, widget.urls, index: index),
+      onDoubleTapDown: (d) => _lastTap = d.globalPosition,
       onDoubleTap: _doubleTap,
-      child: Hero(tag: '$_prefix$index', child: tile),
+      child: tile,
     );
   }
 
@@ -235,26 +254,24 @@ class _PostEngagementState extends State<PostEngagement> {
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (widget.urls.isNotEmpty)
-        Stack(alignment: Alignment.center, children: [
-          widget.mediaBuilder(_wrap),
-          IgnorePointer(
-            child: AnimatedOpacity(
-              opacity: _burst ? 1 : 0,
-              duration: const Duration(milliseconds: 200),
-              child: AnimatedScale(
-                scale: _burst ? 1.0 : 0.5,
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeOutBack,
-                child: const Icon(
-                  Icons.favorite,
-                  size: 96,
-                  color: _red,
-                  shadows: [Shadow(blurRadius: 24, color: Colors.black54)],
+        Stack(
+          key: _mediaKey,
+          children: [
+            widget.mediaBuilder(_wrap),
+            for (final b in _bursts)
+              Positioned(
+                key: ValueKey(b.id),
+                left: b.pos.dx - 45,
+                top: b.pos.dy - 45,
+                width: 90,
+                height: 90,
+                child: _HeartBurst(
+                  tilt: b.tilt,
+                  onDone: () => _removeBurst(b.id),
                 ),
               ),
-            ),
-          ),
-        ]),
+          ],
+        ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
         child: Row(children: [
@@ -282,5 +299,75 @@ class _PostEngagementState extends State<PostEngagement> {
         ]),
       ),
     ]);
+  }
+}
+
+/// One heart that pops up, floats a little and fades away.
+class _HeartBurst extends StatefulWidget {
+  const _HeartBurst({required this.tilt, required this.onDone});
+
+  final double tilt;
+  final VoidCallback onDone;
+
+  @override
+  State<_HeartBurst> createState() => _HeartBurstState();
+}
+
+class _HeartBurstState extends State<_HeartBurst>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 850),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _c.addStatusListener((s) {
+      if (s == AnimationStatus.completed) widget.onDone();
+    });
+    _c.forward();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) {
+          final t = _c.value;
+          final popT = t / 0.3 > 1.0 ? 1.0 : t / 0.3;
+          final pop = Curves.easeOutBack.transform(popT);
+          final scale = 0.3 + 0.9 * pop;
+          final settle = t < 0.3 ? 0.0 : (t - 0.3) / 0.7;
+          final rise = -46.0 * settle;
+          final fade = settle < 0.5 ? 1.0 : 1.0 - (settle - 0.5) * 2.0;
+          return Opacity(
+            opacity: fade < 0.0 ? 0.0 : fade,
+            child: Transform.translate(
+              offset: Offset(0, rise),
+              child: Transform.rotate(
+                angle: widget.tilt,
+                child: Transform.scale(
+                  scale: scale,
+                  child: const Icon(
+                    Icons.favorite,
+                    size: 90,
+                    color: _red,
+                    shadows: [Shadow(blurRadius: 24, color: Colors.black54)],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 }

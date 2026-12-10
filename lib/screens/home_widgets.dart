@@ -314,8 +314,9 @@ class PostCard extends StatelessWidget {
   }
 }
 
-/// Edge to edge, no frame. One photo keeps its own shape (tall or wide,
-/// within limits). 2 to 4 photos use a tidy grid.
+/// Edge to edge, no frame. Every photo keeps its own shape (tall, square
+/// or wide), but together the photos of one post never use more than half
+/// of the screen height. 2 to 4 photos use a tidy grid.
 /// Every photo is wrapped so a tap opens it and a double tap likes the post.
 class _PostMedia extends StatelessWidget {
   const _PostMedia({
@@ -328,42 +329,56 @@ class _PostMedia extends StatelessWidget {
   final List<double> ratios;
   final TileWrap wrap;
 
-  double _r(int i) {
-    final v = i < ratios.length ? ratios[i] : 1.0;
-    return v.clamp(0.6, 1.9).toDouble();
+  /// The photo's own shape (width / height), but never taller than [maxH]
+  /// when it is [w] wide, and never wider than 1.9.
+  double _ratio(int i, double w, double maxH) {
+    final raw = i < ratios.length ? ratios[i] : 1.0;
+    final top = raw > 1.9 ? 1.9 : raw;
+    var lowest = w / maxH;
+    if (lowest > 1.9) lowest = 1.9;
+    return top < lowest ? lowest : top;
   }
 
   Widget _img(int i, double ratio) =>
       wrap(i, AspectRatio(aspectRatio: ratio, child: _NetImg(urls[i])));
 
-  Widget _row(int a, int b) => Row(children: [
-        Expanded(child: _img(a, 1)),
+  Widget _row(int a, int b, double ratio) => Row(children: [
+        Expanded(child: _img(a, ratio)),
         const SizedBox(width: 2),
-        Expanded(child: _img(b, 1)),
+        Expanded(child: _img(b, ratio)),
       ]);
 
   @override
   Widget build(BuildContext context) {
-    switch (urls.length) {
-      case 0:
-        return const SizedBox.shrink();
-      case 1:
-        return _img(0, _r(0));
-      case 2:
-        return _row(0, 1);
-      case 3:
-        return Column(children: [
-          _img(0, _r(0)),
-          const SizedBox(height: 2),
-          _row(1, 2),
-        ]);
-      default:
-        return Column(children: [
-          _row(0, 1),
-          const SizedBox(height: 2),
-          _row(2, 3),
-        ]);
-    }
+    if (urls.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(builder: (context, c) {
+      final w = c.maxWidth;
+      // A post's photos never use more than half of the screen height.
+      final maxH = MediaQuery.of(context).size.height * 0.5;
+      final tile = (w - 2) / 2; // one square tile in a row of two
+      switch (urls.length) {
+        case 1:
+          return _img(0, _ratio(0, w, maxH));
+        case 2:
+          return _row(0, 1, tile > maxH ? tile / maxH : 1.0);
+        case 3:
+          final room = maxH - tile - 2;
+          final first = room > 40 ? _ratio(0, w, room) : 1.9;
+          return Column(children: [
+            _img(0, first),
+            const SizedBox(height: 2),
+            _row(1, 2, 1.0),
+          ]);
+        default:
+          final rowMax = (maxH - 2) / 2;
+          final r = tile > rowMax ? tile / rowMax : 1.0;
+          return Column(children: [
+            _row(0, 1, r),
+            const SizedBox(height: 2),
+            _row(2, 3, r),
+          ]);
+      }
+    });
   }
 }
 
