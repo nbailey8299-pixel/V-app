@@ -1,535 +1,610 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'photo_viewer_screen.dart';
-import 'profile_setup_screen.dart';
-import 'settings_screen.dart';
+import 'home_screen.dart';
 
+// Profile screen palette: pure black, white and grey only.
 const _grey = Color(0xFF8A8A8A);
-const _dark = Color(0xFF111111);
-const _blue = Color(0xFF4DA3FF);
+const _line = Color(0xFF3A3A3A);
+const _fill = Color(0xFF121212);
 
-class _MenuItem {
-  _MenuItem(this.label, this.icon, this.onTap);
-  final String label;
-  final IconData icon;
-  final VoidCallback onTap;
-}
+const _platformList = ['PC', 'PlayStation', 'Xbox', 'Mobile', 'Switch'];
+const _lookingList = ['Squad', 'Casual play', 'Ranked', 'Friends'];
 
-/// Pass a userId to show someone else. Leave it empty for your own profile.
-class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key, this.userId});
+/// Used right after sign-up, and again later to edit the profile
+/// (tap the profile picture on Home).
+class ProfileSetupScreen extends StatefulWidget {
+  const ProfileSetupScreen({super.key, this.editing = false});
 
-  final String? userId;
+  /// true = opened from the profile (go back and refresh after saving)
+  /// false = first time after sign-up (go on to Home)
+  final bool editing;
 
   @override
-  State<ProfileScreen> createState() => _ProfileScreenState();
+  State<ProfileSetupScreen> createState() => _ProfileSetupScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   final _sb = Supabase.instance.client;
-  late final String _uid = widget.userId ?? _sb.auth.currentUser!.id;
-  late final bool _mine = _uid == _sb.auth.currentUser?.id;
-  late Future<Map<String, dynamic>?> _profile = _loadProfile();
-  late Future<List<Map<String, dynamic>>> _posts = _loadPosts();
+  final _picker = ImagePicker();
 
-  Future<Map<String, dynamic>?> _loadProfile() async {
-    return await _sb
-        .from('profiles')
-        .select(
-            'username, display_name, avatar_url, banner_url, bio, game_tags, is_verified, game_uid, game_uid_game')
-        .eq('id', _uid)
-        .maybeSingle();
+  final _username = TextEditingController();
+  final _display = TextEditingController();
+  final _bio = TextEditingController();
+  final _country = TextEditingController();
+  final _search = TextEditingController();
+  final _gameUid = TextEditingController();
+  final _ids = {
+    'Discord': TextEditingController(),
+    'PSN': TextEditingController(),
+    'Steam': TextEditingController(),
+    'Xbox': TextEditingController(),
+  };
+
+  bool _loading = true;
+  bool _saving = false;
+  String? _avatarUrl, _bannerUrl;
+  Uint8List? _avatarBytes, _bannerBytes;
+  List<String> _allGames = [];
+  List<String> _suggested = [];
+  final Set<String> _tags = {};
+  final Set<String> _platforms = {};
+  String? _lookingFor;
+  String? _uidGame;
+
+  static final _userRe = RegExp(r'^[a-z0-9_.]{3,20}$');
+  static final _uidRe = RegExp(r'^[A-Za-z0-9#_-]{4,24}$');
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
   }
 
-  Future<List<Map<String, dynamic>>> _loadPosts() async {
-    final rows = await _sb
-        .from('posts')
-        .select('id, body, image_urls, created_at')
-        .eq('author_id', _uid)
-        .order('created_at', ascending: false)
-        .limit(60);
-    return List<Map<String, dynamic>>.from(rows);
+  @override
+  void dispose() {
+    for (final c in [_username, _display, _bio, _country, _search, _gameUid]) {
+      c.dispose();
+    }
+    for (final c in _ids.values) {
+      c.dispose();
+    }
+    super.dispose();
   }
 
-  Future<void> _reload() async {
-    setState(() {
-      _profile = _loadProfile();
-      _posts = _loadPosts();
-    });
+  Future<void> _init() async {
     try {
-      await _posts;
+      final uid = _sb.auth.currentUser!.id;
+      final p =
+          await _sb.from('profiles').select().eq('id', uid).maybeSingle();
+      final games =
+          await _sb.from('games').select('name, suggested').order('name');
+      _allGames = [for (final g in games) g['name'].toString()];
+      _suggested = [
+        for (final g in games)
+          if (g['suggested'] == true) g['name'].toString(),
+      ];
+      if (p != null) {
+        _username.text = (p['username'] ?? '').toString();
+        _display.text = (p['display_name'] ?? '').toString();
+        _bio.text = (p['bio'] ?? '').toString();
+        _country.text = (p['country'] ?? '').toString();
+        _lookingFor = p['looking_for']?.toString();
+        _gameUid.text = (p['game_uid'] ?? '').toString();
+        final ug = (p['game_uid_game'] ?? '').toString();
+        _uidGame = ug.isEmpty ? null : ug;
+        _avatarUrl = p['avatar_url']?.toString();
+        _bannerUrl = p['banner_url']?.toString();
+        _tags.addAll(List<String>.from(p['game_tags'] ?? []));
+        _platforms.addAll(List<String>.from(p['platforms'] ?? []));
+        final ids = Map<String, dynamic>.from(p['gamer_ids'] ?? {});
+        for (final e in _ids.entries) {
+          e.value.text = (ids[e.key] ?? '').toString();
+        }
+      }
     } catch (_) {}
+    if (mounted) setState(() => _loading = false);
   }
 
-  void _toast(String msg) {
+  void _snack(String msg) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
         content: Text(msg),
         backgroundColor: const Color(0xFF1A1A1A),
-        duration: const Duration(seconds: 2),
       ));
   }
 
-  Future<void> _edit() async {
-    final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => const ProfileSetupScreen(editing: true),
+  // ---- validation ----
+  int get _words {
+    final t = _bio.text.trim();
+    return t.isEmpty ? 0 : t.split(RegExp(r'\s+')).length;
+  }
+
+  String? get _missing {
+    if (!_userRe.hasMatch(_username.text.trim().toLowerCase())) {
+      return 'Username: 3 to 20 letters, numbers, _ or .';
+    }
+    if (_display.text.trim().isEmpty) return 'Add a display name';
+    if (_words > 30) return 'Bio is over 30 words';
+    if (_tags.length < 2) return 'Pick at least 2 game tags';
+    final u = _gameUid.text.trim();
+    if (u.isNotEmpty) {
+      if (_uidGame == null || !_tags.contains(_uidGame)) {
+        return 'Pick the game your UID is for';
+      }
+      if (!_uidRe.hasMatch(u)) {
+        return 'UID: 4 to 24 letters, numbers, # _ or -';
+      }
+    }
+    return null;
+  }
+
+  // ---- images ----
+  Future<void> _pick(bool avatar) async {
+    final f = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: avatar ? 512 : 1280,
+      imageQuality: 80,
+    );
+    if (f == null) return;
+    final bytes = await f.readAsBytes();
+    setState(() {
+      if (avatar) {
+        _avatarBytes = bytes;
+      } else {
+        _bannerBytes = bytes;
+      }
+    });
+  }
+
+  Future<String> _upload(String bucket, String name, Uint8List bytes) async {
+    final path = '${_sb.auth.currentUser!.id}/$name';
+    await _sb.storage.from(bucket).uploadBinary(
+          path,
+          bytes,
+          fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'),
+        );
+    final url = _sb.storage.from(bucket).getPublicUrl(path);
+    return '$url?v=${DateTime.now().millisecondsSinceEpoch}';
+  }
+
+  // ---- game tags ----
+  List<String> get _shown {
+    final q = _search.text.trim().toLowerCase();
+    if (q.isEmpty) {
+      // nothing typed: your own tags first, then the suggested games
+      return [
+        ..._tags,
+        ..._suggested.where((g) => !_tags.contains(g)),
+      ];
+    }
+    final list =
+        _allGames.where((g) => g.toLowerCase().contains(q)).toList();
+    list.sort((a, b) =>
+        (_tags.contains(b) ? 1 : 0) - (_tags.contains(a) ? 1 : 0));
+    return list.take(30).toList();
+  }
+
+  bool get _canRequest {
+    final q = _search.text.trim().toLowerCase();
+    return q.length >= 2 && !_allGames.any((g) => g.toLowerCase() == q);
+  }
+
+  void _toggleTag(String g) {
+    setState(() {
+      if (_tags.contains(g)) {
+        _tags.remove(g);
+        if (_uidGame == g) _uidGame = null;
+      } else if (_tags.length < 7) {
+        _tags.add(g);
+      } else {
+        _snack('You can pick up to 7 game tags.');
+      }
+    });
+  }
+
+  Future<void> _requestGame() async {
+    final name = _search.text.trim();
+    try {
+      await _sb.from('game_requests').insert({'name': name});
+      setState(() => _search.clear());
+      _snack('Thanks! We will review "$name".');
+    } on PostgrestException catch (e) {
+      _snack(e.message);
+    }
+  }
+
+  // ---- save ----
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      var avatar = _avatarUrl, banner = _bannerUrl;
+      if (_avatarBytes != null) {
+        avatar = await _upload('avatars', 'avatar.jpg', _avatarBytes!);
+      }
+      if (_bannerBytes != null) {
+        banner = await _upload('banners', 'banner.jpg', _bannerBytes!);
+      }
+      final ids = <String, String>{
+        for (final e in _ids.entries)
+          if (e.value.text.trim().isNotEmpty) e.key: e.value.text.trim(),
+      };
+      final uidText = _gameUid.text.trim();
+      await _sb.from('profiles').update({
+        'username': _username.text.trim().toLowerCase(),
+        'display_name': _display.text.trim(),
+        'bio': _bio.text.trim(),
+        'country': _country.text.trim(),
+        'looking_for': _lookingFor,
+        'platforms': _platforms.toList(),
+        'game_tags': _tags.toList(),
+        'gamer_ids': ids,
+        'game_uid': uidText.isEmpty ? null : uidText,
+        'game_uid_game': uidText.isEmpty ? null : _uidGame,
+        'avatar_url': avatar,
+        'banner_url': banner,
+      }).eq('id', _sb.auth.currentUser!.id);
+      if (!mounted) return;
+      if (widget.editing) {
+        Navigator.of(context).pop(true);
+      } else {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const HomeScreen()),
+          (route) => false,
+        );
+      }
+    } on PostgrestException catch (e) {
+      _snack(e.code == '23505' ? 'That username is taken.' : e.message);
+    } catch (_) {
+      _snack('Could not save. Try again.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  // ---- small builders ----
+  Widget _label(String t) => Padding(
+        padding: const EdgeInsets.only(top: 26, bottom: 10),
+        child: Text(t.toUpperCase(),
+            style: const TextStyle(
+                color: _grey, fontSize: 12, letterSpacing: 1.2)),
+      );
+
+  Widget _field(
+    TextEditingController c,
+    String hint, {
+    List<TextInputFormatter>? formatters,
+    int? maxLength,
+  }) {
+    return TextField(
+      controller: c,
+      onChanged: (_) => setState(() {}),
+      inputFormatters: formatters,
+      maxLength: maxLength,
+      cursorColor: Colors.white,
+      style: const TextStyle(color: Colors.white, fontSize: 15),
+      decoration: InputDecoration(
+        hintText: hint,
+        hintStyle: const TextStyle(color: _grey),
+        counterText: '',
+        isDense: true,
+        filled: true,
+        fillColor: _fill,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _line),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Colors.white),
+        ),
       ),
     );
-    if (saved == true && mounted) await _reload();
   }
 
-  void _openSettings() {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const SettingsScreen()),
-    );
-  }
-
-  Future<void> _menu() async {
-    void soon(String what) => _toast('$what is coming soon');
-    final items = _mine
-        ? [
-            _MenuItem('Edit profile', Icons.edit_outlined, _edit),
-            _MenuItem('About', Icons.info_outline, () => soon('About')),
-            _MenuItem('Subscription', Icons.workspace_premium_outlined,
-                () => soon('Subscription')),
-            _MenuItem('Settings', Icons.settings_outlined, _openSettings),
-            _MenuItem('Support', Icons.support_agent_outlined,
-                () => soon('Support')),
-            _MenuItem('Verification', Icons.verified_outlined,
-                () => soon('Verification')),
-          ]
-        : [
-            _MenuItem('Block', Icons.block, () => soon('Block')),
-            _MenuItem('Report', Icons.flag_outlined, () => soon('Report')),
-            _MenuItem('Share profile', Icons.share_outlined,
-                () => soon('Sharing')),
-          ];
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF111111),
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const SizedBox(height: 8),
-          for (final it in items)
-            ListTile(
-              leading: Icon(it.icon, color: Colors.white),
-              title: Text(it.label,
-                  style: const TextStyle(color: Colors.white, fontSize: 16)),
-              onTap: () {
-                Navigator.of(sheet).pop();
-                it.onTap();
-              },
-            ),
-          const SizedBox(height: 8),
+  Widget _chip(String label, bool on, VoidCallback onTap, {IconData? icon}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: on ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: on ? Colors.white : _line),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (icon != null) ...[
+            Icon(icon, size: 16, color: on ? Colors.black : Colors.white),
+            const SizedBox(width: 6),
+          ],
+          Text(label,
+              style: TextStyle(
+                  color: on ? Colors.black : Colors.white, fontSize: 14)),
         ]),
       ),
     );
   }
 
-  /// Tap once: small preview. Tap the preview: full screen.
-  Future<void> _previewAvatar(String url) async {
-    if (url.isEmpty) return;
-    final open = await showDialog<bool>(
-      context: context,
-      barrierColor: Colors.black87,
-      builder: (d) => Center(
-        child: GestureDetector(
-          onTap: () => Navigator.of(d).pop(true),
-          child: ClipOval(
-            child: SizedBox(
-              width: 230,
-              height: 230,
-              child: Image.network(url, fit: BoxFit.cover),
-            ),
-          ),
-        ),
-      ),
-    );
-    if (open == true && mounted) {
-      Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => PhotoViewerScreen(urls: [url]),
-      ));
+  Widget _banner() {
+    if (_bannerBytes != null) {
+      return Image.memory(_bannerBytes!, fit: BoxFit.cover);
     }
+    if (_bannerUrl != null && _bannerUrl!.isNotEmpty) {
+      return Image.network(_bannerUrl!, fit: BoxFit.cover);
+    }
+    return Container(color: const Color(0xFF1C1C1C));
   }
 
-  Future<void> _copyUid(String uid) async {
-    await Clipboard.setData(ClipboardData(text: uid));
-    if (mounted) _toast('UID copied');
+  Widget _avatar() {
+    Widget img;
+    if (_avatarBytes != null) {
+      img = Image.memory(_avatarBytes!, fit: BoxFit.cover);
+    } else if (_avatarUrl != null && _avatarUrl!.isNotEmpty) {
+      img = Image.network(_avatarUrl!, fit: BoxFit.cover);
+    } else {
+      img = const Icon(Icons.person, color: _grey, size: 48);
+    }
+    return GestureDetector(
+      onTap: () => _pick(true),
+      child: Stack(clipBehavior: Clip.none, children: [
+        Container(
+          width: 96,
+          height: 96,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: const Color(0xFF2A2A2A),
+            border: Border.all(color: Colors.black, width: 4),
+          ),
+          child: ClipOval(child: Center(child: img)),
+        ),
+        Positioned(
+          right: 0,
+          bottom: 0,
+          child: Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white,
+              border: Border.all(color: Colors.black, width: 2),
+            ),
+            child: const Icon(Icons.camera_alt, size: 14, color: Colors.black),
+          ),
+        ),
+      ]),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(
+        backgroundColor: Colors.black,
+        body: Center(child: CircularProgressIndicator(color: Colors.white)),
+      );
+    }
+    const bannerH = 190.0;
+    final top = MediaQuery.of(context).padding.top;
+    final missing = _missing;
+    final ready = missing == null;
+
     return Scaffold(
       backgroundColor: Colors.black,
-      body: RefreshIndicator(
-        color: Colors.black,
-        backgroundColor: Colors.white,
-        onRefresh: _reload,
-        child: ListView(
-          padding: EdgeInsets.zero,
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: [
-            FutureBuilder<Map<String, dynamic>?>(
-              future: _profile,
-              builder: (context, snap) {
-                if (snap.connectionState != ConnectionState.done) {
-                  return const SizedBox(
-                    height: 300,
-                    child: Center(
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white),
-                    ),
-                  );
-                }
-                if (snap.hasError || snap.data == null) {
-                  return _notFound(context);
-                }
-                return _header(context, snap.data!);
-              },
-            ),
-            _postsLabel(),
-            const SizedBox(height: 14),
-            _body(),
-            const SizedBox(height: 30),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _notFound(BuildContext context) {
-    return SafeArea(
-      bottom: false,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        IconButton(
-          onPressed: () => Navigator.of(context).maybePop(),
-          icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
-        ),
-        const Padding(
-          padding: EdgeInsets.all(40),
-          child: Center(
-            child: Text('This profile is not available.',
-                style: TextStyle(color: _grey)),
-          ),
-        ),
-      ]),
-    );
-  }
-
-  Widget _header(BuildContext context, Map<String, dynamic> p) {
-    final name = (p['display_name'] ?? p['username'] ?? 'V user').toString();
-    final username = (p['username'] ?? '').toString();
-    final bio = (p['bio'] ?? '').toString().trim();
-    final verified = p['is_verified'] == true;
-    final banner = (p['banner_url'] ?? '').toString();
-    final avatar = (p['avatar_url'] ?? '').toString();
-    final uid = (p['game_uid'] ?? '').toString();
-    final uidGame = (p['game_uid_game'] ?? '').toString();
-    final tags = [
-      for (final t in (p['game_tags'] as List? ?? const [])) t.toString(),
-    ].take(6).toList();
-    final top = MediaQuery.of(context).padding.top;
-    // Banner height: change this one number to make the banner taller/shorter.
-    const bannerH = 120.0;
-
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SizedBox(
-        height: bannerH,
-        width: double.infinity,
-        child: Stack(fit: StackFit.expand, children: [
-          if (banner.isEmpty)
-            const ColoredBox(color: _dark)
-          else
-            Image.network(
-              banner,
-              fit: BoxFit.cover,
-              errorBuilder: (c, e, s) => const ColoredBox(color: _dark),
-            ),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Color(0x66000000),
-                  Color(0x00000000),
-                  Color(0xFF000000),
-                ],
-                stops: [0.0, 0.45, 1.0],
-              ),
-            ),
-          ),
-          Positioned(
-            top: top + 4,
-            left: 4,
-            child: IconButton(
-              onPressed: () => Navigator.of(context).maybePop(),
-              icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
-            ),
-          ),
-          Positioned(
-            top: top + 4,
-            right: 4,
-            child: IconButton(
-              onPressed: _menu,
-              icon: const Icon(Icons.more_vert, color: Colors.white),
-            ),
-          ),
-          if (uid.isNotEmpty && uidGame.isNotEmpty)
-            Positioned(
-              right: 14,
-              top: 0,
-              bottom: 0,
-              child: Center(
+      body: ListView(
+        padding: EdgeInsets.zero,
+        children: [
+          SizedBox(
+            height: bannerH + 60,
+            child: Stack(clipBehavior: Clip.none, children: [
+              // banner, fading into the black background
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: bannerH,
                 child: GestureDetector(
-                  onTap: () => _copyUid(uid),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Text('$uidGame: $uid',
-                        style: const TextStyle(
-                          color: _blue,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          shadows: [Shadow(blurRadius: 8, color: Colors.black)],
-                        )),
-                    const SizedBox(width: 6),
-                    const Icon(Icons.copy_rounded, size: 15, color: _blue),
+                  onTap: () => _pick(false),
+                  child: Stack(fit: StackFit.expand, children: [
+                    _banner(),
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.transparent, Colors.black],
+                          stops: [0.35, 1.0],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: top + 10,
+                      right: 14,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withAlpha(150),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: _line),
+                        ),
+                        child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.image_outlined,
+                              size: 15, color: Colors.white),
+                          SizedBox(width: 6),
+                          Text('Banner',
+                              style: TextStyle(
+                                  color: Colors.white, fontSize: 13)),
+                        ]),
+                      ),
+                    ),
                   ]),
                 ),
               ),
-            ),
-        ]),
-      ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(
-            width: 92,
-            height: 56,
-            child: Stack(clipBehavior: Clip.none, children: [
-              Positioned(top: -34, left: 0, child: _avatar(avatar)),
+              if (Navigator.of(context).canPop())
+                Positioned(
+                  top: top + 8,
+                  left: 12,
+                  child: GestureDetector(
+                    onTap: () => Navigator.of(context).pop(),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.black.withAlpha(150),
+                        border: Border.all(color: _line),
+                      ),
+                      child: const Icon(Icons.chevron_left,
+                          color: Colors.white),
+                    ),
+                  ),
+                ),
+              Positioned(left: 20, top: bannerH - 48, child: _avatar()),
+              Positioned(
+                left: 20 + 96 + 14,
+                right: 20,
+                top: bannerH - 48,
+                child: Column(children: [
+                  _field(
+                    _username,
+                    'Username',
+                    maxLength: 20,
+                    formatters: [
+                      FilteringTextInputFormatter.allow(
+                          RegExp(r'[a-zA-Z0-9_.]')),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  _field(_display, 'Display name', maxLength: 30),
+                ]),
+              ),
             ]),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(children: [
-                    Flexible(
-                      child: Text(name,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 21,
-                              fontWeight: FontWeight.w700)),
-                    ),
-                    if (verified) ...[
-                      const SizedBox(width: 6),
-                      const Icon(Icons.verified, size: 17, color: Colors.white),
-                    ],
-                  ]),
-                  if (username.isNotEmpty)
-                    Text('@$username',
-                        style: const TextStyle(color: _grey, fontSize: 14)),
-                ],
-              ),
-            ),
-          ),
-          if (!_mine)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: GestureDetector(
-                onTap: () => _toast('Connect is coming soon'),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1C1C1C),
-                    borderRadius: BorderRadius.circular(22),
-                    // soft blue outline so it looks tappable
-                    border: Border.all(
-                        color: _blue.withAlpha(120), width: 1.2),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 40),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _label('Bio'),
+                TextField(
+                  controller: _bio,
+                  onChanged: (_) => setState(() {}),
+                  maxLines: 3,
+                  minLines: 1,
+                  cursorColor: Colors.white,
+                  style: const TextStyle(color: Colors.white, fontSize: 16),
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: EdgeInsets.zero,
+                    hintText: 'Write a short bio',
+                    hintStyle: TextStyle(color: _grey),
                   ),
-                  child: const Text('Connect',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w500)),
                 ),
-              ),
-            ),
-        ]),
-      ),
-      if (bio.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-          child: Text(bio,
-              style: const TextStyle(
-                  color: Color(0xFFB5B5B5), fontSize: 15, height: 1.35)),
-        ),
-      if (tags.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Wrap(spacing: 4, runSpacing: 6, children: [
-            for (final t in tags) _chip(t),
-          ]),
-        ),
-    ]);
-  }
-
-  Widget _avatar(String url) {
-    return GestureDetector(
-      onTap: () => _previewAvatar(url),
-      child: Container(
-        padding: const EdgeInsets.all(3),
-        decoration:
-            const BoxDecoration(color: Colors.black, shape: BoxShape.circle),
-        child: ClipOval(
-          child: SizedBox(
-            width: 80,
-            height: 80,
-            child: url.isEmpty
-                ? const ColoredBox(
-                    color: _dark,
-                    child: Icon(Icons.person, color: _grey, size: 42),
-                  )
-                : Image.network(
-                    url,
-                    fit: BoxFit.cover,
-                    errorBuilder: (c, e, s) => const ColoredBox(
-                      color: _dark,
-                      child: Icon(Icons.person, color: _grey, size: 42),
-                    ),
+                const SizedBox(height: 4),
+                Text('$_words/30 words',
+                    style: TextStyle(
+                        color: _words > 30 ? Colors.white : _grey,
+                        fontSize: 12)),
+                _label('Platforms'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final p in _platformList)
+                    _chip(p, _platforms.contains(p), () {
+                      setState(() {
+                        if (!_platforms.remove(p)) _platforms.add(p);
+                      });
+                    }),
+                ]),
+                _label('Looking for'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final l in _lookingList)
+                    _chip(l, _lookingFor == l, () {
+                      setState(() => _lookingFor = _lookingFor == l ? null : l);
+                    }),
+                ]),
+                _label('Gamer IDs'),
+                for (final e in _ids.entries) ...[
+                  _field(e.value, e.key, maxLength: 40),
+                  const SizedBox(height: 8),
+                ],
+                _label('Game UID'),
+                if (_tags.isEmpty)
+                  const Text('Pick your game tags first, then choose the game your UID is for.',
+                      style: TextStyle(color: _grey, fontSize: 13))
+                else ...[
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final g in _tags)
+                      _chip(g, _uidGame == g, () {
+                        setState(() => _uidGame = _uidGame == g ? null : g);
+                      }),
+                  ]),
+                  const SizedBox(height: 10),
+                  _field(
+                    _gameUid,
+                    _uidGame == null ? 'Pick a game above, then enter your UID' : 'Your $_uidGame UID',
+                    maxLength: 24,
+                    formatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9#_-]')),
+                    ],
                   ),
+                ],
+                _label('Country'),
+                _field(_country, 'Country', maxLength: 40),
+                _label('Game tags  ${_tags.length}/7'),
+                _field(_search, 'Search 700+ games', maxLength: 40),
+                const SizedBox(height: 12),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  if (_canRequest)
+                    _chip('Request "${_search.text.trim()}"', false,
+                        _requestGame,
+                        icon: Icons.add),
+                  for (final g in _shown)
+                    _chip(g, _tags.contains(g), () => _toggleTag(g)),
+                ]),
+                const SizedBox(height: 32),
+                if (!ready)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(missing ?? '',
+                        style: const TextStyle(                if (!ready)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(missing ?? '',
+                        style: const TextStyle(color: _grey, fontSize: 13)),
+                  ),
+                GestureDetector(
+                  onTap: ready && !_saving ? _save : null,
+                  child: Container(
+                    height: 56,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: ready ? Colors.white : _fill,
+                      borderRadius: BorderRadius.circular(28),
+                      border: Border.all(color: ready ? Colors.white : _line),
+                    ),
+                    child: _saving
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.black))
+                        : Text('Save profile',
+                            style: TextStyle(
+                                color: ready ? Colors.black : _grey,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w600)),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _chip(String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: BoxDecoration(
-        color: _dark,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(label,
-          style: const TextStyle(
-              color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w500)),
-    );
-  }
-
-  Widget _postsLabel() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 18),
-      child: Column(children: [
-        const Text('Posts',
-            style: TextStyle(
-                color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 8),
-        Container(height: 2, width: 44, color: Colors.white),
-      ]),
-    );
-  }
-
-  Widget _body() {
-    return FutureBuilder<List<Map<String, dynamic>>>(
-      future: _posts,
-      builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
-          return const Padding(
-            padding: EdgeInsets.all(40),
-            child: Center(
-              child: CircularProgressIndicator(
-                  strokeWidth: 2, color: Colors.white),
-            ),
-          );
-        }
-        if (snap.hasError) {
-          return const Padding(
-            padding: EdgeInsets.all(32),
-            child: Center(
-              child: Text('Could not load posts. Pull down to try again.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: _grey)),
-            ),
-          );
-        }
-        final posts = snap.data ?? [];
-        if (posts.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.all(40),
-            child: Center(
-              child: Text('No posts yet.', style: TextStyle(color: _grey)),
-            ),
-          );
-        }
-        return GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 0.9,
-          ),
-          itemCount: posts.length,
-          itemBuilder: (context, i) => _tile(posts[i]),
-        );
-      },
-    );
-  }
-
-  Widget _tile(Map<String, dynamic> p) {
-    final urls = List<String>.from(p['image_urls'] ?? const []);
-    final body = (p['body'] ?? '').toString();
-    return GestureDetector(
-      onTap: () {
-        if (urls.isNotEmpty) {
-          Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => PhotoViewerScreen(urls: urls),
-          ));
-        } else {
-          _toast('Opening text posts is coming soon');
-        }
-      },
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: Stack(fit: StackFit.expand, children: [
-          if (urls.isNotEmpty)
-            Image.network(
-              urls.first,
-              fit: BoxFit.cover,
-              errorBuilder: (c, e, s) => const ColoredBox(
-                color: _dark,
-                child: Icon(Icons.broken_image_outlined, color: _grey),
-              ),
-            )
-          else
-            Container(
-              color: _dark,
-              padding: const EdgeInsets.all(14),
-              alignment: Alignment.topLeft,
-              child: Text(body,
-                  maxLines: 7,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 15)),
-            ),
-          if (urls.length > 1)
-            const Positioned(
-              top: 10,
-              right: 10,
-              child: Icon(Icons.collections, size: 18, color: Colors.white),
-            ),
-        ]),
+        ],
       ),
     );
   }
