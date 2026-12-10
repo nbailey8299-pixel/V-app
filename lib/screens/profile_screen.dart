@@ -33,6 +33,80 @@ class _ProfileScreenState extends State<ProfileScreen> {
   late final bool _mine = _uid == _sb.auth.currentUser?.id;
   late Future<Map<String, dynamic>?> _profile = _loadProfile();
   late Future<List<Map<String, dynamic>>> _posts = _loadPosts();
+  Map<String, dynamic>? _conn;
+  bool _connBusy = false;
+
+  String get _me => _sb.auth.currentUser!.id;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_mine) _loadConn();
+  }
+
+  Future<void> _loadConn() async {
+    try {
+      final row = await _sb
+          .from('connections')
+          .select('id, requester, addressee, status')
+          .or('and(requester.eq.$_me,addressee.eq.$_uid),and(requester.eq.$_uid,addressee.eq.$_me)')
+          .maybeSingle();
+      if (mounted) setState(() => _conn = row);
+    } catch (_) {}
+  }
+
+  Future<void> _connectTap() async {
+    if (_connBusy) return;
+    setState(() => _connBusy = true);
+    try {
+      final c = _conn;
+      if (c == null) {
+        await _sb
+            .from('connections')
+            .insert({'requester': _me, 'addressee': _uid});
+        _toast('Request sent');
+      } else if (c['status'] == 'pending' && c['addressee'] == _me) {
+        await _sb
+            .from('connections')
+            .update({'status': 'accepted'}).eq('id', c['id']);
+        _toast('Connected');
+      } else if (c['status'] == 'pending') {
+        await _sb.from('connections').delete().eq('id', c['id']);
+        _toast('Request cancelled');
+      } else {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+            backgroundColor: const Color(0xFF111111),
+            title: const Text('Remove connection?',
+                style: TextStyle(color: Colors.white, fontSize: 18)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(d).pop(false),
+                child: const Text('Cancel',
+                    style: TextStyle(color: Colors.white)),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(d).pop(true),
+                child: const Text('Remove',
+                    style: TextStyle(color: Colors.white)),
+              ),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        await _sb.from('connections').delete().eq('id', c['id']);
+        _toast('Connection removed');
+      }
+      await _loadConn();
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Something went wrong. Try again.');
+    } finally {
+      if (mounted) setState(() => _connBusy = false);
+    }
+  }
 
   Future<Map<String, dynamic>?> _loadProfile() async {
     return await _sb
@@ -58,6 +132,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _profile = _loadProfile();
       _posts = _loadPosts();
     });
+    if (!_mine) _loadConn();
     try {
       await _posts;
     } catch (_) {}
@@ -341,29 +416,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
           ),
-          if (!_mine)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: GestureDetector(
-                onTap: () => _toast('Connect is coming soon'),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1C1C1C),
-                    borderRadius: BorderRadius.circular(22),
-                    // soft blue outline so it looks tappable
-                    border: Border.all(
-                        color: _blue.withAlpha(120), width: 1.2),
-                  ),
-                  child: const Text('Connect',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w500)),
-                ),
-              ),
-            ),
+          if (!_mine) _connectButton(),
         ]),
       ),
       if (bio.isNotEmpty)
@@ -381,6 +434,46 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ]),
         ),
     ]);
+  }
+
+  Widget _connectButton() {
+    final c = _conn;
+    String label;
+    bool blue;
+    if (c == null) {
+      label = 'Connect';
+      blue = true;
+    } else if (c['status'] == 'accepted') {
+      label = 'Connected';
+      blue = false;
+    } else if (c['addressee'] == _me) {
+      label = 'Accept';
+      blue = true;
+    } else {
+      label = 'Requested';
+      blue = false;
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: GestureDetector(
+        onTap: _connectTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF1C1C1C),
+            borderRadius: BorderRadius.circular(22),
+            // soft blue outline on the actions, none once it is just a status
+            border:
+                blue ? Border.all(color: _blue.withAlpha(120), width: 1.2) : null,
+          ),
+          child: Text(label,
+              style: TextStyle(
+                  color: blue ? Colors.white : _grey,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500)),
+        ),
+      ),
+    );
   }
 
   Widget _avatar(String url) {
