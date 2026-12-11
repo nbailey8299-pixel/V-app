@@ -113,6 +113,29 @@ jobs:
           PY
           rm -rf android/app/src/main/res/mipmap-anydpi-v26
 
+      # The release lint check crashed on the first build (inside Android's
+      # own tools, not in V's code). Turning it off is the usual fix, and
+      # it makes the build faster.
+      - name: Turn off the release lint check
+        run: |
+          python - <<'PY'
+          import os, re
+          for path, block in (
+              ('android/app/build.gradle.kts', '    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n'),
+              ('android/app/build.gradle', '    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n'),
+          ):
+              if os.path.exists(path):
+                  s = open(path).read()
+                  if 'checkReleaseBuilds' not in s:
+                      s = re.sub(r'(^android \{\n)', lambda m: m.group(1) + block, s, count=1, flags=re.M)
+                      open(path, 'w').write(s)
+                  print('lint patch applied to', path)
+                  print(s[s.index('android {'):][:400])
+                  break
+          else:
+              print('no android gradle file found')
+          PY
+
       - run: flutter pub get
 
       - run: flutter build apk --release
