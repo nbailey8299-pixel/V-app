@@ -164,9 +164,14 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 // ---------------------------------------------------------------------------
-// The V logo at the top. It reacts while you pull down to refresh:
-// it grows as you pull, then spins while the feed reloads.
+// The V logo at the top. It reacts while you pull down to refresh with a
+// colour change only (no spin, no zoom): white -> blue as you pull, then it
+// breathes between blue and white while the feed reloads.
+// Change the two colours below to try another look.
 // ---------------------------------------------------------------------------
+
+const _logoRest = Colors.white;
+const _logoActive = Color(0xFF4DA3FF);
 
 class _PullLogo extends StatefulWidget {
   const _PullLogo({required this.pull, required this.refreshing});
@@ -182,7 +187,7 @@ class _PullLogoState extends State<_PullLogo>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 900),
+    duration: const Duration(milliseconds: 1000),
   );
 
   @override
@@ -214,20 +219,16 @@ class _PullLogoState extends State<_PullLogo>
       builder: (context, _) {
         final refreshing = widget.refreshing.value;
         final p = (widget.pull.value / 90).clamp(0.0, 1.0);
-        final scale = refreshing
-            ? 1.18 + 0.1 * math.sin(_c.value * 2 * math.pi)
-            : 1.0 + 0.4 * p;
-        final spin = refreshing ? _c.value * 2 * math.pi : 0.0;
-        return Transform(
-          alignment: Alignment.center,
-          transform: Matrix4.identity()
-            ..setEntry(3, 2, 0.002)
-            ..rotateY(spin)
-            ..scale(scale),
-          child: Opacity(
-            opacity: refreshing ? 1.0 : 0.55 + 0.45 * p,
-            child: const VMark(width: 36),
-          ),
+        final Color color;
+        if (refreshing) {
+          final wave = (math.sin(_c.value * 2 * math.pi) + 1) / 2;
+          color = Color.lerp(_logoActive, _logoRest, wave)!;
+        } else {
+          color = Color.lerp(_logoRest, _logoActive, p)!;
+        }
+        return ColorFiltered(
+          colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+          child: const VMark(width: 36),
         );
       },
     );
@@ -381,7 +382,7 @@ class _HomeFeedState extends State<_HomeFeed> {
   }
 
   /// Watches the pull-down. When you pull past the line and let go,
-  /// the feed reloads and the V logo spins.
+  /// the feed reloads and the V logo changes colour.
   bool _onScroll(ScrollNotification n) {
     if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
     final over = n.metrics.pixels < 0 ? -n.metrics.pixels : 0.0;
