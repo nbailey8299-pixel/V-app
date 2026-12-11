@@ -533,6 +533,7 @@ class _HomeFeedState extends State<_HomeFeed> {
               builder: (context, snap) => StatusRow(
                 statuses: _statuses,
                 myAvatarUrl: snap.data?['avatar_url']?.toString(),
+                onChanged: _reload,
               ),
             ),
             const SizedBox(height: 10),

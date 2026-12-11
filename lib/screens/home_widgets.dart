@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'create_status_screen.dart';
 import 'post_engagement.dart';
 import 'profile_screen.dart';
+import 'status_viewer_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
@@ -45,19 +47,29 @@ class VAvatar extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Status row (viewing and creating statuses comes later)
+// Status row: your circle (plus badge to post), then people with a live status
 // ---------------------------------------------------------------------------
 class StatusRow extends StatelessWidget {
-  const StatusRow({super.key, required this.statuses, this.myAvatarUrl});
+  const StatusRow({
+    super.key,
+    required this.statuses,
+    this.myAvatarUrl,
+    this.onChanged,
+  });
 
   final Future<List<Map<String, dynamic>>> statuses;
 
   /// Your own picture, shown in the "Your Status" circle.
   final String? myAvatarUrl;
 
-  Widget _item(BuildContext context, Widget circle, String label) {
+  /// Called after you post or delete a status, so the feed can reload.
+  final VoidCallback? onChanged;
+
+  String get _me => Supabase.instance.client.auth.currentUser?.id ?? '';
+
+  Widget _item(Widget circle, String label, VoidCallback onTap) {
     return GestureDetector(
-      onTap: () => vToast(context, 'Status is coming soon'),
+      onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.only(right: 14),
         child: SizedBox(
@@ -75,43 +87,83 @@ class StatusRow extends StatelessWidget {
     );
   }
 
-  /// Your own circle: your picture in a soft ring, with a small white plus
-  /// badge sitting on the bottom right edge, partly inside the circle.
-  Widget _own(BuildContext context) {
+  Future<void> _create(BuildContext context) async {
+    final posted = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const CreateStatusScreen()),
+    );
+    if (posted == true) onChanged?.call();
+  }
+
+  Future<void> _view(
+    BuildContext context, {
+    required String authorId,
+    required String name,
+    required String? avatar,
+    required bool mine,
+  }) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StatusViewerScreen(
+          authorId: authorId,
+          name: name,
+          avatarUrl: avatar,
+          mine: mine,
+        ),
+      ),
+    );
+    if (mine) onChanged?.call();
+  }
+
+  /// Your own circle: your picture in a ring, with a small white plus badge
+  /// on the bottom right edge. The badge posts a new status. The circle opens
+  /// your live statuses (or posts one if you have none). The ring turns white
+  /// while you have a live status.
+  Widget _own(BuildContext context, bool live) {
+    void open() => _view(context,
+        authorId: _me, name: 'Your Status', avatar: myAvatarUrl, mine: true);
     return _item(
-      context,
       SizedBox(
         width: 64,
         height: 64,
         child: Stack(clipBehavior: Clip.none, children: [
-          Container(
-            width: 64,
-            height: 64,
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: const Color(0xFF1C1C1C),
-              border: Border.all(color: const Color(0xFF5A5A5A), width: 1.5),
+          GestureDetector(
+            onTap: live ? open : () => _create(context),
+            child: Container(
+              width: 64,
+              height: 64,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0xFF1C1C1C),
+                border: Border.all(
+                    color: live ? Colors.white : const Color(0xFF5A5A5A),
+                    width: 1.5),
+              ),
+              child: VAvatar(url: myAvatarUrl, size: 54),
             ),
-            child: VAvatar(url: myAvatarUrl, size: 54),
           ),
           Positioned(
             right: -3,
             bottom: -3,
-            child: Container(
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.black, width: 2),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _create(context),
+              child: Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.black, width: 2),
+                ),
+                child: const Icon(Icons.add, size: 16, color: Colors.black),
               ),
-              child: const Icon(Icons.add, size: 16, color: Colors.black),
             ),
           ),
         ]),
       ),
       'Your Status',
+      live ? open : () => _create(context),
     );
   }
 
@@ -122,34 +174,45 @@ class StatusRow extends StatelessWidget {
       child: FutureBuilder<List<Map<String, dynamic>>>(
         future: statuses,
         builder: (context, snap) {
-          final list = snap.data ?? [];
+          final all = snap.data ?? [];
+          final live = all.any((s) => s['author_id'].toString() == _me);
+          final others =
+              all.where((s) => s['author_id'].toString() != _me).toList();
           return ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.only(left: 16),
             children: [
-              _own(context),
-              for (final s in list)
-                _item(
-                  context,
-                  Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 1.5),
-                    ),
-                    child: VAvatar(
-                      url: (s['profiles'] as Map?)?['avatar_url']?.toString(),
-                      size: 58,
-                    ),
-                  ),
-                  ((s['profiles'] as Map?)?['display_name'] ??
-                          (s['profiles'] as Map?)?['username'] ??
-                          'V user')
-                      .toString(),
-                ),
+              _own(context, live),
+              for (final s in others)
+                _other(context, s),
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _other(BuildContext context, Map<String, dynamic> s) {
+    final p = s['profiles'] as Map?;
+    final name =
+        (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
+    final avatar = p?['avatar_url']?.toString();
+    return _item(
+      Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 1.5),
+        ),
+        child: VAvatar(url: avatar, size: 58),
+      ),
+      name,
+      () => _view(
+        context,
+        authorId: s['author_id'].toString(),
+        name: name,
+        avatar: avatar,
+        mine: false,
       ),
     );
   }
