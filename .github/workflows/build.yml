@@ -46,3 +46,79 @@ jobs:
           name: v-web-${{ github.run_number }}
           path: build/web
           compression-level: 0
+
+  # Android app (APK). It only runs when you ask for it, to save free
+  # build minutes:
+  #   - put [apk] anywhere in your commit message, or
+  #   - open Actions > Build web > Run workflow.
+  # If this job fails, the web build above is not affected.
+  android:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[apk]')
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # The app id (com.vsocial.v_app) is permanent once people install V.
+      - name: Generate platform files
+        run: flutter create . --platforms=web,android --org com.vsocial --project-name v_app
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Brand files (icons)
+        run: |
+          pip install pillow
+          script=$(find . -name brand_web.py -not -path "./build/*" | head -1)
+          echo "Using script: $script"
+          python "$script"
+
+      # Internet permission (release builds leave it out), app name "V",
+      # and the V icon for the phone's home screen.
+      - name: Android manifest and icons
+        run: |
+          python - <<'PY'
+          import os, re
+          from PIL import Image
+
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          if 'android.permission.INTERNET' not in s:
+              s = s.replace('<application', '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
+          s = re.sub(r'android:label="[^"]*"', 'android:label="V"', s, count=1)
+          open(p, 'w').write(s)
+          print('manifest updated')
+
+          src = 'web/icons/Icon-512.png'
+          if os.path.exists(src):
+              img = Image.open(src).convert('RGBA')
+              for d, sz in {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}.items():
+                  out = 'android/app/src/main/res/mipmap-%s/ic_launcher.png' % d
+                  os.makedirs(os.path.dirname(out), exist_ok=True)
+                  img.resize((sz, sz), Image.LANCZOS).save(out)
+              print('icons written')
+          else:
+              print('no source icon found, keeping the default one')
+          PY
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+
+      - run: flutter pub get
+
+      - run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v-apk-${{ github.run_number }}
+          path: build/app/outputs/flutter-apk/app-release.apk
+          compression-level: 0
