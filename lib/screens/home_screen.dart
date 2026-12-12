@@ -1,3 +1,4 @@
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -459,10 +460,7 @@ class _HomeFeedState extends State<_HomeFeed> {
           return const Padding(
             padding: EdgeInsets.all(40),
             child: Center(
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: Colors.white,
-              ),
+              child: VMark(width: 36),
             ),
           );
         }
@@ -533,7 +531,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                 onChanged: _reload,
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             _postList(),
             const SizedBox(height: 30),
           ],
