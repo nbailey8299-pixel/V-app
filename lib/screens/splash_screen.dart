@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../style.dart';
 import 'auth_landing_screen.dart';
 import 'home_screen.dart';
 
@@ -26,9 +25,14 @@ class _SplashScreenState extends State<SplashScreen>
     super.initState();
     Future.delayed(const Duration(milliseconds: 2200), () {
       if (!mounted) return;
+      // An instant change of scene: no fade, no slide, so the V does not
+      // blend into the next page.
       Navigator.of(context).pushReplacement(
-        fadeRoute(
-          widget.signedIn ? const HomeScreen() : const AuthLandingScreen(),
+        PageRouteBuilder<void>(
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (context, animation, secondaryAnimation) =>
+              widget.signedIn ? const HomeScreen() : const AuthLandingScreen(),
         ),
       );
     });
