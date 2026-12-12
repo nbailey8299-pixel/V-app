@@ -1,20 +1,7 @@
 import 'package:flutter/material.dart';
 
-/// Builds one speech bubble: a wide, soft rounded body plus a small pointed
-/// tail. The tail is merged into the body so only one clean outline is drawn.
-Path _bubblePath(Rect body, double radius, Offset a, Offset tip, Offset c) {
-  final b = Path()
-    ..addRRect(RRect.fromRectAndRadius(body, Radius.circular(radius)));
-  final t = Path()
-    ..moveTo(a.dx, a.dy)
-    ..lineTo(tip.dx, tip.dy)
-    ..lineTo(c.dx, c.dy)
-    ..close();
-  return Path.combine(PathOperation.union, b, t);
-}
-
-/// The comment icon: a wide round speech bubble with a small tail at the
-/// bottom left, like the design reference.
+/// The comment icon: a wide soft speech bubble with a sharp little tail at
+/// the bottom left, drawn from the design reference.
 /// [filled] = solid instead of an outline.
 class VBubbleIcon extends StatelessWidget {
   const VBubbleIcon({
@@ -46,20 +33,27 @@ class _BubblePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
-    final path = _bubblePath(
-      Rect.fromLTRB(s * 0.10, s * 0.16, s * 0.90, s * 0.70),
-      s * 0.27,
-      Offset(s * 0.20, s * 0.60),
-      Offset(s * 0.14, s * 0.88),
-      Offset(s * 0.42, s * 0.64),
-    );
+    final r = Radius.circular(s * 0.279);
+
+    final path = Path()
+      ..moveTo(Offset(s * 0.200, s * 0.849).dx, Offset(s * 0.200, s * 0.849).dy)
+      ..lineTo(Offset(s * 0.200, s * 0.699).dx, Offset(s * 0.200, s * 0.699).dy)
+      ..arcToPoint(Offset(s * 0.070, s * 0.463), radius: r)
+      ..lineTo(Offset(s * 0.070, s * 0.430).dx, Offset(s * 0.070, s * 0.430).dy)
+      ..arcToPoint(Offset(s * 0.349, s * 0.151), radius: r)
+      ..lineTo(Offset(s * 0.651, s * 0.151).dx, Offset(s * 0.651, s * 0.151).dy)
+      ..arcToPoint(Offset(s * 0.930, s * 0.430), radius: r)
+      ..lineTo(Offset(s * 0.930, s * 0.463).dx, Offset(s * 0.930, s * 0.463).dy)
+      ..arcToPoint(Offset(s * 0.651, s * 0.742), radius: r)
+      ..lineTo(Offset(s * 0.419, s * 0.742).dx, Offset(s * 0.419, s * 0.742).dy)
+      ..close();
 
     final paint = Paint()
       ..color = color
       ..style = filled ? PaintingStyle.fill : PaintingStyle.stroke
-      ..strokeWidth = s * 0.085
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round
+      ..strokeWidth = s * 0.07
+      ..strokeJoin = StrokeJoin.miter
+      ..strokeMiterLimit = 3
       ..isAntiAlias = true;
     canvas.drawPath(path, paint);
   }
@@ -69,8 +63,8 @@ class _BubblePainter extends CustomPainter {
       old.color != color || old.filled != filled;
 }
 
-/// The Comms icon: two overlapping speech bubbles with dots, a big one with
-/// three dots and a small one with two, like the design reference.
+/// The Comms icon: two overlapping speech bubbles with dots (a big one with
+/// three dots, a small one with two), drawn from the design reference.
 class VCommsIcon extends StatelessWidget {
   const VCommsIcon({
     super.key,
@@ -99,27 +93,34 @@ class _CommsPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final s = size.width;
 
-    final big = _bubblePath(
-      Rect.fromLTRB(s * 0.06, s * 0.08, s * 0.70, s * 0.56),
-      s * 0.24,
-      Offset(s * 0.14, s * 0.46),
-      Offset(s * 0.09, s * 0.76),
-      Offset(s * 0.36, s * 0.52),
-    );
-    final small = _bubblePath(
-      Rect.fromLTRB(s * 0.46, s * 0.42, s * 0.94, s * 0.78),
-      s * 0.18,
-      Offset(s * 0.84, s * 0.70),
-      Offset(s * 0.88, s * 0.92),
-      Offset(s * 0.64, s * 0.72),
-    );
+    // Big bubble: an oval with a pointed tail at the bottom left.
+    final big = Path()
+      ..moveTo(Offset(s * 0.180, s * 0.586).dx, Offset(s * 0.180, s * 0.586).dy)
+      ..arcToPoint(
+        Offset(s * 0.332, s * 0.652),
+        radius: Radius.elliptical(s * 0.367, s * 0.296),
+        largeArc: true,
+      )
+      ..lineTo(Offset(s * 0.144, s * 0.730).dx, Offset(s * 0.144, s * 0.730).dy)
+      ..close();
+
+    // Small bubble: a smaller oval with a pointed tail at the bottom right.
+    final small = Path()
+      ..moveTo(Offset(s * 0.720, s * 0.880).dx, Offset(s * 0.720, s * 0.880).dy)
+      ..arcToPoint(
+        Offset(s * 0.814, s * 0.855),
+        radius: Radius.elliptical(s * 0.257, s * 0.199),
+        largeArc: true,
+      )
+      ..lineTo(Offset(s * 0.867, s * 0.930).dx, Offset(s * 0.867, s * 0.930).dy)
+      ..close();
 
     final line = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = s * 0.075
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round
+      ..strokeWidth = s * 0.06
+      ..strokeJoin = StrokeJoin.miter
+      ..strokeMiterLimit = 3
       ..isAntiAlias = true;
     final dot = Paint()
       ..color = color
@@ -139,12 +140,18 @@ class _CommsPainter extends CustomPainter {
 
     canvas.drawPath(big, line);
 
-    final r = s * 0.04;
-    for (final x in [0.25, 0.38, 0.51]) {
-      canvas.drawCircle(Offset(s * x, s * 0.32), r, dot);
+    for (final c in [
+      Offset(s * 0.270, s * 0.374),
+      Offset(s * 0.427, s * 0.374),
+      Offset(s * 0.579, s * 0.374),
+    ]) {
+      canvas.drawCircle(c, s * 0.045, dot);
     }
-    for (final x in [0.64, 0.77]) {
-      canvas.drawCircle(Offset(s * x, s * 0.60), r, dot);
+    for (final c in [
+      Offset(s * 0.673, s * 0.678),
+      Offset(s * 0.783, s * 0.678),
+    ]) {
+      canvas.drawCircle(c, s * 0.035, dot);
     }
   }
 
