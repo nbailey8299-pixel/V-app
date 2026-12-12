@@ -1,3 +1,4 @@
+
 name: Shorebird
 
 # Run it by hand: Actions > Shorebird > Run workflow, then pick one:
@@ -121,7 +122,7 @@ jobs:
 
       - name: Release APK
         if: ${{ inputs.action == 'release' }}
-        run: shorebird release android --artifact apk --target-platform android-arm64
+        run: shorebird release android --artifact apk --target-platform android-arm64 -- --no-tree-shake-icons
 
       - uses: actions/upload-artifact@v4
         if: ${{ inputs.action == 'release' }}
@@ -133,4 +134,4 @@ jobs:
       # ---- patch (your daily update) ----
       - name: Send patch
         if: ${{ inputs.action == 'patch' }}
-        run: shorebird patch android --release-version latest --track=stable
+        run: shorebird patch android --release-version latest --track=stable -- --no-tree-shake-icons
