@@ -1,4 +1,3 @@
-
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -38,6 +37,9 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  // One slot of the bottom bar. Flat, no background: the active icon is
+  // filled and white, the others are grey. The Plus is a small white
+  // rounded square so it stands apart as the create action.
   Widget _nav(
     IconData icon,
     IconData activeIcon,
@@ -47,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> {
     bool tile = false,
     Widget Function(Color color, bool on)? builder,
   }) {
+    final color = (on || tile) ? Colors.white : _grey;
     return Expanded(
       child: Tooltip(
         message: label,
@@ -54,32 +57,27 @@ class _HomeScreenState extends State<HomeScreen> {
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
           child: Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              width: 46,
-              height: 42,
-              decoration: BoxDecoration(
-                color: tile
-                    ? const Color(0xFF242424)
-                    : on
-                        ? const Color(0xFF202020)
-                        : Colors.transparent,
-                borderRadius: BorderRadius.circular(15),
-              ),
-              child: Center(
-                child: builder != null
-                    ? builder(
-                        (on || tile) ? Colors.white : _grey,
-                        on,
-                      )
+            child: tile
+                ? Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.white, width: 1.6),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: const Icon(
+                      Icons.add_rounded,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+                  )
+                : builder != null
+                    ? builder(color, on)
                     : Icon(
                         on ? activeIcon : icon,
-                        size: 22,
-                        color: (on || tile) ? Colors.white : _grey,
-                        weight: 1.3,
+                        size: 24,
+                        color: color,
                       ),
-              ),
-            ),
           ),
         ),
       ),
@@ -102,62 +100,53 @@ class _HomeScreenState extends State<HomeScreen> {
         color: Colors.black,
         child: SafeArea(
           top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 5, 14, 8),
-            child: Container(
-              height: 58,
-              padding: const EdgeInsets.symmetric(horizontal: 5),
-              decoration: BoxDecoration(
-                color: const Color(0xFF141414),
-                borderRadius: BorderRadius.circular(32),
-              ),
-              child: Row(
-                children: [
-                  _nav(
-                    Icons.home_outlined,
-                    Icons.home_outlined,
-                    'Home',
-                    () => setState(() => _index = 0),
-                    on: _index == 0,
+          child: SizedBox(
+            height: 50,
+            child: Row(
+              children: [
+                _nav(
+                  Icons.home_outlined,
+                  Icons.home_rounded,
+                  'Home',
+                  () => setState(() => _index = 0),
+                  on: _index == 0,
+                ),
+                _nav(
+                  Icons.chat_bubble_outline_rounded,
+                  Icons.chat_bubble_outline_rounded,
+                  'Comms',
+                  () => setState(() => _index = 1),
+                  on: _index == 1,
+                  builder: (color, on) => VBubbleIcon(
+                    size: 24,
+                    color: color,
+                    filled: false,
                   ),
-                  _nav(
-                    Icons.chat_bubble_outline_rounded,
-                    Icons.chat_bubble_outline_rounded,
-                    'Comms',
-                    () => setState(() => _index = 1),
-                    on: _index == 1,
-                    builder: (color, on) =>
-                        VBubbleIcon(
-                          size: 22,
-                          color: color,
-                          filled: false,
-                        ),
+                ),
+                _nav(
+                  Icons.search_rounded,
+                  Icons.search_rounded,
+                  'Search',
+                  () => setState(() => _index = 2),
+                  on: _index == 2,
+                ),
+                _nav(
+                  Icons.add_rounded,
+                  Icons.add_rounded,
+                  'Create post',
+                  _onPlus,
+                  tile: true,
+                ),
+                _nav(
+                  Icons.storefront_outlined,
+                  Icons.storefront_rounded,
+                  'Trade',
+                  () => vToast(
+                    context,
+                    'Trade unlocks when V reaches 3,000 users',
                   ),
-                  _nav(
-                    Icons.search_rounded,
-                    Icons.search_rounded,
-                    'Search',
-                    () => setState(() => _index = 2),
-                    on: _index == 2,
-                  ),
-                  _nav(
-                    Icons.add_rounded,
-                    Icons.add_rounded,
-                    'Create post',
-                    _onPlus,
-                    tile: true,
-                  ),
-                  _nav(
-                    Icons.swap_horiz_rounded,
-                    Icons.swap_horiz_rounded,
-                    'Trade',
-                    () => vToast(
-                      context,
-                      'Trade unlocks when V reaches 3,000 users',
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
