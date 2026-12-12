@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../style.dart';
 import 'auth_landing_screen.dart';
+import 'home_screen.dart';
 
 class SplashScreen extends StatefulWidget {
-  const SplashScreen({super.key});
+  const SplashScreen({super.key, this.signedIn = false});
+
+  /// true = go to Home after the splash, false = go to the login screen.
+  final bool signedIn;
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
@@ -23,7 +27,9 @@ class _SplashScreenState extends State<SplashScreen>
     Future.delayed(const Duration(milliseconds: 2200), () {
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
-        fadeRoute(const AuthLandingScreen()),
+        fadeRoute(
+          widget.signedIn ? const HomeScreen() : const AuthLandingScreen(),
+        ),
       );
     });
   }
