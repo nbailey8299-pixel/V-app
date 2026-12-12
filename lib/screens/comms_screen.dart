@@ -25,8 +25,6 @@ class _CommsScreenState extends State<CommsScreen> {
 
   String get _me => _sb.auth.currentUser!.id;
 
-  // The last chat list we loaded. It stays on screen while reloading and
-  // when there is no internet.
   List<Map<String, dynamic>>? _cachedChats;
   bool _offline = false;
 
@@ -66,22 +64,25 @@ class _CommsScreenState extends State<CommsScreen> {
       ));
   }
 
-  // ---- people you can start a chat with (accepted connections) ----
   Future<List<Map<String, dynamic>>> _loadConnected() async {
     final rows = await _sb
         .from('connections')
         .select('requester, addressee')
         .eq('status', 'accepted')
         .or('requester.eq.$_me,addressee.eq.$_me');
+
     final ids = <String>[
       for (final r in rows)
         (r['requester'] == _me ? r['addressee'] : r['requester']).toString(),
     ];
+
     if (ids.isEmpty) return [];
+
     final ps = await _sb
         .from('profiles')
         .select('id, username, display_name, avatar_url')
         .or(ids.map((i) => 'id.eq.$i').join(','));
+
     return List<Map<String, dynamic>>.from(ps);
   }
 
@@ -153,6 +154,7 @@ class _CommsScreenState extends State<CommsScreen> {
         ]),
       ),
     );
+
     if (picked != null) await _startWith(picked);
   }
 
@@ -183,23 +185,24 @@ class _CommsScreenState extends State<CommsScreen> {
         avatarUrl: avatar,
       ),
     ));
+
     if (mounted) _reload();
   }
 
-  // ---- screen ----
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
       floatingActionButton: _tab == 0
           ? FloatingActionButton(
+              mini: true,
               onPressed: _newChat,
-              backgroundColor: const Color(0xFF161616),
+              backgroundColor: const Color(0xFF1A1A1A),
               foregroundColor: Colors.white,
               elevation: 0,
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18)),
-              child: const Icon(Icons.add),
+                  borderRadius: BorderRadius.circular(15)),
+              child: const Icon(Icons.add, size: 22),
             )
           : null,
       body: SafeArea(
@@ -220,7 +223,8 @@ class _CommsScreenState extends State<CommsScreen> {
       child: Row(children: [
         IconButton(
           onPressed: () => _toast('Search is coming soon'),
-          icon: const Icon(Icons.search, color: Colors.white),
+          tooltip: 'Search',
+          icon: const Icon(Icons.search, color: Colors.white, size: 23),
         ),
         const Expanded(
           child: Center(
@@ -232,8 +236,9 @@ class _CommsScreenState extends State<CommsScreen> {
           ),
         ),
         IconButton(
-          onPressed: () => _toast('Coming soon'),
-          icon: const Icon(Icons.more_vert, color: Colors.white),
+          onPressed: () => _toast('Comms settings are coming soon'),
+          tooltip: 'Comms settings',
+          icon: const Icon(Icons.more_vert, color: Colors.white, size: 23),
         ),
       ]),
     );
@@ -315,6 +320,7 @@ class _CommsScreenState extends State<CommsScreen> {
         future: _chats,
         builder: (context, snap) {
           final cached = _cachedChats;
+
           if (snap.connectionState != ConnectionState.done) {
             if (cached != null) return _chatRows(cached);
             return const Center(
@@ -322,6 +328,7 @@ class _CommsScreenState extends State<CommsScreen> {
                   strokeWidth: 2, color: Colors.white),
             );
           }
+
           if (snap.hasError) {
             if (cached != null) return _chatRows(cached);
             return ListView(children: const [
@@ -336,6 +343,7 @@ class _CommsScreenState extends State<CommsScreen> {
               ),
             ]);
           }
+
           final chats = snap.data ?? [];
           if (chats.isEmpty) {
             return ListView(children: const [
@@ -358,6 +366,7 @@ class _CommsScreenState extends State<CommsScreen> {
               ),
             ]);
           }
+
           return _chatRows(chats);
         },
       ),
@@ -374,8 +383,9 @@ class _CommsScreenState extends State<CommsScreen> {
         ),
       ]);
     }
+
     return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 90),
+      padding: const EdgeInsets.only(bottom: 76),
       itemCount: chats.length + (_offline ? 1 : 0),
       itemBuilder: (context, i) {
         if (_offline && i == 0) {
@@ -389,6 +399,7 @@ class _CommsScreenState extends State<CommsScreen> {
             ]),
           );
         }
+
         return _row(chats[_offline ? i - 1 : i]);
       },
     );
@@ -397,86 +408,13 @@ class _CommsScreenState extends State<CommsScreen> {
   String _preview(Map<String, dynamic> r) {
     if (r['last_at'] == null) return 'Say hi';
     if (r['last_deleted'] == true) return 'Message deleted';
+
     final b = (r['last_body'] ?? '').toString().replaceAll('\n', ' ');
     return r['last_sender'] == _me ? 'You: $b' : b;
   }
 
   Widget _row(Map<String, dynamic> r) {
-    final name = (r['other_name'] ?? r['other_username'] ?? 'V user').toString();
+    final name =
+        (r['other_name'] ?? r['other_username'] ?? 'V user').toString();
     final avatar = r['other_avatar']?.toString();
     final unread = int.tryParse('${r['unread']}') ?? 0;
-    final at = r['last_at'] == null
-        ? null
-        : DateTime.parse(r['last_at'].toString()).toLocal();
-
-    return InkWell(
-      onTap: () => _open(
-        r['conversation_id'].toString(),
-        r['other_id'].toString(),
-        name,
-        avatar,
-      ),
-      child: Column(children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(children: [
-            ChatAvatar(url: avatar, size: 54),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(name,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 3),
-                  Text(_preview(r),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          color: unread > 0 ? Colors.white : _grey,
-                          fontSize: 14.5)),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(at == null ? '' : chatAgo(at),
-                    style: const TextStyle(color: _grey, fontSize: 13)),
-                const SizedBox(height: 6),
-                if (unread > 0)
-                  Container(
-                    constraints: const BoxConstraints(minWidth: 22),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(unread > 99 ? '99+' : '$unread',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            color: Colors.black,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700)),
-                  )
-                else
-                  const SizedBox(height: 22),
-              ],
-            ),
-          ]),
-        ),
-        Container(
-          height: 1,
-          margin: const EdgeInsets.only(left: 84),
-          color: _line,
-        ),
-      ]),
-    );
-  }
-}
