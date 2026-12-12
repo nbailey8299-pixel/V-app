@@ -1,3 +1,4 @@
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -13,7 +14,6 @@ import 'search_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 
-/// Main shell: Home feed and bottom navigation.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -22,16 +22,12 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  // 0 = Home, 1 = Comms, 2 = Search.
-  // Plus is an action. Trade remains locked.
   int _index = 0;
   int _refresh = 0;
 
   Future<void> _onPlus() async {
     final posted = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => const CreatePostScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => const CreatePostScreen()),
     );
 
     if (posted == true && mounted) {
@@ -42,9 +38,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// One icon in the floating bottom bar.
-  /// [on] = the current tab (soft rounded highlight, white icon).
-  /// [tile] = the Plus button (always a small rounded tile).
   Widget _nav(
     IconData icon,
     IconData activeIcon,
@@ -62,22 +55,28 @@ class _HomeScreenState extends State<HomeScreen> {
           onTap: onTap,
           child: Center(
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              width: 54,
-              height: 46,
+              duration: const Duration(milliseconds: 180),
+              width: 46,
+              height: 42,
               decoration: BoxDecoration(
                 color: tile
-                    ? const Color(0xFF2E2E2E)
-                    : (on ? const Color(0xFF242424) : Colors.transparent),
-                borderRadius: BorderRadius.circular(16),
+                    ? const Color(0xFF242424)
+                    : on
+                        ? const Color(0xFF202020)
+                        : Colors.transparent,
+                borderRadius: BorderRadius.circular(15),
               ),
               child: Center(
                 child: builder != null
-                    ? builder((on || tile) ? Colors.white : _grey, on)
+                    ? builder(
+                        (on || tile) ? Colors.white : _grey,
+                        on,
+                      )
                     : Icon(
                         on ? activeIcon : icon,
-                        size: 28,
+                        size: 22,
                         color: (on || tile) ? Colors.white : _grey,
+                        weight: 1.3,
                       ),
               ),
             ),
@@ -104,31 +103,35 @@ class _HomeScreenState extends State<HomeScreen> {
         child: SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+            padding: const EdgeInsets.fromLTRB(14, 5, 14, 8),
             child: Container(
-              height: 66,
-              padding: const EdgeInsets.symmetric(horizontal: 6),
+              height: 58,
+              padding: const EdgeInsets.symmetric(horizontal: 5),
               decoration: BoxDecoration(
                 color: const Color(0xFF141414),
-                borderRadius: BorderRadius.circular(34),
+                borderRadius: BorderRadius.circular(32),
               ),
               child: Row(
                 children: [
                   _nav(
                     Icons.home_outlined,
-                    Icons.home_rounded,
+                    Icons.home_outlined,
                     'Home',
                     () => setState(() => _index = 0),
                     on: _index == 0,
                   ),
                   _nav(
                     Icons.chat_bubble_outline_rounded,
-                    Icons.chat_bubble_rounded,
+                    Icons.chat_bubble_outline_rounded,
                     'Comms',
                     () => setState(() => _index = 1),
                     on: _index == 1,
                     builder: (color, on) =>
-                        VBubbleIcon(size: 28, color: color, filled: on),
+                        VBubbleIcon(
+                          size: 22,
+                          color: color,
+                          filled: false,
+                        ),
                   ),
                   _nav(
                     Icons.search_rounded,
@@ -162,13 +165,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
-
-// ---------------------------------------------------------------------------
-// The V logo at the top. It reacts while you pull down to refresh with a
-// colour change only (no spin, no zoom): white -> blue as you pull, then it
-// breathes between blue and white while the feed reloads.
-// Change the two colours below to try another look.
-// ---------------------------------------------------------------------------
 
 const _logoRest = Colors.white;
 const _logoActive = Color(0xFF4DA3FF);
@@ -220,12 +216,14 @@ class _PullLogoState extends State<_PullLogo>
         final refreshing = widget.refreshing.value;
         final p = (widget.pull.value / 90).clamp(0.0, 1.0);
         final Color color;
+
         if (refreshing) {
           final wave = (math.sin(_c.value * 2 * math.pi) + 1) / 2;
           color = Color.lerp(_logoActive, _logoRest, wave)!;
         } else {
           color = Color.lerp(_logoRest, _logoActive, p)!;
         }
+
         return ColorFiltered(
           colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
           child: const VMark(width: 36),
@@ -234,10 +232,6 @@ class _PullLogoState extends State<_PullLogo>
     );
   }
 }
-
-// ---------------------------------------------------------------------------
-// Home feed
-// ---------------------------------------------------------------------------
 
 class _HomeFeed extends StatefulWidget {
   const _HomeFeed({super.key});
@@ -265,8 +259,6 @@ class _HomeFeedState extends State<_HomeFeed> {
   }
 
   Future<List<Map<String, dynamic>>> _loadPosts() async {
-    // "profiles!author_id" tells the database which link to use, because
-    // likes and comments tables also connect posts and profiles.
     final rows = await _sb
         .from('posts')
         .select(
@@ -279,12 +271,13 @@ class _HomeFeedState extends State<_HomeFeed> {
     final posts = [
       for (final r in rows) Map<String, dynamic>.from(r as Map),
     ];
+
     if (posts.isEmpty) return posts;
 
     final ids = [for (final p in posts) p['id'].toString()];
 
-    // Which of these posts did I like?
     var mine = <String>{};
+
     try {
       final me = _sb.auth.currentUser?.id;
       if (me != null) {
@@ -293,17 +286,19 @@ class _HomeFeedState extends State<_HomeFeed> {
             .select('post_id')
             .eq('user_id', me)
             .inFilter('post_id', ids);
+
         mine = {for (final l in likes) l['post_id'].toString()};
       }
     } catch (_) {}
 
-    // Like and comment counts for everyone (from the post_stats view).
     var stats = <String, Map<String, dynamic>>{};
+
     try {
       final rowsStats = await _sb
           .from('post_stats')
           .select('post_id, like_count, comment_count')
           .inFilter('post_id', ids);
+
       stats = {
         for (final s in rowsStats)
           s['post_id'].toString(): Map<String, dynamic>.from(s as Map),
@@ -313,10 +308,12 @@ class _HomeFeedState extends State<_HomeFeed> {
     for (final p in posts) {
       final id = p['id'].toString();
       final s = stats[id];
+
       p['liked'] = mine.contains(id);
       p['like_count'] = (s?['like_count'] as num?)?.toInt() ?? 0;
       p['comment_count'] = (s?['comment_count'] as num?)?.toInt() ?? 0;
     }
+
     return posts;
   }
 
@@ -375,20 +372,23 @@ class _HomeFeedState extends State<_HomeFeed> {
 
   Future<void> _doRefresh() async {
     if (_refreshing.value) return;
+
     _refreshing.value = true;
     await _reload();
+
     await Future.delayed(const Duration(milliseconds: 350));
+
     if (mounted) _refreshing.value = false;
   }
 
-  /// Watches the pull-down. When you pull past the line and let go,
-  /// the feed reloads and the V logo changes colour.
   bool _onScroll(ScrollNotification n) {
     if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+
     final over = n.metrics.pixels < 0 ? -n.metrics.pixels : 0.0;
 
     if (n is ScrollUpdateNotification) {
       _pull.value = over;
+
       if (n.dragDetails != null) {
         _armed = over >= 80;
       } else if (_armed) {
@@ -399,6 +399,7 @@ class _HomeFeedState extends State<_HomeFeed> {
       _pull.value = 0;
       _armed = false;
     }
+
     return false;
   }
 
@@ -408,7 +409,7 @@ class _HomeFeedState extends State<_HomeFeed> {
       builder: (context, snap) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
         child: SizedBox(
-          height: 48,
+          height: 46,
           child: Stack(
             alignment: Alignment.center,
             children: [
@@ -425,7 +426,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                     padding: EdgeInsets.all(6),
                     child: Icon(
                       Icons.notifications_none_rounded,
-                      size: 28,
+                      size: 23,
                       color: Colors.white,
                     ),
                   ),
@@ -442,7 +443,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                   ),
                   child: VAvatar(
                     url: snap.data?['avatar_url']?.toString(),
-                    size: 42,
+                    size: 40,
                   ),
                 ),
               ),
@@ -470,7 +471,6 @@ class _HomeFeedState extends State<_HomeFeed> {
         }
 
         if (snap.hasError) {
-          // The error text under the message is temporary, for debugging.
           return Padding(
             padding: const EdgeInsets.all(32),
             child: Center(
@@ -527,7 +527,7 @@ class _HomeFeedState extends State<_HomeFeed> {
           ),
           children: [
             _header(),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             FutureBuilder<Map<String, dynamic>?>(
               future: _me,
               builder: (context, snap) => StatusRow(
@@ -546,10 +546,6 @@ class _HomeFeedState extends State<_HomeFeed> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Notifications (placeholder until notifications exist)
-// ---------------------------------------------------------------------------
-
 class _NotificationsPage extends StatelessWidget {
   const _NotificationsPage();
 
@@ -563,7 +559,7 @@ class _NotificationsPage extends StatelessWidget {
         iconTheme: const IconThemeData(color: Colors.white),
         title: const Text(
           'Notifications',
-          style: TextStyle(color: Colors.white, fontSize: 18),
+          style: TextStyle(color: Colors.white, fontSize: 17),
         ),
       ),
       body: const Center(
