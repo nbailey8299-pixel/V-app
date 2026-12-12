@@ -12,9 +12,7 @@ import 'profile_screen.dart';
 import 'search_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
-const _navGrey = Color(0xFFB8B8B8);
 
-/// Main shell: Home feed and bottom navigation.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -23,16 +21,12 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  // 0 = Home, 1 = Comms, 2 = Search.
-  // Plus is an action. Trade remains locked.
   int _index = 0;
   int _refresh = 0;
 
   Future<void> _onPlus() async {
     final posted = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => const CreatePostScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => const CreatePostScreen()),
     );
 
     if (posted == true && mounted) {
@@ -43,9 +37,9 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// One icon in the floating bottom bar.
-  /// [on] = the current tab (soft rounded highlight, white icon).
-  /// [tile] = the Plus button (always a small rounded tile).
+  // One slot of the bottom bar. Flat, no background: the active icon is
+  // filled and white, the others are grey. The Plus is a small white
+  // rounded square so it stands apart as the create action.
   Widget _nav(
     IconData icon,
     IconData activeIcon,
@@ -53,9 +47,9 @@ class _HomeScreenState extends State<HomeScreen> {
     VoidCallback onTap, {
     bool on = false,
     bool tile = false,
-    double size = 27,
     Widget Function(Color color, bool on)? builder,
   }) {
+    final color = (on || tile) ? Colors.white : _grey;
     return Expanded(
       child: Tooltip(
         message: label,
@@ -63,26 +57,27 @@ class _HomeScreenState extends State<HomeScreen> {
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
           child: Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              width: 54,
-              height: 46,
-              decoration: BoxDecoration(
-                color: tile
-                    ? const Color(0xFF3A3A3A)
-                    : (on ? const Color(0xFF2A2A2A) : Colors.transparent),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Center(
-                child: builder != null
-                    ? builder((on || tile) ? Colors.white : _navGrey, on)
+            child: tile
+                ? Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.white, width: 1.6),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: const Icon(
+                      Icons.add_rounded,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+                  )
+                : builder != null
+                    ? builder(color, on)
                     : Icon(
                         on ? activeIcon : icon,
-                        size: size,
-                        color: (on || tile) ? Colors.white : _navGrey,
+                        size: 24,
+                        color: color,
                       ),
-              ),
-            ),
           ),
         ),
       ),
@@ -105,59 +100,52 @@ class _HomeScreenState extends State<HomeScreen> {
         color: Colors.black,
         child: SafeArea(
           top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
-            child: Container(
-              height: 66,
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1A1A1A),
-                borderRadius: BorderRadius.circular(34),
-              ),
-              child: Row(
-                children: [
-                  _nav(
-                    Icons.home_outlined,
-                    Icons.home_filled,
-                    'Home',
-                    () => setState(() => _index = 0),
-                    on: _index == 0,
+          child: SizedBox(
+            height: 50,
+            child: Row(
+              children: [
+                _nav(
+                  Icons.home_outlined,
+                  Icons.home_rounded,
+                  'Home',
+                  () => setState(() => _index = 0),
+                  on: _index == 0,
+                ),
+                _nav(
+                  Icons.chat_bubble_outline_rounded,
+                  Icons.chat_bubble_outline_rounded,
+                  'Comms',
+                  () => setState(() => _index = 1),
+                  on: _index == 1,
+                  builder: (color, on) => VCommsIcon(
+                    size: 24,
+                    color: color,
                   ),
-                  _nav(
-                    Icons.chat_bubble_outline_rounded,
-                    Icons.chat_bubble_rounded,
-                    'Comms',
-                    () => setState(() => _index = 1),
-                    on: _index == 1,
-                    builder: (color, on) =>
-                        VBubbleIcon(size: 25, color: color, filled: on),
+                ),
+                _nav(
+                  Icons.search_rounded,
+                  Icons.search_rounded,
+                  'Search',
+                  () => setState(() => _index = 2),
+                  on: _index == 2,
+                ),
+                _nav(
+                  Icons.add_rounded,
+                  Icons.add_rounded,
+                  'Create post',
+                  _onPlus,
+                  tile: true,
+                ),
+                _nav(
+                  Icons.storefront_outlined,
+                  Icons.storefront_rounded,
+                  'Trade',
+                  () => vToast(
+                    context,
+                    'Trade unlocks when V reaches 3,000 users',
                   ),
-                  _nav(
-                    Icons.search_rounded,
-                    Icons.search_rounded,
-                    'Search',
-                    () => setState(() => _index = 2),
-                    on: _index == 2,
-                  ),
-                  _nav(
-                    Icons.add_rounded,
-                    Icons.add_rounded,
-                    'Create post',
-                    _onPlus,
-                    tile: true,
-                    size: 30,
-                  ),
-                  _nav(
-                    Icons.swap_horiz_rounded,
-                    Icons.swap_horiz_rounded,
-                    'Trade',
-                    () => vToast(
-                      context,
-                      'Trade unlocks when V reaches 3,000 users',
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -165,13 +153,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
-
-// ---------------------------------------------------------------------------
-// The V logo at the top. It reacts while you pull down to refresh with a
-// colour change only (no spin, no zoom): white -> blue as you pull, then it
-// breathes between blue and white while the feed reloads.
-// Change the two colours below to try another look.
-// ---------------------------------------------------------------------------
 
 const _logoRest = Colors.white;
 const _logoActive = Color(0xFF4DA3FF);
@@ -223,12 +204,14 @@ class _PullLogoState extends State<_PullLogo>
         final refreshing = widget.refreshing.value;
         final p = (widget.pull.value / 90).clamp(0.0, 1.0);
         final Color color;
+
         if (refreshing) {
           final wave = (math.sin(_c.value * 2 * math.pi) + 1) / 2;
           color = Color.lerp(_logoActive, _logoRest, wave)!;
         } else {
           color = Color.lerp(_logoRest, _logoActive, p)!;
         }
+
         return ColorFiltered(
           colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
           child: const VMark(width: 36),
@@ -237,10 +220,6 @@ class _PullLogoState extends State<_PullLogo>
     );
   }
 }
-
-// ---------------------------------------------------------------------------
-// Home feed
-// ---------------------------------------------------------------------------
 
 class _HomeFeed extends StatefulWidget {
   const _HomeFeed({super.key});
@@ -260,13 +239,6 @@ class _HomeFeedState extends State<_HomeFeed> {
   final _refreshing = ValueNotifier<bool>(false);
   bool _armed = false;
 
-  // The last data we loaded. It stays on screen while the feed reloads, and
-  // when there is no internet, so you can keep moving around the app.
-  List<Map<String, dynamic>>? _cachedPosts;
-  List<Map<String, dynamic>>? _cachedStatuses;
-  Map<String, dynamic>? _cachedMe;
-  bool _offline = false;
-
   @override
   void dispose() {
     _pull.dispose();
@@ -275,24 +247,6 @@ class _HomeFeedState extends State<_HomeFeed> {
   }
 
   Future<List<Map<String, dynamic>>> _loadPosts() async {
-    try {
-      final posts = await _fetchPosts();
-      _cachedPosts = posts;
-      _offline = false;
-      return posts;
-    } catch (_) {
-      final cached = _cachedPosts;
-      if (cached != null) {
-        _offline = true;
-        return cached;
-      }
-      rethrow;
-    }
-  }
-
-  Future<List<Map<String, dynamic>>> _fetchPosts() async {
-    // "profiles!author_id" tells the database which link to use, because
-    // likes and comments tables also connect posts and profiles.
     final rows = await _sb
         .from('posts')
         .select(
@@ -305,12 +259,13 @@ class _HomeFeedState extends State<_HomeFeed> {
     final posts = [
       for (final r in rows) Map<String, dynamic>.from(r as Map),
     ];
+
     if (posts.isEmpty) return posts;
 
     final ids = [for (final p in posts) p['id'].toString()];
 
-    // Which of these posts did I like?
     var mine = <String>{};
+
     try {
       final me = _sb.auth.currentUser?.id;
       if (me != null) {
@@ -319,17 +274,19 @@ class _HomeFeedState extends State<_HomeFeed> {
             .select('post_id')
             .eq('user_id', me)
             .inFilter('post_id', ids);
+
         mine = {for (final l in likes) l['post_id'].toString()};
       }
     } catch (_) {}
 
-    // Like and comment counts for everyone (from the post_stats view).
     var stats = <String, Map<String, dynamic>>{};
+
     try {
       final rowsStats = await _sb
           .from('post_stats')
           .select('post_id, like_count, comment_count')
           .inFilter('post_id', ids);
+
       stats = {
         for (final s in rowsStats)
           s['post_id'].toString(): Map<String, dynamic>.from(s as Map),
@@ -339,10 +296,12 @@ class _HomeFeedState extends State<_HomeFeed> {
     for (final p in posts) {
       final id = p['id'].toString();
       final s = stats[id];
+
       p['liked'] = mine.contains(id);
       p['like_count'] = (s?['like_count'] as num?)?.toInt() ?? 0;
       p['comment_count'] = (s?['comment_count'] as num?)?.toInt() ?? 0;
     }
+
     return posts;
   }
 
@@ -366,10 +325,9 @@ class _HomeFeedState extends State<_HomeFeed> {
         }
       }
 
-      _cachedStatuses = out;
       return out;
     } catch (_) {
-      return _cachedStatuses ?? [];
+      return [];
     }
   }
 
@@ -378,15 +336,13 @@ class _HomeFeedState extends State<_HomeFeed> {
       final user = _sb.auth.currentUser;
       if (user == null) return null;
 
-      final me = await _sb
+      return await _sb
           .from('profiles')
           .select('avatar_url, display_name, username')
           .eq('id', user.id)
           .maybeSingle();
-      if (me != null) _cachedMe = me;
-      return me;
     } catch (_) {
-      return _cachedMe;
+      return null;
     }
   }
 
@@ -404,20 +360,23 @@ class _HomeFeedState extends State<_HomeFeed> {
 
   Future<void> _doRefresh() async {
     if (_refreshing.value) return;
+
     _refreshing.value = true;
     await _reload();
+
     await Future.delayed(const Duration(milliseconds: 350));
+
     if (mounted) _refreshing.value = false;
   }
 
-  /// Watches the pull-down. When you pull past the line and let go,
-  /// the feed reloads and the V logo changes colour.
   bool _onScroll(ScrollNotification n) {
     if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+
     final over = n.metrics.pixels < 0 ? -n.metrics.pixels : 0.0;
 
     if (n is ScrollUpdateNotification) {
       _pull.value = over;
+
       if (n.dragDetails != null) {
         _armed = over >= 80;
       } else if (_armed) {
@@ -428,6 +387,7 @@ class _HomeFeedState extends State<_HomeFeed> {
       _pull.value = 0;
       _armed = false;
     }
+
     return false;
   }
 
@@ -437,7 +397,7 @@ class _HomeFeedState extends State<_HomeFeed> {
       builder: (context, snap) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
         child: SizedBox(
-          height: 48,
+          height: 46,
           child: Stack(
             alignment: Alignment.center,
             children: [
@@ -454,7 +414,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                     padding: EdgeInsets.all(6),
                     child: Icon(
                       Icons.notifications_none_rounded,
-                      size: 28,
+                      size: 23,
                       color: Colors.white,
                     ),
                   ),
@@ -471,7 +431,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                   ),
                   child: VAvatar(
                     url: snap.data?['avatar_url']?.toString(),
-                    size: 42,
+                    size: 40,
                   ),
                 ),
               ),
@@ -482,42 +442,11 @@ class _HomeFeedState extends State<_HomeFeed> {
     );
   }
 
-  Widget _feedColumn(List<Map<String, dynamic>> posts) {
-    return Column(
-      children: [
-        if (_offline)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Row(children: const [
-              Icon(Icons.wifi_off_rounded, size: 16, color: _grey),
-              SizedBox(width: 8),
-              Text(
-                "You're offline. Showing saved posts.",
-                style: TextStyle(color: _grey, fontSize: 13),
-              ),
-            ]),
-          ),
-        for (final p in posts)
-          PostCard(
-            key: ValueKey(p['id']),
-            post: p,
-            mine: p['author_id'] == _sb.auth.currentUser?.id,
-            onChanged: _reload,
-          ),
-      ],
-    );
-  }
-
   Widget _postList() {
     return FutureBuilder<List<Map<String, dynamic>>>(
       future: _posts,
       builder: (context, snap) {
-        final cached = _cachedPosts;
-
-        // While the feed reloads, keep showing the posts we already have
-        // instead of a blank screen with a spinner.
         if (snap.connectionState != ConnectionState.done) {
-          if (cached != null) return _feedColumn(cached);
           return const Padding(
             padding: EdgeInsets.all(40),
             child: Center(
@@ -530,15 +459,14 @@ class _HomeFeedState extends State<_HomeFeed> {
         }
 
         if (snap.hasError) {
-          if (cached != null) return _feedColumn(cached);
-          return const Padding(
-            padding: EdgeInsets.all(32),
+          return Padding(
+            padding: const EdgeInsets.all(32),
             child: Center(
               child: Text(
-                "Can't reach V right now.\n"
-                'Check your internet, then pull down to try again.',
+                'Could not load posts. Pull down to try again.\n\n'
+                '${snap.error}',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: _grey, height: 1.4),
+                style: const TextStyle(color: _grey, fontSize: 12),
               ),
             ),
           );
@@ -559,7 +487,17 @@ class _HomeFeedState extends State<_HomeFeed> {
           );
         }
 
-        return _feedColumn(posts);
+        return Column(
+          children: [
+            for (final p in posts)
+              PostCard(
+                key: ValueKey(p['id']),
+                post: p,
+                mine: p['author_id'] == _sb.auth.currentUser?.id,
+                onChanged: _reload,
+              ),
+          ],
+        );
       },
     );
   }
@@ -577,7 +515,7 @@ class _HomeFeedState extends State<_HomeFeed> {
           ),
           children: [
             _header(),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             FutureBuilder<Map<String, dynamic>?>(
               future: _me,
               builder: (context, snap) => StatusRow(
@@ -596,10 +534,6 @@ class _HomeFeedState extends State<_HomeFeed> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Notifications (placeholder until notifications exist)
-// ---------------------------------------------------------------------------
-
 class _NotificationsPage extends StatelessWidget {
   const _NotificationsPage();
 
@@ -613,7 +547,7 @@ class _NotificationsPage extends StatelessWidget {
         iconTheme: const IconThemeData(color: Colors.white),
         title: const Text(
           'Notifications',
-          style: TextStyle(color: Colors.white, fontSize: 18),
+          style: TextStyle(color: Colors.white, fontSize: 17),
         ),
       ),
       body: const Center(
