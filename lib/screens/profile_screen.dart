@@ -2,13 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'home_widgets.dart';
 import 'photo_viewer_screen.dart';
+import 'profile_parts.dart';
 import 'profile_setup_screen.dart';
 import 'settings_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
-const _blue = Color(0xFF4DA3FF);
 
 class _MenuItem {
   _MenuItem(this.label, this.icon, this.onTap);
@@ -32,81 +33,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   late final String _uid = widget.userId ?? _sb.auth.currentUser!.id;
   late final bool _mine = _uid == _sb.auth.currentUser?.id;
   late Future<Map<String, dynamic>?> _profile = _loadProfile();
-  late Future<List<Map<String, dynamic>>> _posts = _loadPosts();
-  Map<String, dynamic>? _conn;
-  bool _connBusy = false;
+  late Future<List<Map<String, dynamic>>> _posts = loadProfilePosts(_uid);
+  late Future<bool> _hasStatus = loadHasStatus(_uid);
 
   String get _me => _sb.auth.currentUser!.id;
-
-  @override
-  void initState() {
-    super.initState();
-    if (!_mine) _loadConn();
-  }
-
-  Future<void> _loadConn() async {
-    try {
-      final row = await _sb
-          .from('connections')
-          .select('id, requester, addressee, status')
-          .or('and(requester.eq.$_me,addressee.eq.$_uid),and(requester.eq.$_uid,addressee.eq.$_me)')
-          .maybeSingle();
-      if (mounted) setState(() => _conn = row);
-    } catch (_) {}
-  }
-
-  Future<void> _connectTap() async {
-    if (_connBusy) return;
-    setState(() => _connBusy = true);
-    try {
-      final c = _conn;
-      if (c == null) {
-        await _sb
-            .from('connections')
-            .insert({'requester': _me, 'addressee': _uid});
-        _toast('Request sent');
-      } else if (c['status'] == 'pending' && c['addressee'] == _me) {
-        await _sb
-            .from('connections')
-            .update({'status': 'accepted'}).eq('id', c['id']);
-        _toast('Connected');
-      } else if (c['status'] == 'pending') {
-        await _sb.from('connections').delete().eq('id', c['id']);
-        _toast('Request cancelled');
-      } else {
-        final ok = await showDialog<bool>(
-          context: context,
-          builder: (d) => AlertDialog(
-            backgroundColor: const Color(0xFF111111),
-            title: const Text('Remove connection?',
-                style: TextStyle(color: Colors.white, fontSize: 18)),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(d).pop(false),
-                child: const Text('Cancel',
-                    style: TextStyle(color: Colors.white)),
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(d).pop(true),
-                child: const Text('Remove',
-                    style: TextStyle(color: Colors.white)),
-              ),
-            ],
-          ),
-        );
-        if (ok != true) return;
-        await _sb.from('connections').delete().eq('id', c['id']);
-        _toast('Connection removed');
-      }
-      await _loadConn();
-    } on PostgrestException catch (e) {
-      _toast(e.message);
-    } catch (_) {
-      _toast('Something went wrong. Try again.');
-    } finally {
-      if (mounted) setState(() => _connBusy = false);
-    }
-  }
 
   Future<Map<String, dynamic>?> _loadProfile() async {
     return await _sb
@@ -117,22 +47,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
         .maybeSingle();
   }
 
-  Future<List<Map<String, dynamic>>> _loadPosts() async {
-    final rows = await _sb
-        .from('posts')
-        .select('id, body, image_urls, created_at')
-        .eq('author_id', _uid)
-        .order('created_at', ascending: false)
-        .limit(60);
-    return List<Map<String, dynamic>>.from(rows);
-  }
-
   Future<void> _reload() async {
     setState(() {
       _profile = _loadProfile();
-      _posts = _loadPosts();
+      _posts = loadProfilePosts(_uid);
+      _hasStatus = loadHasStatus(_uid);
     });
-    if (!_mine) _loadConn();
     try {
       await _posts;
     } catch (_) {}
@@ -296,9 +216,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _header(BuildContext context, Map<String, dynamic> p) {
-    final name = (p['display_name'] ?? p['username'] ?? 'V user').toString();
     final username = (p['username'] ?? '').toString();
-    final bio = (p['bio'] ?? '').toString().trim();
+    final shown = visibleText(p['display_name']);
+    final name = shown.isNotEmpty
+        ? shown
+        : (username.isNotEmpty ? username : 'V user');
+    final bio = visibleText(p['bio']);
     final verified = p['is_verified'] == true;
     final banner = (p['banner_url'] ?? '').toString();
     final avatar = (p['avatar_url'] ?? '').toString();
@@ -306,10 +229,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final uidGame = (p['game_uid_game'] ?? '').toString();
     final tags = [
       for (final t in (p['game_tags'] as List? ?? const [])) t.toString(),
-    ].take(6).toList();
+    ];
     final top = MediaQuery.of(context).padding.top;
     // Banner height: change this one number to make the banner taller/shorter.
-    const bannerH = 120.0;
+    const bannerH = 160.0;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(
@@ -354,38 +277,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
               icon: const Icon(Icons.more_vert, color: Colors.white),
             ),
           ),
-          if (uid.isNotEmpty && uidGame.isNotEmpty)
-            Positioned(
-              right: 14,
-              top: 0,
-              bottom: 0,
-              child: Center(
-                child: GestureDetector(
-                  onTap: () => _copyUid(uid),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Text('$uidGame: $uid',
-                        style: const TextStyle(
-                          color: _blue,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          shadows: [Shadow(blurRadius: 8, color: Colors.black)],
-                        )),
-                    const SizedBox(width: 6),
-                    const Icon(Icons.copy_rounded, size: 15, color: _blue),
-                  ]),
-                ),
-              ),
-            ),
         ]),
       ),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(
-            width: 92,
+            width: 96,
             height: 56,
             child: Stack(clipBehavior: Clip.none, children: [
-              Positioned(top: -34, left: 0, child: _avatar(avatar)),
+              Positioned(
+                top: -44,
+                left: 0,
+                child: FutureBuilder<bool>(
+                  future: _hasStatus,
+                  builder: (context, snap) => PAvatar(
+                    url: avatar,
+                    live: snap.data == true,
+                    onTap: () => _previewAvatar(avatar),
+                  ),
+                ),
+              ),
             ]),
           ),
           const SizedBox(width: 12),
@@ -401,137 +313,57 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 21,
+                              fontSize: 24,
                               fontWeight: FontWeight.w700)),
                     ),
                     if (verified) ...[
                       const SizedBox(width: 6),
-                      const Icon(Icons.verified, size: 17, color: Colors.white),
+                      const Icon(Icons.verified, size: 19, color: Colors.white),
                     ],
                   ]),
                   if (username.isNotEmpty)
                     Text('@$username',
-                        style: const TextStyle(color: _grey, fontSize: 14)),
+                        style: const TextStyle(color: _grey, fontSize: 16)),
                 ],
               ),
             ),
           ),
-          if (!_mine) _connectButton(),
+          if (!_mine) PConnectButton(userId: _uid),
         ]),
       ),
+      if (uid.isNotEmpty && uidGame.isNotEmpty)
+        PUidLine(game: uidGame, uid: uid, onCopy: () => _copyUid(uid)),
       if (bio.isNotEmpty)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
           child: Text(bio,
               style: const TextStyle(
-                  color: Color(0xFFB5B5B5), fontSize: 15, height: 1.35)),
+                  color: Color(0xFFB5B5B5), fontSize: 17, height: 1.35)),
         ),
       if (tags.isNotEmpty)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Wrap(spacing: 4, runSpacing: 6, children: [
-            for (final t in tags) _chip(t),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+          child: Wrap(spacing: 6, runSpacing: 8, children: [
+            for (final t in tags) PChip(t),
           ]),
         ),
     ]);
   }
 
-  Widget _connectButton() {
-    final c = _conn;
-    String label;
-    bool blue;
-    if (c == null) {
-      label = 'Connect';
-      blue = true;
-    } else if (c['status'] == 'accepted') {
-      label = 'Connected';
-      blue = false;
-    } else if (c['addressee'] == _me) {
-      label = 'Accept';
-      blue = true;
-    } else {
-      label = 'Requested';
-      blue = false;
-    }
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: GestureDetector(
-        onTap: _connectTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-          decoration: BoxDecoration(
-            color: const Color(0xFF1C1C1C),
-            borderRadius: BorderRadius.circular(22),
-            // soft blue outline on the actions, none once it is just a status
-            border:
-                blue ? Border.all(color: _blue.withAlpha(120), width: 1.2) : null,
-          ),
-          child: Text(label,
-              style: TextStyle(
-                  color: blue ? Colors.white : _grey,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w500)),
-        ),
-      ),
-    );
-  }
-
-  Widget _avatar(String url) {
-    return GestureDetector(
-      onTap: () => _previewAvatar(url),
-      child: Container(
-        padding: const EdgeInsets.all(3),
-        decoration:
-            const BoxDecoration(color: Colors.black, shape: BoxShape.circle),
-        child: ClipOval(
-          child: SizedBox(
-            width: 80,
-            height: 80,
-            child: url.isEmpty
-                ? const ColoredBox(
-                    color: _dark,
-                    child: Icon(Icons.person, color: _grey, size: 42),
-                  )
-                : Image.network(
-                    url,
-                    fit: BoxFit.cover,
-                    errorBuilder: (c, e, s) => const ColoredBox(
-                      color: _dark,
-                      child: Icon(Icons.person, color: _grey, size: 42),
-                    ),
-                  ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _chip(String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: BoxDecoration(
-        color: _dark,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(label,
-          style: const TextStyle(
-              color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w500)),
-    );
-  }
-
   Widget _postsLabel() {
     return Padding(
-      padding: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.only(top: 20),
       child: Column(children: [
         const Text('Posts',
             style: TextStyle(
-                color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
+                color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
-        Container(height: 2, width: 44, color: Colors.white),
+        Container(height: 2, width: 48, color: Colors.white),
       ]),
     );
   }
 
+  /// The posts look exactly like they do on Home.
   Widget _body() {
     return FutureBuilder<List<Map<String, dynamic>>>(
       future: _posts,
@@ -546,12 +378,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
           );
         }
         if (snap.hasError) {
-          return const Padding(
-            padding: EdgeInsets.all(32),
+          // The error text is temporary, for debugging.
+          return Padding(
+            padding: const EdgeInsets.all(32),
             child: Center(
-              child: Text('Could not load posts. Pull down to try again.',
+              child: Text(
+                  'Could not load posts. Pull down to try again.\n\n${snap.error}',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: _grey)),
+                  style: const TextStyle(color: _grey, fontSize: 12)),
             ),
           );
         }
@@ -564,66 +398,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           );
         }
-        return GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 0.9,
-          ),
-          itemCount: posts.length,
-          itemBuilder: (context, i) => _tile(posts[i]),
-        );
-      },
-    );
-  }
-
-  Widget _tile(Map<String, dynamic> p) {
-    final urls = List<String>.from(p['image_urls'] ?? const []);
-    final body = (p['body'] ?? '').toString();
-    return GestureDetector(
-      onTap: () {
-        if (urls.isNotEmpty) {
-          Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => PhotoViewerScreen(urls: urls),
-          ));
-        } else {
-          _toast('Opening text posts is coming soon');
-        }
-      },
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: Stack(fit: StackFit.expand, children: [
-          if (urls.isNotEmpty)
-            Image.network(
-              urls.first,
-              fit: BoxFit.cover,
-              errorBuilder: (c, e, s) => const ColoredBox(
-                color: _dark,
-                child: Icon(Icons.broken_image_outlined, color: _grey),
-              ),
-            )
-          else
-            Container(
-              color: _dark,
-              padding: const EdgeInsets.all(14),
-              alignment: Alignment.topLeft,
-              child: Text(body,
-                  maxLines: 7,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 15)),
+        return Column(children: [
+          for (final p in posts)
+            PostCard(
+              key: ValueKey(p['id']),
+              post: p,
+              mine: p['author_id'] == _me,
+              onChanged: _reload,
             ),
-          if (urls.length > 1)
-            const Positioned(
-              top: 10,
-              right: 10,
-              child: Icon(Icons.collections, size: 18, color: Colors.white),
-            ),
-        ]),
-      ),
+        ]);
+      },
     );
   }
 }

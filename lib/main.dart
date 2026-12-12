@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'config.dart';
@@ -7,6 +8,20 @@ import 'style.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Load the V font before the first screen, so text does not flash in a
+  // different font. If the network is slow we do not wait more than 4 s.
+  try {
+    await GoogleFonts.pendingFonts([
+      GoogleFonts.inter(fontWeight: FontWeight.w400),
+      GoogleFonts.inter(fontWeight: FontWeight.w500),
+      GoogleFonts.inter(fontWeight: FontWeight.w600),
+      GoogleFonts.inter(fontWeight: FontWeight.w700),
+    ]).timeout(const Duration(seconds: 4));
+  } catch (e) {
+    debugPrint('Font preload skipped: $e');
+  }
+
   var signedIn = false;
   try {
     await Supabase.initialize(

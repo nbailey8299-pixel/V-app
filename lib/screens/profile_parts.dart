@@ -1,0 +1,353 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+const _grey = Color(0xFF8A8A8A);
+const _dark = Color(0xFF111111);
+const _blue = Color(0xFF4DA3FF);
+const _green = Color(0xFF2EE66B);
+
+/// Invisible characters and odd spaces. They are never shown in names.
+final invisibleChars = RegExp(
+    r'[\u00A0\u00AD\u034F\u115F\u1160\u1680\u17B4\u17B5\u180B-\u180E\u2000-\u200F\u2028-\u202F\u205F-\u206F\u2800\u3000\u3164\uFEFF\uFFA0]');
+
+/// Text with invisible characters removed and trimmed.
+String visibleText(Object? s) =>
+    (s ?? '').toString().replaceAll(invisibleChars, '').trim();
+
+/// Short names for the game ID line. Add more games here if you like.
+const _shortNames = {
+  'call of duty mobile': 'CODM',
+  'call of duty: mobile': 'CODM',
+  'cod mobile': 'CODM',
+};
+
+String shortGame(String game) =>
+    _shortNames[game.toLowerCase().trim()] ?? game;
+
+/// A person's posts with the same extras as the Home feed:
+/// the author, like and comment counts, and whether I liked each one.
+Future<List<Map<String, dynamic>>> loadProfilePosts(String uid) async {
+  final sb = Supabase.instance.client;
+  final rows = await sb
+      .from('posts')
+      .select(
+        'id, author_id, body, image_urls, image_ratios, created_at, '
+        'profiles!author_id(username, display_name, avatar_url, is_verified)',
+      )
+      .eq('author_id', uid)
+      .order('created_at', ascending: false)
+      .limit(30);
+
+  final posts = [
+    for (final r in rows) Map<String, dynamic>.from(r as Map),
+  ];
+  if (posts.isEmpty) return posts;
+
+  final ids = [for (final p in posts) p['id'].toString()];
+
+  var mine = <String>{};
+  try {
+    final me = sb.auth.currentUser?.id;
+    if (me != null) {
+      final likes = await sb
+          .from('post_likes')
+          .select('post_id')
+          .eq('user_id', me)
+          .inFilter('post_id', ids);
+      mine = {for (final l in likes) l['post_id'].toString()};
+    }
+  } catch (_) {}
+
+  var stats = <String, Map<String, dynamic>>{};
+  try {
+    final rowsStats = await sb
+        .from('post_stats')
+        .select('post_id, like_count, comment_count')
+        .inFilter('post_id', ids);
+    stats = {
+      for (final s in rowsStats)
+        s['post_id'].toString(): Map<String, dynamic>.from(s as Map),
+    };
+  } catch (_) {}
+
+  for (final p in posts) {
+    final id = p['id'].toString();
+    final s = stats[id];
+    p['liked'] = mine.contains(id);
+    p['like_count'] = (s?['like_count'] as num?)?.toInt() ?? 0;
+    p['comment_count'] = (s?['comment_count'] as num?)?.toInt() ?? 0;
+  }
+  return posts;
+}
+
+/// Does this person have a status that is still live?
+Future<bool> loadHasStatus(String uid) async {
+  try {
+    final rows = await Supabase.instance.client
+        .from('statuses')
+        .select('id')
+        .eq('author_id', uid)
+        .gt('expires_at', DateTime.now().toUtc().toIso8601String())
+        .limit(1);
+    return rows.isNotEmpty;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// The profile picture. A soft green glow means a live status.
+class PAvatar extends StatelessWidget {
+  const PAvatar({
+    super.key,
+    required this.url,
+    required this.live,
+    required this.onTap,
+  });
+
+  final String url;
+  final bool live;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: Colors.black,
+          shape: BoxShape.circle,
+          border: live ? Border.all(color: _green, width: 2.5) : null,
+          boxShadow: live
+              ? [
+                  BoxShadow(
+                    color: _green.withAlpha(110),
+                    blurRadius: 16,
+                    spreadRadius: 1,
+                  ),
+                ]
+              : null,
+        ),
+        child: ClipOval(
+          child: SizedBox(
+            width: 84,
+            height: 84,
+            child: url.isEmpty
+                ? const ColoredBox(
+                    color: _dark,
+                    child: Icon(Icons.person, color: _grey, size: 44),
+                  )
+                : Image.network(
+                    url,
+                    fit: BoxFit.cover,
+                    errorBuilder: (c, e, s) => const ColoredBox(
+                      color: _dark,
+                      child: Icon(Icons.person, color: _grey, size: 44),
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A game tag, as plain words.
+class PChip extends StatelessWidget {
+  const PChip(this.label, {super.key});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+      decoration: BoxDecoration(
+        color: _dark,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(label,
+          style: const TextStyle(
+              color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500)),
+    );
+  }
+}
+
+/// The game ID line, like "CODM: 7693574494682" with a copy icon.
+class PUidLine extends StatelessWidget {
+  const PUidLine({
+    super.key,
+    required this.game,
+    required this.uid,
+    required this.onCopy,
+  });
+
+  final String game;
+  final String uid;
+  final VoidCallback onCopy;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onCopy,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text('${shortGame(game)}: $uid',
+                  style: const TextStyle(
+                    color: _blue,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  )),
+              const SizedBox(width: 6),
+              const Icon(Icons.copy_rounded, size: 16, color: _blue),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The Connect button: Connect, Requested, Accept or Connected.
+class PConnectButton extends StatefulWidget {
+  const PConnectButton({super.key, required this.userId});
+  final String userId;
+
+  @override
+  State<PConnectButton> createState() => _PConnectButtonState();
+}
+
+class _PConnectButtonState extends State<PConnectButton> {
+  final _sb = Supabase.instance.client;
+  Map<String, dynamic>? _conn;
+  bool _busy = false;
+
+  String get _me => _sb.auth.currentUser!.id;
+  String get _other => widget.userId;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _toast(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
+  Future<void> _load() async {
+    try {
+      final row = await _sb
+          .from('connections')
+          .select('id, requester, addressee, status')
+          .or('and(requester.eq.$_me,addressee.eq.$_other),and(requester.eq.$_other,addressee.eq.$_me)')
+          .maybeSingle();
+      if (mounted) setState(() => _conn = row);
+    } catch (_) {}
+  }
+
+  Future<void> _tap() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final c = _conn;
+      if (c == null) {
+        await _sb
+            .from('connections')
+            .insert({'requester': _me, 'addressee': _other});
+        _toast('Request sent');
+      } else if (c['status'] == 'pending' && c['addressee'] == _me) {
+        await _sb
+            .from('connections')
+            .update({'status': 'accepted'}).eq('id', c['id']);
+        _toast('Connected');
+      } else if (c['status'] == 'pending') {
+        await _sb.from('connections').delete().eq('id', c['id']);
+        _toast('Request cancelled');
+      } else {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+            backgroundColor: const Color(0xFF111111),
+            title: const Text('Remove connection?',
+                style: TextStyle(color: Colors.white, fontSize: 18)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(d).pop(false),
+                child: const Text('Cancel',
+                    style: TextStyle(color: Colors.white)),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(d).pop(true),
+                child: const Text('Remove',
+                    style: TextStyle(color: Colors.white)),
+              ),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        await _sb.from('connections').delete().eq('id', c['id']);
+        _toast('Connection removed');
+      }
+      await _load();
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Something went wrong. Try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _conn;
+    String label;
+    bool blue;
+    if (c == null) {
+      label = 'Connect';
+      blue = true;
+    } else if (c['status'] == 'accepted') {
+      label = 'Connected';
+      blue = false;
+    } else if (c['addressee'] == _me) {
+      label = 'Accept';
+      blue = true;
+    } else {
+      label = 'Requested';
+      blue = false;
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: GestureDetector(
+        onTap: _tap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF1C1C1C),
+            borderRadius: BorderRadius.circular(22),
+            // soft blue outline on the actions, none once it is just a status
+            border:
+                blue ? Border.all(color: _blue.withAlpha(120), width: 1.2) : null,
+          ),
+          child: Text(label,
+              style: TextStyle(
+                  color: blue ? Colors.white : _grey,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500)),
+        ),
+      ),
+    );
+  }
+}
