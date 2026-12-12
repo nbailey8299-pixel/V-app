@@ -25,11 +25,28 @@ class _CommsScreenState extends State<CommsScreen> {
 
   String get _me => _sb.auth.currentUser!.id;
 
+  // The last chat list we loaded. It stays on screen while reloading and
+  // when there is no internet.
+  List<Map<String, dynamic>>? _cachedChats;
+  bool _offline = false;
+
   Future<List<Map<String, dynamic>>> _loadChats() async {
-    final rows = await _sb.rpc('my_chats');
-    return [
-      for (final r in (rows as List)) Map<String, dynamic>.from(r as Map),
-    ];
+    try {
+      final rows = await _sb.rpc('my_chats');
+      final list = [
+        for (final r in (rows as List)) Map<String, dynamic>.from(r as Map),
+      ];
+      _cachedChats = list;
+      _offline = false;
+      return list;
+    } catch (_) {
+      final cached = _cachedChats;
+      if (cached != null) {
+        _offline = true;
+        return cached;
+      }
+      rethrow;
+    }
   }
 
   Future<void> _reload() async {
@@ -297,18 +314,25 @@ class _CommsScreenState extends State<CommsScreen> {
       child: FutureBuilder<List<Map<String, dynamic>>>(
         future: _chats,
         builder: (context, snap) {
+          final cached = _cachedChats;
           if (snap.connectionState != ConnectionState.done) {
+            if (cached != null) return _chatRows(cached);
             return const Center(
               child: CircularProgressIndicator(
                   strokeWidth: 2, color: Colors.white),
             );
           }
           if (snap.hasError) {
+            if (cached != null) return _chatRows(cached);
             return ListView(children: const [
               SizedBox(height: 120),
-              Center(
-                child: Text('Could not load chats. Pull down to try again.',
-                    style: TextStyle(color: _grey)),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: 40),
+                child: Text(
+                  "Can't reach V right now.\nCheck your internet, then pull down to try again.",
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: _grey, height: 1.4),
+                ),
               ),
             ]);
           }
@@ -334,13 +358,39 @@ class _CommsScreenState extends State<CommsScreen> {
               ),
             ]);
           }
-          return ListView.builder(
-            padding: const EdgeInsets.only(bottom: 90),
-            itemCount: chats.length,
-            itemBuilder: (context, i) => _row(chats[i]),
-          );
+          return _chatRows(chats);
         },
       ),
+    );
+  }
+
+  Widget _chatRows(List<Map<String, dynamic>> chats) {
+    if (chats.isEmpty) {
+      return ListView(children: const [
+        SizedBox(height: 120),
+        Center(
+          child: Text('No chats yet.',
+              style: TextStyle(color: Colors.white, fontSize: 18)),
+        ),
+      ]);
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 90),
+      itemCount: chats.length + (_offline ? 1 : 0),
+      itemBuilder: (context, i) {
+        if (_offline && i == 0) {
+          return const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: Row(children: [
+              Icon(Icons.wifi_off_rounded, size: 16, color: _grey),
+              SizedBox(width: 8),
+              Text("You're offline. Showing saved chats.",
+                  style: TextStyle(color: _grey, fontSize: 13)),
+            ]),
+          );
+        }
+        return _row(chats[_offline ? i - 1 : i]);
+      },
     );
   }
 

@@ -179,7 +179,7 @@ class _ChatScreenState extends State<ChatScreen> {
     } on PostgrestException catch (e) {
       _toast(e.message);
     } catch (_) {
-      _toast('Could not send. Try again.');
+      _toast("No internet connection. Your message wasn't sent.");
     } finally {
       if (mounted) setState(() => _sending = false);
     }

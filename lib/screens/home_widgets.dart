@@ -256,24 +256,6 @@ class _FadeDivider extends StatelessWidget {
   }
 }
 
-/// How tall a post's photos may get, as a share of the screen height.
-/// Each post gets one of three sizes (decided by its id, so a post always
-/// looks the same): big as before, medium, or small.
-double _heightShare(String postId) {
-  var sum = 0;
-  for (final c in postId.codeUnits) {
-    sum += c;
-  }
-  switch (sum % 3) {
-    case 0:
-      return 0.5; // big: the same as before
-    case 1:
-      return 0.4; // medium
-    default:
-      return 0.32; // small
-  }
-}
-
 class PostCard extends StatelessWidget {
   const PostCard({
     super.key,
@@ -358,10 +340,6 @@ class PostCard extends StatelessWidget {
     final verified = profile?['is_verified'] == true;
     final body = (post['body'] ?? '').toString();
     final urls = List<String>.from(post['image_urls'] ?? const []);
-    final ratios = [
-      for (final r in (post['image_ratios'] as List? ?? const []))
-        (r as num).toDouble(),
-    ];
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
@@ -422,12 +400,7 @@ class PostCard extends StatelessWidget {
           initialLiked: post['liked'] as bool?,
           initialLikes: (post['like_count'] as num?)?.toInt(),
           initialComments: (post['comment_count'] as num?)?.toInt(),
-          mediaBuilder: (wrap) => _PostMedia(
-            urls: urls,
-            ratios: ratios,
-            wrap: wrap,
-            heightShare: _heightShare(post['id'].toString()),
-          ),
+          mediaBuilder: (wrap) => _PostMedia(urls: urls, wrap: wrap),
         ),
         const _FadeDivider(),
       ]),
@@ -435,74 +408,51 @@ class PostCard extends StatelessWidget {
   }
 }
 
-/// Edge to edge, no frame. Every photo keeps its own shape (tall, square
-/// or wide), but together the photos of one post never use more than
-/// [heightShare] of the screen height (0.5, 0.4 or 0.32 depending on the
-/// post). 2 to 4 photos use a tidy grid.
+/// Edge to edge, no frame. Every photo is cropped to the same shape,
+/// 4:5 (a little taller than wide), like Instagram, so the feed always looks
+/// even. One photo = one 4:5 picture. Two to four photos share a block of the
+/// same overall size.
 /// Every photo is wrapped so a tap opens it and a double tap likes the post.
 class _PostMedia extends StatelessWidget {
-  const _PostMedia({
-    required this.urls,
-    required this.ratios,
-    required this.wrap,
-    required this.heightShare,
-  });
+  const _PostMedia({required this.urls, required this.wrap});
 
   final List<String> urls;
-  final List<double> ratios;
   final TileWrap wrap;
-  final double heightShare;
 
-  /// The photo's own shape (width / height), but never taller than [maxH]
-  /// when it is [w] wide, and never wider than 1.9.
-  double _ratio(int i, double w, double maxH) {
-    final raw = i < ratios.length ? ratios[i] : 1.0;
-    final top = raw > 1.9 ? 1.9 : raw;
-    var lowest = w / maxH;
-    if (lowest > 1.9) lowest = 1.9;
-    return top < lowest ? lowest : top;
-  }
+  /// width / height of one photo: 4 wide, 5 tall.
+  static const double _ratio = 4 / 5;
 
   Widget _img(int i, double ratio) =>
       wrap(i, AspectRatio(aspectRatio: ratio, child: _NetImg(urls[i])));
 
-  Widget _row(int a, int b, double ratio) => Row(children: [
-        Expanded(child: _img(a, ratio)),
+  Widget _row(int a, int b) => Row(children: [
+        Expanded(child: _img(a, _ratio)),
         const SizedBox(width: 2),
-        Expanded(child: _img(b, ratio)),
+        Expanded(child: _img(b, _ratio)),
       ]);
 
   @override
   Widget build(BuildContext context) {
     if (urls.isEmpty) return const SizedBox.shrink();
-    return LayoutBuilder(builder: (context, c) {
-      final w = c.maxWidth;
-      // A post's photos never use more than its share of the screen height.
-      final maxH = MediaQuery.of(context).size.height * heightShare;
-      final tile = (w - 2) / 2; // one square tile in a row of two
-      switch (urls.length) {
-        case 1:
-          return _img(0, _ratio(0, w, maxH));
-        case 2:
-          return _row(0, 1, tile > maxH ? tile / maxH : 1.0);
-        case 3:
-          final room = maxH - tile - 2;
-          final first = room > 40 ? _ratio(0, w, room) : 1.9;
-          return Column(children: [
-            _img(0, first),
-            const SizedBox(height: 2),
-            _row(1, 2, 1.0),
-          ]);
-        default:
-          final rowMax = (maxH - 2) / 2;
-          final r = tile > rowMax ? tile / rowMax : 1.0;
-          return Column(children: [
-            _row(0, 1, r),
-            const SizedBox(height: 2),
-            _row(2, 3, r),
-          ]);
-      }
-    });
+    switch (urls.length) {
+      case 1:
+        return _img(0, _ratio);
+      case 2:
+        return _row(0, 1);
+      case 3:
+        // one wide picture on top (same height as a row), two below
+        return Column(children: [
+          _img(0, 1.6),
+          const SizedBox(height: 2),
+          _row(1, 2),
+        ]);
+      default:
+        return Column(children: [
+          _row(0, 1),
+          const SizedBox(height: 2),
+          _row(2, 3),
+        ]);
+    }
   }
 }
 

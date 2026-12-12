@@ -36,22 +36,23 @@ class _BubblePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
-    final r = s * 0.39;
+    final r = s * 0.40;
     final c = Offset(s / 2, s / 2);
     final rect = Rect.fromCircle(center: c, radius: r);
 
     double rad(double deg) => deg * math.pi / 180;
 
-    // where the tail joins the circle (left side, a little below the middle)
+    // A circle whose bottom left corner is pulled out into a point,
+    // like the comment icon in the design reference.
     final start = Offset(
-      c.dx + r * math.cos(rad(172)),
-      c.dy + r * math.sin(rad(172)),
+      c.dx + r * math.cos(rad(175)),
+      c.dy + r * math.sin(rad(175)),
     );
     final tip = Offset(s * 0.1, s * 0.9);
 
     final path = Path()
       ..moveTo(start.dx, start.dy)
-      ..arcTo(rect, rad(172), rad(308), false)
+      ..arcTo(rect, rad(175), rad(285), false)
       ..lineTo(tip.dx, tip.dy)
       ..close();
 
