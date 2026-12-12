@@ -45,6 +45,7 @@ class PostEngagement extends StatefulWidget {
 
 class _Burst {
   const _Burst(this.id, this.pos, this.tilt);
+
   final int id;
   final Offset pos;
   final double tilt;
@@ -52,21 +53,26 @@ class _Burst {
 
 class _PostEngagementState extends State<PostEngagement> {
   final _sb = Supabase.instance.client;
+
   late bool _liked = widget.initialLiked ?? false;
   late int _likes = widget.initialLikes ?? 0;
   late int _comments = widget.initialComments ?? 0;
+
   bool _busy = false;
 
   final _mediaKey = GlobalKey();
   final _rng = math.Random();
   final List<_Burst> _bursts = [];
+
   int _burstId = 0;
   Offset? _lastTap;
 
   @override
   void initState() {
     super.initState();
+
     if (widget.initialLiked == null) _loadLiked();
+
     if (widget.initialLikes == null || widget.initialComments == null) {
       _loadCounts();
     }
@@ -89,12 +95,16 @@ class _PostEngagementState extends State<PostEngagement> {
 
   Future<void> _loadLiked() async {
     try {
+      final uid = _sb.auth.currentUser?.id;
+      if (uid == null) return;
+
       final r = await _sb
           .from('post_likes')
           .select('post_id')
           .eq('post_id', widget.postId)
-          .eq('user_id', _sb.auth.currentUser!.id)
+          .eq('user_id', uid)
           .maybeSingle();
+
       if (mounted) setState(() => _liked = r != null);
     } catch (_) {}
   }
@@ -106,7 +116,9 @@ class _PostEngagementState extends State<PostEngagement> {
           .select('like_count, comment_count')
           .eq('post_id', widget.postId)
           .maybeSingle();
+
       if (r == null || !mounted) return;
+
       setState(() {
         _likes = (r['like_count'] as num?)?.toInt() ?? _likes;
         _comments = (r['comment_count'] as num?)?.toInt() ?? _comments;
@@ -116,15 +128,27 @@ class _PostEngagementState extends State<PostEngagement> {
 
   Future<void> _setLiked(bool want) async {
     if (_busy || want == _liked) return;
+
+    final uid = _sb.auth.currentUser?.id;
+
+    if (uid == null) {
+      _toast('Sign in to like posts.');
+      return;
+    }
+
     _busy = true;
+
     setState(() {
       _liked = want;
       _likes = _bump(want ? 1 : -1);
     });
+
     try {
-      final uid = _sb.auth.currentUser!.id;
       if (want) {
-        await _sb.from('post_likes').insert({'post_id': widget.postId});
+        await _sb.from('post_likes').insert({
+          'post_id': widget.postId,
+          'user_id': uid,
+        });
       } else {
         await _sb
             .from('post_likes')
@@ -159,19 +183,25 @@ class _PostEngagementState extends State<PostEngagement> {
   /// Double tap: like the post and pop a heart where the finger landed.
   void _doubleTap() {
     _setLiked(true);
+
     final box = _mediaKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
+
     final global = _lastTap;
     final pos = global == null
         ? box.size.center(Offset.zero)
         : box.globalToLocal(global);
-    // a small random tilt, to the left or to the right
+
+    // A small random tilt, to the left or to the right.
     final tilt = (_rng.nextDouble() - 0.5) * 0.6;
+
     setState(() => _bursts.add(_Burst(_burstId++, pos, tilt)));
   }
 
   void _removeBurst(int id) {
-    if (mounted) setState(() => _bursts.removeWhere((b) => b.id == id));
+    if (mounted) {
+      setState(() => _bursts.removeWhere((b) => b.id == id));
+    }
   }
 
   Future<void> _openComments() async {
@@ -224,7 +254,10 @@ class _PostEngagementState extends State<PostEngagement> {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(
+          horizontal: 5,
+          vertical: 9,
+        ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           icon,
           const SizedBox(width: 7),
@@ -291,8 +324,11 @@ class _PostEngagementState extends State<PostEngagement> {
               padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
               child: Transform.scale(
                 scaleX: -1,
-                child: const Icon(Icons.reply_rounded,
-                    size: 30, color: Colors.white),
+                child: const Icon(
+                  Icons.reply_rounded,
+                  size: 30,
+                  color: Colors.white,
+                ),
               ),
             ),
           ),
@@ -323,9 +359,11 @@ class _HeartBurstState extends State<_HeartBurst>
   @override
   void initState() {
     super.initState();
+
     _c.addStatusListener((s) {
       if (s == AnimationStatus.completed) widget.onDone();
     });
+
     _c.forward();
   }
 
@@ -348,6 +386,7 @@ class _HeartBurstState extends State<_HeartBurst>
           final settle = t < 0.3 ? 0.0 : (t - 0.3) / 0.7;
           final rise = -46.0 * settle;
           final fade = settle < 0.5 ? 1.0 : 1.0 - (settle - 0.5) * 2.0;
+
           return Opacity(
             opacity: fade < 0.0 ? 0.0 : fade,
             child: Transform.translate(
@@ -360,7 +399,9 @@ class _HeartBurstState extends State<_HeartBurst>
                     Icons.favorite_rounded,
                     size: 90,
                     color: _red,
-                    shadows: [Shadow(blurRadius: 24, color: Colors.black54)],
+                    shadows: [
+                      Shadow(blurRadius: 24, color: Colors.black54),
+                    ],
                   ),
                 ),
               ),

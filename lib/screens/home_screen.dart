@@ -37,9 +37,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // One slot of the bottom bar. Flat, no background: the active icon is
-  // filled and white, the others are grey. The Plus is a small white
-  // rounded square so it stands apart as the create action.
+  // One slot of the bottom bar. Existing icon sizes and styling are preserved.
   Widget _nav(
     IconData icon,
     IconData activeIcon,
@@ -84,6 +82,14 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _openNotifications() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const _NotificationsPage(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -91,7 +97,10 @@ class _HomeScreenState extends State<HomeScreen> {
       body: IndexedStack(
         index: _index,
         children: [
-          _HomeFeed(key: ValueKey(_refresh)),
+          _HomeFeed(
+            key: ValueKey(_refresh),
+            onSearch: () => setState(() => _index = 2),
+          ),
           const CommsScreen(),
           const SearchScreen(),
         ],
@@ -123,18 +132,17 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 _nav(
-                  Icons.search_rounded,
-                  Icons.search_rounded,
-                  'Search',
-                  () => setState(() => _index = 2),
-                  on: _index == 2,
-                ),
-                _nav(
                   Icons.add_rounded,
                   Icons.add_rounded,
                   'Create post',
                   _onPlus,
                   tile: true,
+                ),
+                _nav(
+                  Icons.notifications_none_rounded,
+                  Icons.notifications_rounded,
+                  'Notifications',
+                  _openNotifications,
                 ),
                 _nav(
                   Icons.storefront_outlined,
@@ -222,7 +230,12 @@ class _PullLogoState extends State<_PullLogo>
 }
 
 class _HomeFeed extends StatefulWidget {
-  const _HomeFeed({super.key});
+  const _HomeFeed({
+    super.key,
+    required this.onSearch,
+  });
+
+  final VoidCallback onSearch;
 
   @override
   State<_HomeFeed> createState() => _HomeFeedState();
@@ -405,15 +418,11 @@ class _HomeFeedState extends State<_HomeFeed> {
                 alignment: Alignment.centerLeft,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const _NotificationsPage(),
-                    ),
-                  ),
+                  onTap: widget.onSearch,
                   child: const Padding(
                     padding: EdgeInsets.all(6),
                     child: Icon(
-                      Icons.notifications_none_rounded,
+                      Icons.search_rounded,
                       size: 23,
                       color: Colors.white,
                     ),
@@ -524,7 +533,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                 onChanged: _reload,
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 20),
             _postList(),
             const SizedBox(height: 30),
           ],

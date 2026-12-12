@@ -24,6 +24,7 @@ void vToast(BuildContext context, String msg) {
 // ---------------------------------------------------------------------------
 class VAvatar extends StatelessWidget {
   const VAvatar({super.key, required this.url, required this.size});
+
   final String? url;
   final double size;
 
@@ -36,10 +37,12 @@ class VAvatar extends StatelessWidget {
         height: size,
         color: const Color(0xFF1C1C1C),
         child: has
-            ? Image.network(url!,
+            ? Image.network(
+                url!,
                 fit: BoxFit.cover,
                 errorBuilder: (c, e, s) =>
-                    Icon(Icons.person, color: _grey, size: size * 0.55))
+                    Icon(Icons.person, color: _grey, size: size * 0.55),
+              )
             : Icon(Icons.person, color: _grey, size: size * 0.55),
       ),
     );
@@ -67,7 +70,12 @@ class StatusRow extends StatelessWidget {
 
   String get _me => Supabase.instance.client.auth.currentUser?.id ?? '';
 
-  Widget _item(Widget circle, String label, VoidCallback onTap) {
+  Widget _item(
+    Widget circle,
+    String label,
+    VoidCallback onTap, {
+    double labelSize = 12,
+  }) {
     return GestureDetector(
       onTap: onTap,
       child: Padding(
@@ -77,10 +85,15 @@ class StatusRow extends StatelessWidget {
           child: Column(children: [
             circle,
             const SizedBox(height: 7),
-            Text(label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white, fontSize: 12)),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: labelSize,
+              ),
+            ),
           ]),
         ),
       ),
@@ -119,8 +132,14 @@ class StatusRow extends StatelessWidget {
   /// your live statuses (or posts one if you have none). The ring turns white
   /// while you have a live status.
   Widget _own(BuildContext context, bool live) {
-    void open() => _view(context,
-        authorId: _me, name: 'Your Status', avatar: myAvatarUrl, mine: true);
+    void open() => _view(
+          context,
+          authorId: _me,
+          name: 'Your Status',
+          avatar: myAvatarUrl,
+          mine: true,
+        );
+
     return _item(
       SizedBox(
         width: 64,
@@ -136,8 +155,9 @@ class StatusRow extends StatelessWidget {
                 shape: BoxShape.circle,
                 color: const Color(0xFF1C1C1C),
                 border: Border.all(
-                    color: live ? Colors.white : const Color(0xFF5A5A5A),
-                    width: 1.5),
+                  color: live ? Colors.white : const Color(0xFF5A5A5A),
+                  width: 1.5,
+                ),
               ),
               child: VAvatar(url: myAvatarUrl, size: 54),
             ),
@@ -164,6 +184,7 @@ class StatusRow extends StatelessWidget {
       ),
       'Your Status',
       live ? open : () => _create(context),
+      labelSize: 11,
     );
   }
 
@@ -178,13 +199,13 @@ class StatusRow extends StatelessWidget {
           final live = all.any((s) => s['author_id'].toString() == _me);
           final others =
               all.where((s) => s['author_id'].toString() != _me).toList();
+
           return ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.only(left: 16),
             children: [
               _own(context, live),
-              for (final s in others)
-                _other(context, s),
+              for (final s in others) _other(context, s),
             ],
           );
         },
@@ -197,6 +218,7 @@ class StatusRow extends StatelessWidget {
     final name =
         (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
     final avatar = p?['avatar_url']?.toString();
+
     return _item(
       Container(
         padding: const EdgeInsets.all(3),
@@ -224,6 +246,7 @@ class StatusRow extends StatelessWidget {
 String _timeAgo(String iso) {
   final t = DateTime.tryParse(iso)?.toLocal();
   if (t == null) return '';
+
   final d = DateTime.now().difference(t);
   if (d.inMinutes < 1) return 'now';
   if (d.inMinutes < 60) return '${d.inMinutes}m ago';
@@ -273,8 +296,10 @@ class PostCard extends StatelessWidget {
       context: context,
       builder: (d) => AlertDialog(
         backgroundColor: const Color(0xFF111111),
-        title: const Text('Delete this post?',
-            style: TextStyle(color: Colors.white)),
+        title: const Text(
+          'Delete this post?',
+          style: TextStyle(color: Colors.white),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(d).pop(false),
@@ -287,7 +312,9 @@ class PostCard extends StatelessWidget {
         ],
       ),
     );
+
     if (ok != true) return;
+
     try {
       await Supabase.instance.client
           .from('posts')
@@ -310,8 +337,10 @@ class PostCard extends StatelessWidget {
           if (mine)
             ListTile(
               leading: const Icon(Icons.delete_outline, color: Colors.white),
-              title: const Text('Delete post',
-                  style: TextStyle(color: Colors.white)),
+              title: const Text(
+                'Delete post',
+                style: TextStyle(color: Colors.white),
+              ),
               onTap: () {
                 Navigator.of(sheet).pop();
                 _delete(context);
@@ -320,8 +349,10 @@ class PostCard extends StatelessWidget {
           else
             ListTile(
               leading: const Icon(Icons.flag_outlined, color: Colors.white),
-              title:
-                  const Text('Report', style: TextStyle(color: Colors.white)),
+              title: const Text(
+                'Report',
+                style: TextStyle(color: Colors.white),
+              ),
               onTap: () {
                 Navigator.of(sheet).pop();
                 vToast(context, 'Reporting is coming soon');
@@ -342,7 +373,7 @@ class PostCard extends StatelessWidget {
     final urls = List<String>.from(post['image_urls'] ?? const []);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: 20),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 4, 8),
@@ -364,35 +395,53 @@ class PostCard extends StatelessWidget {
                 children: [
                   Row(children: [
                     Flexible(
-                      child: Text(name,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600)),
+                      child: Text(
+                        name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
                     if (verified) ...[
                       const SizedBox(width: 5),
-                      const Icon(Icons.verified, size: 15, color: Colors.white),
+                      const Icon(
+                        Icons.verified,
+                        size: 15,
+                        color: Colors.white,
+                      ),
                     ],
                   ]),
-                  Text(_timeAgo((post['created_at'] ?? '').toString()),
-                      style: const TextStyle(color: _grey, fontSize: 12)),
+                  Text(
+                    _timeAgo((post['created_at'] ?? '').toString()),
+                    style: const TextStyle(color: _grey, fontSize: 12),
+                  ),
                 ],
               ),
             ),
             IconButton(
               onPressed: () => _menu(context),
-              icon: const Icon(Icons.more_vert, color: Colors.white, size: 22),
+              icon: const Icon(
+                Icons.more_vert,
+                color: Colors.white,
+                size: 22,
+              ),
             ),
           ]),
         ),
         if (body.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Text(body,
-                style: const TextStyle(
-                    color: Colors.white, fontSize: 15, height: 1.35)),
+            child: Text(
+              body,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 15,
+                height: 1.35,
+              ),
+            ),
           ),
         PostEngagement(
           postId: post['id'].toString(),
@@ -409,8 +458,8 @@ class PostCard extends StatelessWidget {
 }
 
 /// Edge to edge, no frame. Every photo is cropped to the same shape,
-/// 4:5 (a little taller than wide), like Instagram, so the feed always looks
-/// even. One photo = one 4:5 picture. Two to four photos share a block of the
+/// 4:5 (a little taller than wide), so the feed always looks even.
+/// One photo = one 4:5 picture. Two to four photos share a block of the
 /// same overall size.
 /// Every photo is wrapped so a tap opens it and a double tap likes the post.
 class _PostMedia extends StatelessWidget {
@@ -419,7 +468,7 @@ class _PostMedia extends StatelessWidget {
   final List<String> urls;
   final TileWrap wrap;
 
-  /// width / height of one photo: 4 wide, 5 tall.
+  /// Width / height of one photo: 4 wide, 5 tall.
   static const double _ratio = 4 / 5;
 
   Widget _img(int i, double ratio) =>
@@ -434,13 +483,14 @@ class _PostMedia extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (urls.isEmpty) return const SizedBox.shrink();
+
     switch (urls.length) {
       case 1:
         return _img(0, _ratio);
       case 2:
         return _row(0, 1);
       case 3:
-        // one wide picture on top (same height as a row), two below
+        // One wide picture on top (same height as a row), two below.
         return Column(children: [
           _img(0, 1.6),
           const SizedBox(height: 2),
@@ -458,6 +508,7 @@ class _PostMedia extends StatelessWidget {
 
 class _NetImg extends StatelessWidget {
   const _NetImg(this.url);
+
   final String url;
 
   @override
