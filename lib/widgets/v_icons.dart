@@ -1,171 +1,415 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Comments icon: an empty, round speech bubble with a thick outline and
-/// a short pointed tail at the lower right.
-class VBubbleIcon extends StatelessWidget {
-const VBubbleIcon({
-super.key,
-this.size = 27,
-this.color = Colors.white,
-this.filled = false,
-});
+import '../widgets/v_icons.dart';
+import 'comments_sheet.dart';
+import 'photo_viewer_screen.dart';
 
-final double size;
-final Color color;
-final bool filled;
+/// Wraps one photo tile so it reacts to tap and double tap.
+typedef TileWrap = Widget Function(int index, Widget tile);
 
-@override
-Widget build(BuildContext context) {
-return CustomPaint(
-size: Size.square(size),
-painter: _BubblePainter(color, filled),
-);
-}
-}
+const _red = Color(0xFFFF3B4F);
 
-class _BubblePainter extends CustomPainter {
-_BubblePainter(this.color, this.filled);
+/// The photos of a post plus the row under them:
+/// heart (with count), comment bubble (with count) and share.
+/// - tap a photo: it opens full screen
+/// - double tap a photo: likes the post, and a heart pops up right where
+///   you tapped, tilted a little
+class PostEngagement extends StatefulWidget {
+  const PostEngagement({
+    super.key,
+    required this.postId,
+    required this.urls,
+    required this.mediaBuilder,
+    this.initialLiked,
+    this.initialLikes,
+    this.initialComments,
+  });
 
-final Color color;
-final bool filled;
+  final String postId;
+  final List<String> urls;
 
-@override
-void paint(Canvas canvas, Size size) {
-final s = size.width;
+  /// Builds the photo layout. Call `wrap(index, tile)` around every photo tile.
+  final Widget Function(TileWrap wrap) mediaBuilder;
 
-// The contour follows the supplied right-hand reference: a near-circle  
-// with the tail formed as part of the lower-right outline.  
-final path = Path()  
-  ..moveTo(s * 0.785, s * 0.690)  
-  ..quadraticBezierTo(s * 0.755, s * 0.790, s * 0.665, s * 0.835)  
-  ..lineTo(s * 0.875, s * 0.925)  
-  ..lineTo(s * 0.825, s * 0.735)  
-  ..cubicTo(  
-    s * 0.900,  
-    s * 0.620,  
-    s * 0.915,  
-    s * 0.470,  
-    s * 0.855,  
-    s * 0.340,  
-  )  
-  ..cubicTo(  
-    s * 0.775,  
-    s * 0.165,  
-    s * 0.610,  
-    s * 0.085,  
-    s * 0.430,  
-    s * 0.105,  
-  )  
-  ..cubicTo(  
-    s * 0.205,  
-    s * 0.125,  
-    s * 0.075,  
-    s * 0.305,  
-    s * 0.085,  
-    s * 0.515,  
-  )  
-  ..cubicTo(  
-    s * 0.095,  
-    s * 0.735,  
-    s * 0.270,  
-    s * 0.900,  
-    s * 0.485,  
-    s * 0.895,  
-  )  
-  ..quadraticBezierTo(s * 0.600, s * 0.895, s * 0.665, s * 0.835)  
-  ..close();  
+  /// Filled in by the feed. When missing, this widget loads them itself.
+  final bool? initialLiked;
+  final int? initialLikes;
+  final int? initialComments;
 
-final paint = Paint()  
-  ..color = color  
-  ..style = filled ? PaintingStyle.fill : PaintingStyle.stroke  
-  ..strokeWidth = s * 0.105  
-  ..strokeCap = StrokeCap.round  
-  ..strokeJoin = StrokeJoin.round  
-  ..isAntiAlias = true;  
-
-canvas.drawPath(path, paint);
-
+  @override
+  State<PostEngagement> createState() => _PostEngagementState();
 }
 
-@override
-bool shouldRepaint(covariant _BubblePainter old) =>
-old.color != color || old.filled != filled;
+class _Burst {
+  const _Burst(this.id, this.pos, this.tilt);
+
+  final int id;
+  final Offset pos;
+  final double tilt;
 }
 
-/// Comms icon: the original overlapping bubble outlines, with all interior
-/// dots removed. The bubble geometry is intentionally unchanged.
-class VCommsIcon extends StatelessWidget {
-const VCommsIcon({
-super.key,
-this.size = 24,
-this.color = Colors.white,
-});
+class _PostEngagementState extends State<PostEngagement> {
+  final _sb = Supabase.instance.client;
 
-final double size;
-final Color color;
+  late bool _liked = widget.initialLiked ?? false;
+  late int _likes = widget.initialLikes ?? 0;
+  late int _comments = widget.initialComments ?? 0;
 
-@override
-Widget build(BuildContext context) {
-return CustomPaint(
-size: Size.square(size),
-painter: _CommsPainter(color),
-);
+  bool _busy = false;
+
+  final _mediaKey = GlobalKey();
+  final _rng = math.Random();
+  final List<_Burst> _bursts = [];
+
+  int _burstId = 0;
+  Offset? _lastTap;
+
+  @override
+  void initState() {
+    super.initState();
+
+    if (widget.initialLiked == null) _loadLiked();
+
+    if (widget.initialLikes == null || widget.initialComments == null) {
+      _loadCounts();
+    }
+  }
+
+  int _bump(int by) {
+    final n = _likes + by;
+    return n < 0 ? 0 : n;
+  }
+
+  void _toast(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
+  Future<void> _loadLiked() async {
+    try {
+      final uid = _sb.auth.currentUser?.id;
+      if (uid == null) return;
+
+      final r = await _sb
+          .from('post_likes')
+          .select('post_id')
+          .eq('post_id', widget.postId)
+          .eq('user_id', uid)
+          .maybeSingle();
+
+      if (mounted) setState(() => _liked = r != null);
+    } catch (_) {}
+  }
+
+  Future<void> _loadCounts() async {
+    try {
+      final r = await _sb
+          .from('post_stats')
+          .select('like_count, comment_count')
+          .eq('post_id', widget.postId)
+          .maybeSingle();
+
+      if (r == null || !mounted) return;
+
+      setState(() {
+        _likes = (r['like_count'] as num?)?.toInt() ?? _likes;
+        _comments = (r['comment_count'] as num?)?.toInt() ?? _comments;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _setLiked(bool want) async {
+    if (_busy || want == _liked) return;
+
+    final uid = _sb.auth.currentUser?.id;
+
+    if (uid == null) {
+      _toast('Sign in to like posts.');
+      return;
+    }
+
+    _busy = true;
+
+    setState(() {
+      _liked = want;
+      _likes = _bump(want ? 1 : -1);
+    });
+
+    try {
+      if (want) {
+        await _sb.from('post_likes').insert({
+          'post_id': widget.postId,
+          'user_id': uid,
+        });
+      } else {
+        await _sb
+            .from('post_likes')
+            .delete()
+            .eq('post_id', widget.postId)
+            .eq('user_id', uid);
+      }
+    } on PostgrestException catch (e) {
+      if (e.code == '23505') {
+        // Already liked before: just sync the real numbers.
+        _loadCounts();
+      } else if (mounted) {
+        setState(() {
+          _liked = !want;
+          _likes = _bump(want ? -1 : 1);
+        });
+        _toast('Could not update your like.');
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _liked = !want;
+          _likes = _bump(want ? -1 : 1);
+        });
+        _toast('Could not update your like.');
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// Double tap: like the post and pop a heart where the finger landed.
+  void _doubleTap() {
+    _setLiked(true);
+
+    final box = _mediaKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+
+    final global = _lastTap;
+    final pos = global == null
+        ? box.size.center(Offset.zero)
+        : box.globalToLocal(global);
+
+    // A small random tilt, to the left or to the right.
+    final tilt = (_rng.nextDouble() - 0.5) * 0.6;
+
+    setState(() => _bursts.add(_Burst(_burstId++, pos, tilt)));
+  }
+
+  void _removeBurst(int id) {
+    if (mounted) {
+      setState(() => _bursts.removeWhere((b) => b.id == id));
+    }
+  }
+
+  Future<void> _openComments() async {
+    await showCommentsSheet(context, widget.postId);
+    if (mounted) _loadCounts();
+  }
+
+  void _share() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          _shareTile(sheet, Icons.sync, 'Repost'),
+          _shareTile(sheet, Icons.send_outlined, 'Send to a friend'),
+          _shareTile(sheet, Icons.link, 'Copy link'),
+        ]),
+      ),
+    );
+  }
+
+  Widget _shareTile(BuildContext sheet, IconData icon, String label) {
+    return ListTile(
+      leading: Icon(icon, color: Colors.white),
+      title: Text(label, style: const TextStyle(color: Colors.white)),
+      onTap: () {
+        Navigator.of(sheet).pop();
+        _toast('$label is coming soon');
+      },
+    );
+  }
+
+  Widget _wrap(int index, Widget tile) {
+    return GestureDetector(
+      onTap: () => openPhotoViewer(context, widget.urls, index: index),
+      onDoubleTapDown: (d) => _lastTap = d.globalPosition,
+      onDoubleTap: _doubleTap,
+      child: tile,
+    );
+  }
+
+  String _fmt(int n) {
+    if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
+    if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}K';
+    return '$n';
+  }
+
+  Widget _stat(Widget icon, int count, VoidCallback onTap) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 5,
+          vertical: 9,
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          icon,
+          const SizedBox(width: 7),
+          Text(
+            _fmt(count),
+            style: const TextStyle(color: Colors.white, fontSize: 15),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _heart() {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 180),
+      transitionBuilder: (child, anim) =>
+          ScaleTransition(scale: anim, child: child),
+      child: Icon(
+        _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        key: ValueKey(_liked),
+        size: 29,
+        color: _liked ? _red : Colors.white,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (widget.urls.isNotEmpty)
+        Stack(
+          key: _mediaKey,
+          children: [
+            widget.mediaBuilder(_wrap),
+            for (final b in _bursts)
+              Positioned(
+                key: ValueKey(b.id),
+                left: b.pos.dx - 45,
+                top: b.pos.dy - 45,
+                width: 90,
+                height: 90,
+                child: _HeartBurst(
+                  tilt: b.tilt,
+                  onDone: () => _removeBurst(b.id),
+                ),
+              ),
+          ],
+        ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+        child: Row(children: [
+          _stat(_heart(), _likes, () => _setLiked(!_liked)),
+          // Reduced the gap so Like and Comment sit closer together.
+          const SizedBox(width: 12),
+          _stat(
+            const VBubbleIcon(size: 27),
+            _comments,
+            _openComments,
+          ),
+          const Spacer(),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _share,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              child: Transform.scale(
+                scaleX: -1,
+                child: const Icon(
+                  Icons.reply_rounded,
+                  size: 30,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    ]);
+  }
 }
+
+/// One heart that pops up, floats a little and fades away.
+class _HeartBurst extends StatefulWidget {
+  const _HeartBurst({required this.tilt, required this.onDone});
+
+  final double tilt;
+  final VoidCallback onDone;
+
+  @override
+  State<_HeartBurst> createState() => _HeartBurstState();
 }
 
-class _CommsPainter extends CustomPainter {
-_CommsPainter(this.color);
+class _HeartBurstState extends State<_HeartBurst>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 850),
+  );
 
-final Color color;
+  @override
+  void initState() {
+    super.initState();
 
-@override
-void paint(Canvas canvas, Size size) {
-final s = size.width;
+    _c.addStatusListener((s) {
+      if (s == AnimationStatus.completed) widget.onDone();
+    });
 
-// Original big bubble outline.  
-final big = Path()  
-  ..moveTo(Offset(s * 0.180, s * 0.586).dx, Offset(s * 0.180, s * 0.586).dy)  
-  ..arcToPoint(  
-    Offset(s * 0.332, s * 0.652),  
-    radius: Radius.elliptical(s * 0.367, s * 0.296),  
-    largeArc: true,  
-  )  
-  ..lineTo(Offset(s * 0.144, s * 0.730).dx, Offset(s * 0.144, s * 0.730).dy)  
-  ..close();  
+    _c.forward();
+  }
 
-// Original small bubble outline.  
-final small = Path()  
-  ..moveTo(Offset(s * 0.720, s * 0.880).dx, Offset(s * 0.720, s * 0.880).dy)  
-  ..arcToPoint(  
-    Offset(s * 0.814, s * 0.855),  
-    radius: Radius.elliptical(s * 0.257, s * 0.199),  
-    largeArc: true,  
-  )  
-  ..lineTo(Offset(s * 0.867, s * 0.930).dx, Offset(s * 0.867, s * 0.930).dy)  
-  ..close();  
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
 
-final line = Paint()  
-  ..color = color  
-  ..style = PaintingStyle.stroke  
-  ..strokeWidth = s * 0.06  
-  ..strokeJoin = StrokeJoin.miter  
-  ..strokeMiterLimit = 3  
-  ..isAntiAlias = true;  
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) {
+          final t = _c.value;
+          final popT = t / 0.3 > 1.0 ? 1.0 : t / 0.3;
+          final pop = Curves.easeOutBack.transform(popT);
+          final scale = 0.3 + 0.9 * pop;
+          final settle = t < 0.3 ? 0.0 : (t - 0.3) / 0.7;
+          final rise = -46.0 * settle;
+          final fade = settle < 0.5 ? 1.0 : 1.0 - (settle - 0.5) * 2.0;
 
-// Keep the original overlap/clipping behaviour.  
-final outsideBig = Path()  
-  ..fillType = PathFillType.evenOdd  
-  ..addRect(Rect.fromLTWH(-s, -s, s * 3, s * 3))  
-  ..addPath(big, Offset.zero);  
-canvas.save();  
-canvas.clipPath(outsideBig);  
-canvas.drawPath(small, line);  
-canvas.restore();  
-
-canvas.drawPath(big, line);
-
-}
-
-@override
-bool shouldRepaint(covariant _CommsPainter old) => old.color != color;
+          return Opacity(
+            opacity: fade < 0.0 ? 0.0 : fade,
+            child: Transform.translate(
+              offset: Offset(0, rise),
+              child: Transform.rotate(
+                angle: widget.tilt,
+                child: Transform.scale(
+                  scale: scale,
+                  child: const Icon(
+                    Icons.favorite_rounded,
+                    size: 90,
+                    color: _red,
+                    shadows: [
+                      Shadow(blurRadius: 24, color: Colors.black54),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 }

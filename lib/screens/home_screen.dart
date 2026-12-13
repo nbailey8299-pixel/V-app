@@ -37,7 +37,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // Existing navigation dimensions and positions are preserved.
+  // Existing navigation dimensions, positions, and brightness are preserved.
   Widget _nav(
     IconData icon,
     IconData activeIcon,
@@ -47,7 +47,6 @@ class _HomeScreenState extends State<HomeScreen> {
     bool tile = false,
     Widget Function(Color color, bool on)? builder,
   }) {
-    // All navigation icons now use the same white brightness as the Plus tile.
     const color = Colors.white;
 
     return Expanded(
@@ -231,7 +230,7 @@ class _PullLogoState extends State<_PullLogo>
   }
 }
 
-/// C Big Circle search icon: larger circular lens and a short, thick handle.
+/// Option C search icon: large circular lens with a short, compact handle.
 class _BigCircleSearchIcon extends StatelessWidget {
   const _BigCircleSearchIcon();
 
@@ -255,19 +254,19 @@ class _BigCircleSearchPainter extends CustomPainter {
     final paint = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.8
+      ..strokeWidth = 3.0
       ..strokeCap = StrokeCap.round
       ..isAntiAlias = true;
 
     canvas.drawCircle(
       Offset(size.width * 0.43, size.height * 0.42),
-      size.width * 0.29,
+      size.width * 0.31,
       paint,
     );
 
     final handle = Path()
-      ..moveTo(size.width * 0.64, size.height * 0.64)
-      ..lineTo(size.width * 0.88, size.height * 0.89);
+      ..moveTo(size.width * 0.66, size.height * 0.65)
+      ..lineTo(size.width * 0.84, size.height * 0.83);
 
     canvas.drawPath(handle, paint);
   }
