@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../offline_cache.dart';
 import '../widgets/auth_kit.dart' show VMark;
 import '../widgets/v_icons.dart';
 import 'comms_screen.dart';
@@ -504,6 +505,26 @@ class _ThinStorePainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
+/// A small line shown above the posts while they are a saved copy.
+class _OfflineNotice extends StatelessWidget {
+  const _OfflineNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: Row(children: [
+        Icon(Icons.cloud_off_rounded, size: 15, color: _grey),
+        SizedBox(width: 8),
+        Text(
+          'No connection. Showing saved posts.',
+          style: TextStyle(color: _grey, fontSize: 12.5),
+        ),
+      ]),
+    );
+  }
+}
+
 class _HomeFeed extends StatefulWidget {
   const _HomeFeed({
     super.key,
@@ -529,6 +550,9 @@ class _HomeFeedState extends State<_HomeFeed> {
   final _refreshing = ValueNotifier<bool>(false);
   bool _armed = false;
 
+  // true while the posts on screen are a saved copy, because there is no data
+  bool _offline = false;
+
   @override
   void dispose() {
     _pull.dispose();
@@ -536,7 +560,27 @@ class _HomeFeedState extends State<_HomeFeed> {
     super.dispose();
   }
 
+  // Online: load from Supabase and save a copy on the phone.
+  // No data: show the saved copy instead.
   Future<List<Map<String, dynamic>>> _loadPosts() async {
+    try {
+      final posts = await _fetchPosts();
+      _offline = false;
+      OfflineCache.save('home_posts', posts);
+      return posts;
+    } catch (e) {
+      final saved = await OfflineCache.load('home_posts');
+      if (saved is List) {
+        _offline = true;
+        return [
+          for (final p in saved) Map<String, dynamic>.from(p as Map),
+        ];
+      }
+      rethrow;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchPosts() async {
     final rows = await _sb
         .from('posts')
         .select(
@@ -615,8 +659,20 @@ class _HomeFeedState extends State<_HomeFeed> {
         }
       }
 
+      OfflineCache.save('home_statuses', out);
       return out;
     } catch (_) {
+      final saved = await OfflineCache.load('home_statuses');
+      if (saved is List) {
+        // a status only lives 24 hours, so a saved one may have expired
+        final since = DateTime.now().subtract(const Duration(hours: 24));
+        return [
+          for (final s in saved)
+            if ((DateTime.tryParse('${(s as Map)['created_at']}') ?? since)
+                .isAfter(since))
+              Map<String, dynamic>.from(s),
+        ];
+      }
       return [];
     }
   }
@@ -626,13 +682,16 @@ class _HomeFeedState extends State<_HomeFeed> {
       final user = _sb.auth.currentUser;
       if (user == null) return null;
 
-      return await _sb
+      final me = await _sb
           .from('profiles')
           .select('avatar_url, display_name, username')
           .eq('id', user.id)
           .maybeSingle();
+      if (me != null) OfflineCache.save('home_me', me);
+      return me;
     } catch (_) {
-      return null;
+      final saved = await OfflineCache.load('home_me');
+      return saved is Map ? Map<String, dynamic>.from(saved) : null;
     }
   }
 
@@ -791,6 +850,7 @@ class _HomeFeedState extends State<_HomeFeed> {
 
         return Column(
           children: [
+            if (_offline) const _OfflineNotice(),
             for (final p in posts)
               PostCard(
                 key: ValueKey(p['id']),
