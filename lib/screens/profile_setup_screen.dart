@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'home_screen.dart';
+import 'profile_parts.dart';
 
 // Profile screen palette: pure black, white and grey only.
 const _grey = Color(0xFF8A8A8A);
@@ -38,6 +39,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   final _country = TextEditingController();
   final _search = TextEditingController();
   final _gameUid = TextEditingController();
+  final _links = List.generate(3, (_) => TextEditingController());
   final _ids = {
     'Discord': TextEditingController(),
     'PSN': TextEditingController(),
@@ -70,7 +72,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     for (final c in [_username, _display, _bio, _country, _search, _gameUid]) {
       c.dispose();
     }
-    for (final c in _ids.values) {
+    for (final c in [..._ids.values, ..._links]) {
       c.dispose();
     }
     super.dispose();
@@ -101,6 +103,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         _bannerUrl = p['banner_url']?.toString();
         _tags.addAll(List<String>.from(p['game_tags'] ?? []));
         _platforms.addAll(List<String>.from(p['platforms'] ?? []));
+        final links = List<String>.from(p['links'] ?? []);
+        for (var i = 0; i < links.length && i < 3; i++) {
+          _links[i].text = links[i];
+        }
         final ids = Map<String, dynamic>.from(p['gamer_ids'] ?? {});
         for (final e in _ids.entries) {
           e.value.text = (ids[e.key] ?? '').toString();
@@ -132,6 +138,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     if (_display.text.trim().isEmpty) return 'Add a display name';
     if (_words > 30) return 'Bio is over 30 words';
     if (_tags.length < 2) return 'Pick at least 2 game tags';
+    if (_links.any(
+        (c) => c.text.trim().isNotEmpty && linkUri(c.text) == null)) {
+      return 'One of your links is not valid';
+    }
     final u = _gameUid.text.trim();
     if (u.isNotEmpty) {
       if (_uidGame == null || !_tags.contains(_uidGame)) {
@@ -317,6 +327,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         'platforms': _platforms.toList(),
         'game_tags': _tags.toList(),
         'gamer_ids': ids,
+        'links': [
+          for (final c in _links)
+            if (linkUri(c.text) != null) linkUri(c.text).toString(),
+        ],
         'game_uid': uidText.isEmpty ? null : uidText,
         'game_uid_game': uidText.isEmpty ? null : _uidGame,
         'avatar_url': avatar,
@@ -428,9 +442,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       onTap: () => _pick(true),
       child: Stack(clipBehavior: Clip.none, children: [
         Container(
-          width: 104,
-          height: 104,
-          padding: const EdgeInsets.all(3),
+          width: 96,
+          height: 96,
+          padding: const EdgeInsets.all(2.5),
           decoration: const BoxDecoration(
             shape: BoxShape.circle,
             gradient: LinearGradient(
@@ -473,8 +487,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         body: Center(child: CircularProgressIndicator(color: Colors.white)),
       );
     }
-    const bannerH = 190.0;
     final top = MediaQuery.of(context).padding.top;
+    final bannerH = top + 140;
     final missing = _missing;
     final ready = missing == null;
 
@@ -549,34 +563,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     ),
                   ),
                 ),
-              Positioned(left: 20, top: bannerH - 48, child: _avatar()),
-              Positioned(
-                left: 20 + 104 + 14,
-                right: 20,
-                top: bannerH - 38,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _nameLine(
-                      _username.text.isEmpty ? '' : '@${_username.text}',
-                      'Username',
-                      () => _editName(
-                        _username,
-                        'Username',
-                        maxLength: 20,
-                        formatters: [FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9_.]'))],
-                      ),
-                      secondary: true,
-                    ),
-                    const SizedBox(height: 12),
-                    _nameLine(
-                      _display.text,
-                      'Display name',
-                      () => _editName(_display, 'Display name'),
-                    ),
-                  ],
-                ),
-              ),
+              Positioned(left: 19, top: bannerH - 49, child: _avatar()),
             ]),
           ),
           Padding(
@@ -584,6 +571,36 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                _nameLine(
+                  _display.text,
+                  'Display name',
+                  () => _editName(_display, 'Display name'),
+                ),
+                _nameLine(
+                  _username.text.isEmpty ? '' : '@${_username.text}',
+                  'Username',
+                  () => _editName(
+                    _username,
+                    'Username',
+                    maxLength: 20,
+                    formatters: [
+                      FilteringTextInputFormatter.allow(
+                          RegExp(r'[a-zA-Z0-9_.]'))
+                    ],
+                  ),
+                  secondary: true,
+                ),
+                _label('Game tags  ${_tags.length}/7'),
+                _field(_search, 'Search 700+ games', maxLength: 40),
+                const SizedBox(height: 12),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  if (_canRequest)
+                    _chip('Request "${_search.text.trim()}"', false,
+                        _requestGame,
+                        icon: Icons.add),
+                  for (final g in _shown)
+                    _chip(g, _tags.contains(g), () => _toggleTag(g)),
+                ]),
                 _label('Bio'),
                 TextField(
                   controller: _bio,
@@ -605,25 +622,18 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     style: TextStyle(
                         color: _words > 30 ? Colors.white : _grey,
                         fontSize: 12)),
-                _label('Platforms'),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final p in _platformList)
-                    _chip(p, _platforms.contains(p), () {
-                      setState(() {
-                        if (!_platforms.remove(p)) _platforms.add(p);
-                      });
-                    }),
-                ]),
-                _label('Looking for'),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final l in _lookingList)
-                    _chip(l, _lookingFor == l, () {
-                      setState(() => _lookingFor = _lookingFor == l ? null : l);
-                    }),
-                ]),
-                _label('Gamer IDs'),
-                for (final e in _ids.entries) ...[
-                  _field(e.value, e.key, maxLength: 40),
+                _label('Links (max 3)'),
+                for (var i = 0; i < 3; i++) ...[
+                  Row(children: [
+                    SizedBox(
+                        width: 34,
+                        child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: linkIcon(_links[i].text))),
+                    Expanded(
+                        child: _field(_links[i], 'Paste link ${i + 1}',
+                            maxLength: 200)),
+                  ]),
                   const SizedBox(height: 8),
                 ],
                 _label('Game UID'),
@@ -647,19 +657,29 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     ],
                   ),
                 ],
+                _label('Platforms'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final p in _platformList)
+                    _chip(p, _platforms.contains(p), () {
+                      setState(() {
+                        if (!_platforms.remove(p)) _platforms.add(p);
+                      });
+                    }),
+                ]),
+                _label('Looking for'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final l in _lookingList)
+                    _chip(l, _lookingFor == l, () {
+                      setState(() => _lookingFor = _lookingFor == l ? null : l);
+                    }),
+                ]),
+                _label('Gamer IDs'),
+                for (final e in _ids.entries) ...[
+                  _field(e.value, e.key, maxLength: 40),
+                  const SizedBox(height: 8),
+                ],
                 _label('Country'),
                 _field(_country, 'Country', maxLength: 40),
-                _label('Game tags  ${_tags.length}/7'),
-                _field(_search, 'Search 700+ games', maxLength: 40),
-                const SizedBox(height: 12),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  if (_canRequest)
-                    _chip('Request "${_search.text.trim()}"', false,
-                        _requestGame,
-                        icon: Icons.add),
-                  for (final g in _shown)
-                    _chip(g, _tags.contains(g), () => _toggleTag(g)),
-                ]),
                 const SizedBox(height: 32),
                 if (!ready)
                   Padding(

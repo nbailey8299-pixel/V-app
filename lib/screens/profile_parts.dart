@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 const _blue = Color(0xFF4DA3FF);
-// A duller blue for the game ID number.
-const _uidBlue = Color(0xFF6B9AD0);
+const _green = Color(0xFF3DDC84);
 
 /// Invisible characters and odd spaces. They are never shown in names.
 final invisibleChars = RegExp(
@@ -96,8 +96,42 @@ Future<bool> loadHasStatus(String uid) async {
   }
 }
 
-/// The profile picture, in a thin ring. The ring is grey, and turns white
-/// while the person has a live status (the same as on Home).
+/// A link with https:// added, or null if it is not a web link.
+Uri? linkUri(String raw) {
+  final t = raw.trim();
+  if (t.isEmpty || t.contains(' ')) return null;
+  final u = Uri.tryParse(t.contains('://') ? t : 'https://$t');
+  if (u == null || (u.scheme != 'https' && u.scheme != 'http')) return null;
+  return u.host.contains('.') ? u : null;
+}
+
+/// The icon for a link. Only the icon is shown, never text.
+Widget linkIcon(String url, {Color color = _grey}) {
+  final host = linkUri(url)?.host.toLowerCase() ?? '';
+  bool on(String d) => host == d || host.endsWith('.$d');
+  IconData? icon;
+  if (on('twitch.tv')) icon = FontAwesomeIcons.twitch;
+  if (on('youtube.com') || on('youtu.be')) icon = FontAwesomeIcons.youtube;
+  if (on('discord.gg') || on('discord.com')) icon = FontAwesomeIcons.discord;
+  if (on('tiktok.com')) icon = FontAwesomeIcons.tiktok;
+  if (on('instagram.com')) icon = FontAwesomeIcons.instagram;
+  if (on('x.com') || on('twitter.com')) icon = FontAwesomeIcons.xTwitter;
+  if (on('facebook.com')) icon = FontAwesomeIcons.facebook;
+  if (icon != null) return FaIcon(icon, size: 22, color: color);
+  if (on('kick.com')) {
+    return SizedBox(
+      width: 22,
+      child: Text('K',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+              color: color, fontSize: 22, height: 1, fontWeight: FontWeight.w900)),
+    );
+  }
+  return Icon(Icons.link, size: 24, color: color);
+}
+
+/// The profile picture in a thin ring, with no glow.
+/// The ring turns white while the person has a live status.
 class PAvatar extends StatelessWidget {
   const PAvatar({
     super.key,
@@ -112,35 +146,38 @@ class PAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const empty = ColoredBox(
+      color: _dark,
+      child: Icon(Icons.person, color: _grey, size: 34),
+    );
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.all(3),
+        padding: const EdgeInsets.all(2.5),
         decoration: BoxDecoration(
-          color: Colors.black,
           shape: BoxShape.circle,
-          border: Border.all(
-            color: live ? Colors.white : const Color(0xFF5A5A5A),
-            width: 1.5,
-          ),
+          color: live ? Colors.white : null,
+          gradient: live
+              ? null
+              : const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF54E7F0), Color(0xFF6B8CFF), Color(0xFFB45BFF)],
+                ),
         ),
-        child: ClipOval(
-          child: SizedBox(
-            width: 64,
-            height: 64,
-            child: url.isEmpty
-                ? const ColoredBox(
-                    color: _dark,
-                    child: Icon(Icons.person, color: _grey, size: 34),
-                  )
-                : Image.network(
-                    url,
-                    fit: BoxFit.cover,
-                    errorBuilder: (c, e, s) => const ColoredBox(
-                      color: _dark,
-                      child: Icon(Icons.person, color: _grey, size: 34),
-                    ),
-                  ),
+        child: Container(
+          padding: const EdgeInsets.all(3),
+          decoration: const BoxDecoration(
+              color: Colors.black, shape: BoxShape.circle),
+          child: ClipOval(
+            child: SizedBox(
+              width: 85,
+              height: 85,
+              child: url.isEmpty
+                  ? empty
+                  : Image.network(url,
+                      fit: BoxFit.cover, errorBuilder: (c, e, s) => empty),
+            ),
           ),
         ),
       ),
@@ -156,14 +193,17 @@ class PChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
       decoration: BoxDecoration(
-        color: _dark,
+        color: const Color(0xFF0C1116),
         borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFF2C3A47)),
       ),
-      child: Text(label,
+      child: Text(label.toUpperCase(),
           style: const TextStyle(
-              color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500)),
+              color: Color(0xFFE0E0E0),
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500)),
     );
   }
 }
@@ -200,20 +240,20 @@ class PUidLine extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                   children: [
-                    // the game name in grey, the ID number in a duller blue
+                    // the game name and the ID number
                     TextSpan(
-                      text: '${shortGame(game)}: ',
+                      text: '${shortGame(game)} UID: ',
                       style: const TextStyle(color: _grey),
                     ),
                     TextSpan(
                       text: uid,
-                      style: const TextStyle(color: _uidBlue),
+                      style: const TextStyle(color: _grey),
                     ),
                   ],
                 ),
               ),
               const SizedBox(width: 6),
-              const Icon(Icons.copy_rounded, size: 16, color: _uidBlue),
+              const Icon(Icons.copy_rounded, size: 16, color: _grey),
             ]),
           ),
         ),
@@ -344,15 +384,25 @@ class _PConnectButtonState extends State<PConnectButton> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
           decoration: BoxDecoration(
-            color: const Color(0xFF1C1C1C),
+            color: label == 'Connected'
+                ? const Color(0xFF0F2A1C)
+                : const Color(0xFF1C1C1C),
             borderRadius: BorderRadius.circular(18),
             // soft blue outline on the actions, none once it is just a status
             border:
-                blue ? Border.all(color: _blue.withAlpha(120), width: 1.2) : null,
+                blue
+                    ? Border.all(color: _blue.withAlpha(120), width: 1.2)
+                    : label == 'Connected'
+                        ? Border.all(color: _green.withAlpha(120))
+                        : null,
           ),
           child: Text(label,
               style: TextStyle(
-                  color: blue ? Colors.white : _grey,
+                  color: blue
+                      ? Colors.white
+                      : label == 'Connected'
+                          ? _green
+                          : _grey,
                   fontSize: 14,
                   fontWeight: FontWeight.w500)),
         ),
