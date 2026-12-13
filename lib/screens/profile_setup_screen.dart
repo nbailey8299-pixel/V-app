@@ -219,6 +219,79 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     }
   }
 
+  // Small pencil beside the displayed name opens a focused editor.
+  Future<void> _editName(TextEditingController controller, String title,
+      {int maxLength = 30, List<TextInputFormatter>? formatters}) async {
+    final draft = TextEditingController(text: controller.text);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF171717),
+        title: Text(title, style: const TextStyle(color: Colors.white)),
+        content: TextField(
+          controller: draft,
+          autofocus: true,
+          maxLength: maxLength,
+          inputFormatters: formatters,
+          cursorColor: Colors.white,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            counterStyle: TextStyle(color: _grey),
+            enabledBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: _line),
+            ),
+            focusedBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: Colors.white),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel', style: TextStyle(color: _grey)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Save', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (saved == true && mounted) {
+      controller.text = draft.text.trim();
+      setState(() {});
+    }
+    draft.dispose();
+  }
+
+  Widget _nameLine(String value, String placeholder, VoidCallback onEdit,
+      {bool secondary = false}) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            value.isEmpty ? placeholder : value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: value.isEmpty ? _grey : Colors.white,
+              fontSize: secondary ? 16 : 18,
+              fontWeight: secondary ? FontWeight.w400 : FontWeight.w500,
+            ),
+          ),
+        ),
+        GestureDetector(
+          onTap: onEdit,
+          behavior: HitTestBehavior.opaque,
+          child: const Padding(
+            padding: EdgeInsets.all(5),
+            child: Icon(Icons.edit_outlined, size: 14, color: _grey),
+          ),
+        ),
+      ],
+    );
+  }
+
   // ---- save ----
   Future<void> _save() async {
     setState(() => _saving = true);
@@ -355,14 +428,25 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       onTap: () => _pick(true),
       child: Stack(clipBehavior: Clip.none, children: [
         Container(
-          width: 96,
-          height: 96,
-          decoration: BoxDecoration(
+          width: 104,
+          height: 104,
+          padding: const EdgeInsets.all(3),
+          decoration: const BoxDecoration(
             shape: BoxShape.circle,
-            color: const Color(0xFF2A2A2A),
-            border: Border.all(color: Colors.black, width: 4),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF54E7F0), Color(0xFF6B8CFF), Color(0xFFB45BFF)],
+            ),
           ),
-          child: ClipOval(child: Center(child: img)),
+          child: Container(
+            padding: const EdgeInsets.all(3),
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.black,
+            ),
+            child: ClipOval(child: Center(child: img)),
+          ),
         ),
         Positioned(
           right: 0,
@@ -467,22 +551,31 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 ),
               Positioned(left: 20, top: bannerH - 48, child: _avatar()),
               Positioned(
-                left: 20 + 96 + 14,
+                left: 20 + 104 + 14,
                 right: 20,
-                top: bannerH - 48,
-                child: Column(children: [
-                  _field(
-                    _username,
-                    'Username',
-                    maxLength: 20,
-                    formatters: [
-                      FilteringTextInputFormatter.allow(
-                          RegExp(r'[a-zA-Z0-9_.]')),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  _field(_display, 'Display name', maxLength: 30),
-                ]),
+                top: bannerH - 38,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _nameLine(
+                      _username.text.isEmpty ? '' : '@${_username.text}',
+                      'Username',
+                      () => _editName(
+                        _username,
+                        'Username',
+                        maxLength: 20,
+                        formatters: [FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9_.]'))],
+                      ),
+                      secondary: true,
+                    ),
+                    const SizedBox(height: 12),
+                    _nameLine(
+                      _display.text,
+                      'Display name',
+                      () => _editName(_display, 'Display name'),
+                    ),
+                  ],
+                ),
               ),
             ]),
           ),
