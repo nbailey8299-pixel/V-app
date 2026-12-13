@@ -733,29 +733,36 @@ class _HomeFeedState extends State<_HomeFeed> {
   Widget build(BuildContext context) {
     return SafeArea(
       bottom: false,
-      child: NotificationListener<ScrollNotification>(
-        onNotification: _onScroll,
-        child: ListView(
-          padding: EdgeInsets.zero,
-          physics: const BouncingScrollPhysics(
-            parent: AlwaysScrollableScrollPhysics(),
-          ),
-          children: [
-            _header(),
-            const SizedBox(height: 14),
-            FutureBuilder<Map<String, dynamic>?>(
-              future: _me,
-              builder: (context, snap) => StatusRow(
-                statuses: _statuses,
-                myAvatarUrl: snap.data?['avatar_url']?.toString(),
-                onChanged: _reload,
+      child: Column(
+        children: [
+          // fixed top bar: stays in place while the feed scrolls
+          _header(),
+          Expanded(
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _onScroll,
+              child: ListView(
+                padding: EdgeInsets.zero,
+                physics: const BouncingScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                ),
+                children: [
+                  const SizedBox(height: 14),
+                  FutureBuilder<Map<String, dynamic>?>(
+                    future: _me,
+                    builder: (context, snap) => StatusRow(
+                      statuses: _statuses,
+                      myAvatarUrl: snap.data?['avatar_url']?.toString(),
+                      onChanged: _reload,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _postList(),
+                  const SizedBox(height: 30),
+                ],
               ),
             ),
-            const SizedBox(height: 16),
-            _postList(),
-            const SizedBox(height: 30),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
