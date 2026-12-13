@@ -423,7 +423,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  /// The posts look exactly like they do on Home.
+  /// Photo posts carry the name inside the picture.
   Widget _body() {
     return FutureBuilder<List<Map<String, dynamic>>>(
       future: _posts,
@@ -460,7 +460,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
         }
         return Column(children: [
           for (final p in posts)
-            PostCard(
+            if ((p['image_urls'] as List? ?? const []).isNotEmpty)
+              ProfilePhotoPost(
+                key: ValueKey(p['id']),
+                post: p,
+                mine: p['author_id'] == _me,
+                onChanged: _reload,
+              )
+            else
+              PostCard(
               key: ValueKey(p['id']),
               post: p,
               mine: p['author_id'] == _me,

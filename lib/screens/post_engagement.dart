@@ -28,6 +28,7 @@ class PostEngagement extends StatefulWidget {
     this.initialLiked,
     this.initialLikes,
     this.initialComments,
+    this.overlayHeader,
   });
 
   final String postId;
@@ -40,6 +41,9 @@ class PostEngagement extends StatefulWidget {
   final bool? initialLiked;
   final int? initialLikes;
   final int? initialComments;
+
+  /// Shown inside the picture, above the like and comment numbers.
+  final Widget? overlayHeader;
 
   @override
   State<PostEngagement> createState() => _PostEngagementState();
@@ -286,14 +290,24 @@ class _PostEngagementState extends State<PostEngagement> {
               colors: [Color(0x00000000), Color(0x99000000)],
             ),
           ),
-          child: Text(
-            '$likes  •  $comments',
-            style: const TextStyle(
-              color: Color(0xE6FFFFFF),
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              shadows: [Shadow(blurRadius: 6, color: Colors.black54)],
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (widget.overlayHeader != null) ...[
+                widget.overlayHeader!,
+                const SizedBox(height: 4),
+              ],
+              Text(
+                '$likes  •  $comments',
+                style: const TextStyle(
+                  color: Color(0xE6FFFFFF),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  shadows: [Shadow(blurRadius: 6, color: Colors.black54)],
+                ),
+              ),
+            ],
           ),
         ),
       ),

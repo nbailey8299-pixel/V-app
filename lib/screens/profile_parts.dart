@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'home_widgets.dart';
+import 'post_engagement.dart';
+
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 const _blue = Color(0xFF4DA3FF);
@@ -407,6 +410,152 @@ class _PConnectButtonState extends State<PConnectButton> {
                   fontWeight: FontWeight.w500)),
         ),
       ),
+    );
+  }
+}
+
+/// A photo post on the profile: the name sits inside the picture.
+/// Long press the picture to delete or report.
+class ProfilePhotoPost extends StatelessWidget {
+  const ProfilePhotoPost({
+    super.key,
+    required this.post,
+    required this.mine,
+    required this.onChanged,
+  });
+
+  final Map<String, dynamic> post;
+  final bool mine;
+  final Future<void> Function() onChanged;
+
+  String get _ago {
+    final t = DateTime.tryParse('${post['created_at']}');
+    if (t == null) return '';
+    final d = DateTime.now().difference(t);
+    if (d.inMinutes < 1) return 'now';
+    if (d.inHours < 1) return '${d.inMinutes}m ago';
+    if (d.inDays < 1) return '${d.inHours}h ago';
+    return '${d.inDays}d ago';
+  }
+
+  Future<void> _menu(BuildContext context) async {
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      builder: (sheet) => SafeArea(
+        child: ListTile(
+          leading: Icon(mine ? Icons.delete_outline : Icons.flag_outlined,
+              color: Colors.white),
+          title: Text(mine ? 'Delete post' : 'Report',
+              style: const TextStyle(color: Colors.white)),
+          onTap: () => Navigator.of(sheet).pop(true),
+        ),
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    if (!mine) {
+      vToast(context, 'Reporting is coming soon');
+      return;
+    }
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        backgroundColor: const Color(0xFF111111),
+        title: const Text('Delete this post?',
+            style: TextStyle(color: Colors.white)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(d).pop(false),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.of(d).pop(true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (sure != true) return;
+    try {
+      await Supabase.instance.client
+          .from('posts')
+          .delete()
+          .eq('id', post['id']);
+      await onChanged();
+    } catch (_) {
+      if (context.mounted) vToast(context, 'Could not delete the post.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profile = post['profiles'] as Map?;
+    final name =
+        (profile?['display_name'] ?? profile?['username'] ?? 'V user')
+            .toString();
+    final body = (post['body'] ?? '').toString();
+    final urls = List<String>.from(post['image_urls'] ?? const []);
+
+    // same photo layout as Home
+    Widget media(TileWrap wrap) {
+      Widget img(int i, [double ratio = 4 / 5]) => wrap(
+            i,
+            AspectRatio(
+              aspectRatio: ratio,
+              child: Image.network(urls[i],
+                  fit: BoxFit.cover,
+                  errorBuilder: (c, e, s) => const ColoredBox(color: _dark)),
+            ),
+          );
+      Widget pair(int a, int b) => Row(children: [
+            Expanded(child: img(a)),
+            const SizedBox(width: 2),
+            Expanded(child: img(b)),
+          ]);
+      if (urls.length == 1) return img(0);
+      if (urls.length == 2) return pair(0, 1);
+      return Column(children: [
+        urls.length == 3 ? img(0, 1.6) : pair(0, 1),
+        const SizedBox(height: 2),
+        urls.length == 3 ? pair(1, 2) : pair(2, 3),
+      ]);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (body.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: Text(body,
+                style: const TextStyle(
+                    color: Colors.white, fontSize: 15, height: 1.35)),
+          ),
+        PostEngagement(
+          postId: post['id'].toString(),
+          urls: urls,
+          initialLiked: post['liked'] as bool?,
+          initialLikes: (post['like_count'] as num?)?.toInt(),
+          initialComments: (post['comment_count'] as num?)?.toInt(),
+          overlayHeader: Row(children: [
+            VAvatar(url: profile?['avatar_url']?.toString(), size: 16),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(name,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600)),
+            ),
+            Text('  •  $_ago',
+                style:
+                    const TextStyle(color: Color(0xCCFFFFFF), fontSize: 11)),
+          ]),
+          mediaBuilder: (wrap) => GestureDetector(
+            onLongPress: () => _menu(context),
+            child: media(wrap),
+          ),
+        ),
+      ]),
     );
   }
 }
