@@ -36,6 +36,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   late Future<Map<String, dynamic>?> _profile = _loadProfile();
   late Future<List<Map<String, dynamic>>> _posts = loadProfilePosts(_uid);
   late Future<bool> _hasStatus = loadHasStatus(_uid);
+  late Future<List<Map<String, dynamic>>> _reposts = loadReposts(_uid);
 
   int _tab = 0; // 0 = posts, 1 = reposts
 
@@ -55,6 +56,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _profile = _loadProfile();
       _posts = loadProfilePosts(_uid);
       _hasStatus = loadHasStatus(_uid);
+      _reposts = loadReposts(_uid);
     });
     try {
       await _posts;
@@ -202,15 +204,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             _tabs(),
             if (_tab == 0)
-              _body()
+              _body(_posts, 'No posts yet.')
             else
-              const Padding(
-                padding: EdgeInsets.all(40),
-                child: Center(
-                  child:
-                      Text('No reposts yet.', style: TextStyle(color: _grey)),
-                ),
-              ),
+              _body(_reposts, 'No reposts yet.'),
             const SizedBox(height: 30),
           ],
         ),
@@ -424,9 +420,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   /// Photo posts carry the name inside the picture.
-  Widget _body() {
+  Widget _body(Future<List<Map<String, dynamic>>> list, String empty) {
     return FutureBuilder<List<Map<String, dynamic>>>(
-      future: _posts,
+      future: list,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
           return const Padding(
@@ -451,10 +447,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
         }
         final posts = snap.data ?? [];
         if (posts.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.all(40),
+          return Padding(
+            padding: const EdgeInsets.all(40),
             child: Center(
-              child: Text('No posts yet.', style: TextStyle(color: _grey)),
+              child: Text(empty, style: const TextStyle(color: _grey)),
             ),
           );
         }

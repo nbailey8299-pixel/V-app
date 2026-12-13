@@ -42,9 +42,34 @@ Future<List<Map<String, dynamic>>> loadProfilePosts(String uid) async {
       .order('created_at', ascending: false)
       .limit(30);
 
-  final posts = [
+  return _withExtras([
     for (final r in rows) Map<String, dynamic>.from(r as Map),
-  ];
+  ]);
+}
+
+/// The posts this person reposted, newest repost first.
+Future<List<Map<String, dynamic>>> loadReposts(String uid) async {
+  final rows = await Supabase.instance.client
+      .from('reposts')
+      .select(
+        'posts!post_id(id, author_id, body, image_urls, image_ratios, '
+        'created_at, '
+        'profiles!author_id(username, display_name, avatar_url, is_verified))',
+      )
+      .eq('user_id', uid)
+      .order('created_at', ascending: false)
+      .limit(30);
+
+  return _withExtras([
+    for (final r in rows)
+      if (r['posts'] != null) Map<String, dynamic>.from(r['posts'] as Map),
+  ]);
+}
+
+/// Adds like and comment counts, and whether I liked each post.
+Future<List<Map<String, dynamic>>> _withExtras(
+    List<Map<String, dynamic>> posts) async {
+  final sb = Supabase.instance.client;
   if (posts.isEmpty) return posts;
 
   final ids = [for (final p in posts) p['id'].toString()];

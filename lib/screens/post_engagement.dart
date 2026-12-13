@@ -215,27 +215,69 @@ class _PostEngagementState extends State<PostEngagement> {
     if (mounted) _loadCounts();
   }
 
-  void _share() {
+  Future<void> _share() async {
+    final uid = _sb.auth.currentUser?.id;
+    var reposted = false;
+    try {
+      if (uid != null) {
+        final r = await _sb
+            .from('reposts')
+            .select('post_id')
+            .eq('post_id', widget.postId)
+            .eq('user_id', uid)
+            .maybeSingle();
+        reposted = r != null;
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    void soon(String what) => _toast('$what is coming soon');
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF111111),
       builder: (sheet) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _shareTile(sheet, Icons.sync, 'Repost'),
-          _shareTile(sheet, Icons.send_outlined, 'Send to a friend'),
-          _shareTile(sheet, Icons.link, 'Copy link'),
+          _shareTile(sheet, Icons.sync, reposted ? 'Undo repost' : 'Repost',
+              () => _setReposted(!reposted)),
+          _shareTile(sheet, Icons.send_outlined, 'Send to a friend',
+              () => soon('Send to a friend')),
+          _shareTile(sheet, Icons.link, 'Copy link', () => soon('Copy link')),
         ]),
       ),
     );
   }
 
-  Widget _shareTile(BuildContext sheet, IconData icon, String label) {
+  Future<void> _setReposted(bool want) async {
+    final uid = _sb.auth.currentUser?.id;
+    if (uid == null) {
+      _toast('Sign in to repost.');
+      return;
+    }
+    try {
+      if (want) {
+        await _sb
+            .from('reposts')
+            .insert({'post_id': widget.postId, 'user_id': uid});
+      } else {
+        await _sb
+            .from('reposts')
+            .delete()
+            .eq('post_id', widget.postId)
+            .eq('user_id', uid);
+      }
+      if (mounted) _toast(want ? 'Reposted' : 'Repost removed');
+    } catch (_) {
+      if (mounted) _toast('Could not update your repost.');
+    }
+  }
+
+  Widget _shareTile(
+      BuildContext sheet, IconData icon, String label, VoidCallback onTap) {
     return ListTile(
       leading: Icon(icon, color: Colors.white),
       title: Text(label, style: const TextStyle(color: Colors.white)),
       onTap: () {
         Navigator.of(sheet).pop();
-        _toast('$label is coming soon');
+        onTap();
       },
     );
   }
