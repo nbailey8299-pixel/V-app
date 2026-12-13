@@ -278,7 +278,7 @@ class StatusRow extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// One post: header, text, photos (each keeps its own shape), action row
+// One post: header, text, photos, action row
 // ---------------------------------------------------------------------------
 String _timeAgo(String iso) {
   final t = DateTime.tryParse(iso)?.toLocal();
@@ -498,10 +498,8 @@ class PostCard extends StatelessWidget {
   }
 }
 
-/// Edge to edge, no frame. Every photo is cropped to the same shape,
-/// 4:5 (a little taller than wide), so the feed always looks even.
-/// One photo = one 4:5 picture. Two to four photos share a block of the
-/// same overall size.
+/// Edge to edge, no frame. A single photo is full width, with one of four
+/// heights. Two to four photos share a block of the same overall size.
 class _PostMedia extends StatelessWidget {
   const _PostMedia({required this.urls, required this.wrap});
 
@@ -509,6 +507,14 @@ class _PostMedia extends StatelessWidget {
   final TileWrap wrap;
 
   static const double _ratio = 4 / 5;
+
+  // Heights for one photo (width / height). A bigger number is shorter.
+  static const _heights = [
+    4 / 5, // big (the old size)
+    4 / 3, // a bit more than half
+    16 / 9, // a bit less than half
+    16 / 5, // a quarter
+  ];
 
   Widget _img(int i, double ratio) =>
       wrap(i, AspectRatio(aspectRatio: ratio, child: _NetImg(urls[i])));
@@ -527,7 +533,9 @@ class _PostMedia extends StatelessWidget {
 
     switch (urls.length) {
       case 1:
-        return _img(0, _ratio);
+        // picked from the photo link, so a post keeps its size on refresh
+        final sum = urls[0].codeUnits.fold<int>(0, (a, b) => a + b);
+        return _img(0, _heights[sum % _heights.length]);
       case 2:
         return _row(0, 1);
       case 3:

@@ -137,7 +137,7 @@ Uri? linkUri(String raw) {
 Widget linkIcon(String url, {Color color = _grey}) {
   final host = linkUri(url)?.host.toLowerCase() ?? '';
   bool on(String d) => host == d || host.endsWith('.$d');
-  IconData? icon;
+  FaIconData? icon;
   if (on('twitch.tv')) icon = FontAwesomeIcons.twitch;
   if (on('youtube.com') || on('youtu.be')) icon = FontAwesomeIcons.youtube;
   if (on('discord.gg') || on('discord.com')) icon = FontAwesomeIcons.discord;
