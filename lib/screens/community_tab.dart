@@ -67,8 +67,15 @@ class _CommunityTabState extends State<CommunityTab> {
             list.where((c) => !ids.contains(c['id'].toString())).toList();
         _loading = false;
       });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Could not load communities: $e'),
+          backgroundColor: const Color(0xFF1A1A1A),
+          duration: const Duration(seconds: 10),
+        ));
+      }
     }
   }
 

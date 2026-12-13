@@ -124,9 +124,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
         _role = me['role'].toString();
         _ready = true;
       });
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
-        _toast('Could not open community.');
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Could not open community: $e'),
+          backgroundColor: const Color(0xFF1A1A1A),
+          duration: const Duration(seconds: 10),
+        ));
         Navigator.of(context).pop();
       }
     }

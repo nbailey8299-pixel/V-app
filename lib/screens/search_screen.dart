@@ -8,6 +8,10 @@ import 'profile_screen.dart';
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 
+// Suggestions (accounts, games, trending) stay hidden. Flip to true to bring
+// them back when the search bar is tapped.
+const _showSuggestions = false;
+
 class _Game {
   _Game(this.name, this.players);
   final String name;
@@ -377,7 +381,7 @@ class _SearchScreenState extends State<SearchScreen> {
     }
 
     // search bar not focused: keep the screen clean
-    if (!_focus.hasFocus) return [];
+    if (!_showSuggestions || !_focus.hasFocus) return [];
 
     // focused with empty search bar: discover
     if (_homeLoading) return [_spinner()];
