@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../widgets/v_icons.dart';
 import 'comments_sheet.dart';
 import 'photo_viewer_screen.dart';
+import 'profile_screen.dart';
 
 /// Wraps one photo tile so it reacts to tap and double tap.
 typedef TileWrap = Widget Function(int index, Widget tile);
@@ -239,11 +240,89 @@ class _PostEngagementState extends State<PostEngagement> {
           _shareTile(sheet, Icons.sync, reposted ? 'Undo repost' : 'Repost',
               () => _setReposted(!reposted)),
           _shareTile(sheet, Icons.send_outlined, 'Send to a friend',
-              () => soon('Send to a friend')),
+              _sendToFriend),
           _shareTile(sheet, Icons.link, 'Copy link', () => soon('Copy link')),
         ]),
       ),
     );
+  }
+
+  Future<List<Map<String, dynamic>>> _friends() async {
+    final me = _sb.auth.currentUser!.id;
+    final rows = await _sb
+        .from('connections')
+        .select('requester, addressee')
+        .eq('status', 'accepted')
+        .or('requester.eq.$me,addressee.eq.$me');
+    final ids = [
+      for (final r in rows)
+        (r['requester'] == me ? r['addressee'] : r['requester']).toString(),
+    ];
+    if (ids.isEmpty) return [];
+    final people = await _sb
+        .from('profiles')
+        .select('id, username, display_name, avatar_url')
+        .inFilter('id', ids);
+    return List<Map<String, dynamic>>.from(people);
+  }
+
+  Future<void> _sendToFriend() async {
+    final friends = _friends();
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      builder: (sheet) => SafeArea(
+        child: FutureBuilder<List<Map<String, dynamic>>>(
+          future: friends,
+          builder: (context, snap) {
+            final people = snap.data;
+            if (people == null || people.isEmpty) {
+              return SizedBox(
+                height: 160,
+                child: Center(
+                  child: Text(
+                    snap.hasError
+                        ? 'Could not load your connections.'
+                        : people == null
+                            ? 'Loading...'
+                            : 'No connections yet.',
+                    style: const TextStyle(color: Color(0xFF8A8A8A)),
+                  ),
+                ),
+              );
+            }
+            return ListView(shrinkWrap: true, children: [
+              for (final p in people)
+                ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: const Color(0xFF1C1C1C),
+                    backgroundImage:
+                        (p['avatar_url'] ?? '').toString().isEmpty
+                            ? null
+                            : NetworkImage(p['avatar_url'].toString()),
+                  ),
+                  title: Text(
+                      '${p['display_name'] ?? p['username'] ?? 'V user'}',
+                      style: const TextStyle(color: Colors.white)),
+                  onTap: () => Navigator.of(sheet).pop(p['id'].toString()),
+                ),
+            ]);
+          },
+        ),
+      ),
+    );
+    if (picked == null) return;
+    try {
+      final cid = await _sb.rpc('start_chat', params: {'other': picked});
+      await _sb.from('messages').insert({
+        'conversation_id': cid.toString(),
+        'sender_id': _sb.auth.currentUser!.id,
+        'body': 'Shared a post\nvpost:${widget.postId}',
+      });
+      if (mounted) _toast('Sent');
+    } catch (_) {
+      if (mounted) _toast('Could not send the post.');
+    }
   }
 
   Future<void> _setReposted(bool want) async {
@@ -494,6 +573,81 @@ class _HeartBurstState extends State<_HeartBurst>
                 ),
               ),
             ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// The post id inside a shared-post message, or null for a normal message.
+String? sharedPostId(String body) =>
+    RegExp(r'^Shared a post\nvpost:(\S+)$').firstMatch(body)?.group(1);
+
+/// A shared post, shown inside a chat bubble.
+class SharedPost extends StatefulWidget {
+  const SharedPost({super.key, required this.postId, required this.color});
+
+  final String postId;
+  final Color color;
+
+  @override
+  State<SharedPost> createState() => _SharedPostState();
+}
+
+class _SharedPostState extends State<SharedPost> {
+  late final Future<Map<String, dynamic>?> _post = Supabase.instance.client
+      .from('posts')
+      .select(
+          'author_id, body, image_urls, profiles!author_id(username, display_name)')
+      .eq('id', widget.postId)
+      .maybeSingle();
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextStyle(color: widget.color, fontSize: 14);
+    return SizedBox(
+      width: 220,
+      child: FutureBuilder<Map<String, dynamic>?>(
+        future: _post,
+        builder: (context, snap) {
+          final p = snap.data;
+          if (p == null) {
+            return Text(
+                snap.connectionState == ConnectionState.done
+                    ? 'Post not available'
+                    : 'Loading post...',
+                style: style);
+          }
+          final a = p['profiles'] as Map?;
+          final urls = List<String>.from(p['image_urls'] ?? const []);
+          final body = (p['body'] ?? '').toString();
+          return GestureDetector(
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) =>
+                  ProfileScreen(userId: p['author_id'].toString()),
+            )),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${a?['display_name'] ?? a?['username'] ?? 'V user'}',
+                  style: style.copyWith(fontWeight: FontWeight.w700)),
+              if (body.isNotEmpty)
+                Text(body,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: style),
+              if (urls.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                GestureDetector(
+                  onTap: () => openPhotoViewer(context, urls, index: 0),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.network(urls.first,
+                        width: 220, height: 220, fit: BoxFit.cover),
+                  ),
+                ),
+              ],
+            ]),
           );
         },
       ),

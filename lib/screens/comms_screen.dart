@@ -723,7 +723,8 @@ class _CommsScreenState extends State<CommsScreen> {
     if (r['last_deleted'] == true) return 'Message deleted';
 
     final b = (r['last_body'] ?? '').toString().replaceAll('\n', ' ');
-    return r['last_sender'] == _me ? 'You: $b' : b;
+    final text = b.startsWith('Shared a post vpost:') ? 'Shared a post' : b;
+    return r['last_sender'] == _me ? 'You: $text' : text;
   }
 
   Widget _row(Map<String, dynamic> r) {

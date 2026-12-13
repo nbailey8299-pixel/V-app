@@ -7,6 +7,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'profile_screen.dart';
 
+import 'post_engagement.dart';
+
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 const _bubble = Color(0xFF1A1A1A);
@@ -581,7 +583,12 @@ class _ChatScreenState extends State<ChatScreen> {
             children: [
               Align(
                 alignment: Alignment.centerLeft,
-                child: Text(
+                child: !deleted &&
+                        sharedPostId((m['body'] ?? '').toString()) != null
+                    ? SharedPost(
+                        postId: sharedPostId((m['body'] ?? '').toString())!,
+                        color: fg)
+                    : Text(
                   deleted
                       ? 'This message was deleted'
                       : (m['body'] ?? '').toString(),
