@@ -13,7 +13,9 @@ typedef TileWrap = Widget Function(int index, Widget tile);
 const _red = Color(0xFFFF3B4F);
 
 /// The photos of a post plus the row under them:
-/// heart (with count), comment bubble (with count) and share.
+/// heart, comment bubble and share (no numbers on the icons).
+/// The like and comment numbers sit inside the picture, bottom left.
+/// Text-only posts show no numbers at all.
 /// - tap a photo: it opens full screen
 /// - double tap a photo: likes the post, and a heart pops up right where
 ///   you tapped, tilted a little
@@ -249,23 +251,51 @@ class _PostEngagementState extends State<PostEngagement> {
     return '$n';
   }
 
-  Widget _stat(Widget icon, int count, VoidCallback onTap) {
+  /// An icon button with no number next to it.
+  Widget _action(Widget icon, VoidCallback onTap) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(
-          horizontal: 5,
-          vertical: 9,
+          horizontal: 4,
+          vertical: 10,
         ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          icon,
-          const SizedBox(width: 7),
-          Text(
-            _fmt(count),
-            style: const TextStyle(color: Colors.white, fontSize: 15),
+        child: icon,
+      ),
+    );
+  }
+
+  /// "3.2K Likes • 412 Comments", shown inside the picture, bottom left.
+  Widget _countsOverlay() {
+    final likes = '${_fmt(_likes)} ${_likes == 1 ? 'Like' : 'Likes'}';
+    final comments =
+        '${_fmt(_comments)} ${_comments == 1 ? 'Comment' : 'Comments'}';
+
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: IgnorePointer(
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(16, 28, 16, 10),
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0x00000000), Color(0x99000000)],
+            ),
           ),
-        ]),
+          child: Text(
+            '$likes  •  $comments',
+            style: const TextStyle(
+              color: Color(0xE6FFFFFF),
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              shadows: [Shadow(blurRadius: 6, color: Colors.black54)],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -292,6 +322,7 @@ class _PostEngagementState extends State<PostEngagement> {
           key: _mediaKey,
           children: [
             widget.mediaBuilder(_wrap),
+            _countsOverlay(),
             for (final b in _bursts)
               Positioned(
                 key: ValueKey(b.id),
@@ -309,14 +340,12 @@ class _PostEngagementState extends State<PostEngagement> {
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
         child: Row(children: [
-          _stat(_heart(), _likes, () => _setLiked(!_liked)),
-          // Like and Comment sit close together (the buttons already have
-          // a little space around them).
+          _action(_heart(), () => _setLiked(!_liked)),
+          // Like and Comment sit close together.
           const SizedBox(width: 0),
-          _stat(
-            // smaller now (was 27) so it matches the heart
+          _action(
+            // smaller than the heart's box so it matches it
             const VBubbleIcon(size: 24),
-            _comments,
             _openComments,
           ),
           const Spacer(),
