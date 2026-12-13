@@ -4,6 +4,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 const _blue = Color(0xFF4DA3FF);
+// A duller blue for the game ID number.
+const _uidBlue = Color(0xFF6B9AD0);
 
 /// Invisible characters and odd spaces. They are never shown in names.
 final invisibleChars = RegExp(
@@ -191,14 +193,27 @@ class PUidLine extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text('${shortGame(game)}: $uid',
+              Text.rich(
+                TextSpan(
                   style: const TextStyle(
-                    color: _blue,
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
-                  )),
+                  ),
+                  children: [
+                    // the game name in grey, the ID number in a duller blue
+                    TextSpan(
+                      text: '${shortGame(game)}: ',
+                      style: const TextStyle(color: _grey),
+                    ),
+                    TextSpan(
+                      text: uid,
+                      style: const TextStyle(color: _uidBlue),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(width: 6),
-              const Icon(Icons.copy_rounded, size: 16, color: _blue),
+              const Icon(Icons.copy_rounded, size: 16, color: _uidBlue),
             ]),
           ),
         ),
