@@ -4,7 +4,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 const _blue = Color(0xFF4DA3FF);
-const _green = Color(0xFF2EE66B);
 
 /// Invisible characters and odd spaces. They are never shown in names.
 final invisibleChars = RegExp(
@@ -95,7 +94,8 @@ Future<bool> loadHasStatus(String uid) async {
   }
 }
 
-/// The profile picture. A soft green glow means a live status.
+/// The profile picture, in a thin ring. The ring is grey, and turns white
+/// while the person has a live status (the same as on Home).
 class PAvatar extends StatelessWidget {
   const PAvatar({
     super.key,
@@ -117,32 +117,26 @@ class PAvatar extends StatelessWidget {
         decoration: BoxDecoration(
           color: Colors.black,
           shape: BoxShape.circle,
-          border: live ? Border.all(color: _green, width: 2.5) : null,
-          boxShadow: live
-              ? [
-                  BoxShadow(
-                    color: _green.withAlpha(110),
-                    blurRadius: 16,
-                    spreadRadius: 1,
-                  ),
-                ]
-              : null,
+          border: Border.all(
+            color: live ? Colors.white : const Color(0xFF5A5A5A),
+            width: 1.5,
+          ),
         ),
         child: ClipOval(
           child: SizedBox(
-            width: 84,
-            height: 84,
+            width: 64,
+            height: 64,
             child: url.isEmpty
                 ? const ColoredBox(
                     color: _dark,
-                    child: Icon(Icons.person, color: _grey, size: 44),
+                    child: Icon(Icons.person, color: _grey, size: 34),
                   )
                 : Image.network(
                     url,
                     fit: BoxFit.cover,
                     errorBuilder: (c, e, s) => const ColoredBox(
                       color: _dark,
-                      child: Icon(Icons.person, color: _grey, size: 44),
+                      child: Icon(Icons.person, color: _grey, size: 34),
                     ),
                   ),
           ),
@@ -333,10 +327,10 @@ class _PConnectButtonState extends State<PConnectButton> {
       child: GestureDetector(
         onTap: _tap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
           decoration: BoxDecoration(
             color: const Color(0xFF1C1C1C),
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(18),
             // soft blue outline on the actions, none once it is just a status
             border:
                 blue ? Border.all(color: _blue.withAlpha(120), width: 1.2) : null,
@@ -344,7 +338,7 @@ class _PConnectButtonState extends State<PConnectButton> {
           child: Text(label,
               style: TextStyle(
                   color: blue ? Colors.white : _grey,
-                  fontSize: 16,
+                  fontSize: 14,
                   fontWeight: FontWeight.w500)),
         ),
       ),

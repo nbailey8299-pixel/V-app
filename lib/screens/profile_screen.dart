@@ -283,11 +283,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(
-            width: 96,
+            width: 80,
             height: 56,
             child: Stack(clipBehavior: Clip.none, children: [
               Positioned(
-                top: -44,
+                top: -34,
                 left: 0,
                 child: FutureBuilder<bool>(
                   future: _hasStatus,
@@ -313,17 +313,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 24,
+                              fontSize: 20,
                               fontWeight: FontWeight.w700)),
                     ),
                     if (verified) ...[
                       const SizedBox(width: 6),
-                      const Icon(Icons.verified, size: 19, color: Colors.white),
+                      const Icon(Icons.verified, size: 17, color: Colors.white),
                     ],
                   ]),
                   if (username.isNotEmpty)
                     Text('@$username',
-                        style: const TextStyle(color: _grey, fontSize: 16)),
+                        style: const TextStyle(color: _grey, fontSize: 14)),
                 ],
               ),
             ),
@@ -343,7 +343,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (tags.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-          child: Wrap(spacing: 6, runSpacing: 8, children: [
+          child: Wrap(spacing: 3, runSpacing: 6, children: [
             for (final t in tags) PChip(t),
           ]),
         ),
@@ -351,15 +351,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _postsLabel() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 20),
-      child: Column(children: [
-        const Text('Posts',
+    return const Padding(
+      padding: EdgeInsets.only(top: 20),
+      child: Center(
+        child: Text('Posts',
             style: TextStyle(
                 color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 8),
-        Container(height: 2, width: 48, color: Colors.white),
-      ]),
+      ),
     );
   }
 
