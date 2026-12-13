@@ -1,3 +1,4 @@
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -497,13 +498,9 @@ class _HomeFeedState extends State<_HomeFeed> {
     return FutureBuilder<List<Map<String, dynamic>>>(
       future: _posts,
       builder: (context, snap) {
+        // No second V logo or replacement loading animation.
         if (snap.connectionState != ConnectionState.done) {
-          return const Padding(
-            padding: EdgeInsets.all(40),
-            child: Center(
-              child: VMark(width: 36),
-            ),
-          );
+          return const SizedBox.shrink();
         }
 
         if (snap.hasError) {
