@@ -13,6 +13,19 @@ import 'search_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 
+// Bottom bar colours, taken from the design pictures.
+const _navBar = Color(0xFF0F1014);
+const _navLine = Color(0xFF242529);
+const _navIdle = Color(0xFF9B9DA9);
+const _navCyan = Color(0xFF3FC1E8);
+const _navIndigo = Color(0xFF6773E3);
+const _navViolet = Color(0xFF8E6BE8);
+const _navGradient = LinearGradient(
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+  colors: [_navCyan, _navIndigo, _navViolet],
+);
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -39,6 +52,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // Every icon below is sized so it looks the same size on screen
   // (about 20 dp of visible shape). The icons themselves are unchanged.
+  //
+  // Idle icons are a soft grey. The page you are on gets its icon filled
+  // white, then painted with a cyan to violet light, a soft glow behind it
+  // and a short bar on top of its slot. Only the active tab has any colour.
   Widget _nav(
     IconData icon,
     IconData activeIcon,
@@ -49,7 +66,37 @@ class _HomeScreenState extends State<HomeScreen> {
     double size = 24,
     Widget Function(Color color, bool on)? builder,
   }) {
-    const color = Colors.white;
+    final color = on ? Colors.white : _navIdle;
+
+    Widget glyph = tile
+        ? Container(
+            width: 20.5,
+            height: 20.5,
+            decoration: BoxDecoration(
+              border: Border.all(color: _navIdle, width: 1.3),
+              borderRadius: BorderRadius.circular(6.5),
+            ),
+            child: const Icon(
+              Icons.add_rounded,
+              size: 13,
+              color: _navIdle,
+            ),
+          )
+        : builder != null
+            ? builder(color, on)
+            : Icon(
+                on ? activeIcon : icon,
+                size: size,
+                color: color,
+              );
+
+    if (on) {
+      glyph = ShaderMask(
+        blendMode: BlendMode.srcIn,
+        shaderCallback: (rect) => _navGradient.createShader(rect),
+        child: glyph,
+      );
+    }
 
     return Expanded(
       child: Tooltip(
@@ -57,28 +104,51 @@ class _HomeScreenState extends State<HomeScreen> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
-          child: Center(
-            child: tile
-                ? Container(
-                    width: 20.5,
-                    height: 20.5,
-                    decoration: BoxDecoration(
-                      border: Border.all(color: Colors.white, width: 1.3),
-                      borderRadius: BorderRadius.circular(6.5),
-                    ),
-                    child: const Icon(
-                      Icons.add_rounded,
-                      size: 13,
-                      color: Colors.white,
-                    ),
-                  )
-                : builder != null
-                    ? builder(color, on)
-                    : Icon(
-                        on ? activeIcon : icon,
-                        size: size,
-                        color: color,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              // soft light spilling down from the top of the active slot
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: on ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          center: Alignment(0, -1),
+                          radius: 0.9,
+                          colors: [Color(0x404F8FE8), Color(0x004F8FE8)],
+                        ),
                       ),
+                    ),
+                  ),
+                ),
+              ),
+              // the short bar on top of the active slot
+              Positioned(
+                top: 0,
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: on ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: Container(
+                      width: 40,
+                      height: 2.5,
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [_navCyan, _navViolet],
+                        ),
+                        borderRadius: BorderRadius.vertical(
+                          bottom: Radius.circular(2),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              glyph,
+            ],
           ),
         ),
       ),
@@ -110,9 +180,9 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
-          color: Colors.black,
+          color: _navBar,
           // faint line that separates the posts from the bottom bar
-          border: Border(top: BorderSide(color: Color(0xFF242424))),
+          border: Border(top: BorderSide(color: _navLine)),
         ),
         child: SafeArea(
           top: false,
@@ -152,7 +222,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   'Search',
                   () => setState(() => _index = 2),
                   on: _index == 2,
-                  builder: (color, on) => const _BigCircleSearchIcon(size: 27),
+                  builder: (color, on) =>
+                      _BigCircleSearchIcon(size: 27, color: color),
                 ),
                 _nav(
                   Icons.storefront_outlined,
@@ -244,29 +315,35 @@ class _PullLogoState extends State<_PullLogo>
 /// Search icon: large circular lens with a short, compact handle.
 /// The line weight grows and shrinks with [size].
 class _BigCircleSearchIcon extends StatelessWidget {
-  const _BigCircleSearchIcon({this.size = 30});
+  const _BigCircleSearchIcon({
+    this.size = 30,
+    this.color = Colors.white,
+  });
 
   final double size;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
       width: size,
       height: size,
-      child: const CustomPaint(
-        painter: _BigCircleSearchPainter(),
+      child: CustomPaint(
+        painter: _BigCircleSearchPainter(color),
       ),
     );
   }
 }
 
 class _BigCircleSearchPainter extends CustomPainter {
-  const _BigCircleSearchPainter();
+  const _BigCircleSearchPainter(this.color);
+
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = Colors.white
+      ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = size.width * 0.1
       ..strokeCap = StrokeCap.round
@@ -287,7 +364,8 @@ class _BigCircleSearchPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _BigCircleSearchPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _BigCircleSearchPainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 class _HomeFeed extends StatefulWidget {
