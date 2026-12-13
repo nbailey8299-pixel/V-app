@@ -153,10 +153,14 @@ class _NotificationsPageState extends State<NotificationsPage> {
           }
 
           if (snap.hasError) {
-            return const Center(
-              child: Text(
-                'Could not load notifications.',
-                style: TextStyle(color: _grey),
+            return Padding(
+              padding: const EdgeInsets.all(32),
+              child: Center(
+                child: Text(
+                  'Could not load notifications.\n\n${snap.error}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: _grey, fontSize: 12),
+                ),
               ),
             );
           }

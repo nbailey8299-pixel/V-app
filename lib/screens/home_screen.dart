@@ -166,11 +166,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                         stops: [0.0, 0.5, 1.0],
                       ).createShader(rect),
-                      // Only 9 tall: the icon starts about 11 below the top
+                      // Only 10 tall: the icon starts about 11 below the top
                       // line, so this light fades out before it touches it.
                       child: Container(
                         width: 84,
-                        height: 9,
+                        height: 10,
                         decoration: const BoxDecoration(
                           gradient: LinearGradient(
                             begin: Alignment.topCenter,
@@ -210,7 +210,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
-              glyph,
+              // The icon is centred inside the full slot. Before, the stack
+              // was only as tall as the icon, so the bar and glow (top: 0)
+              // sat on the head of the icon instead of the top line.
+              Positioned.fill(
+                child: Center(child: glyph),
+              ),
             ],
           ),
         ),
