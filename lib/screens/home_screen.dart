@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import '../widgets/v_icons.dart';
 import 'comms_screen.dart';
 import 'create_post_screen.dart';
 import 'home_widgets.dart';
+import 'notifications_page.dart';
 import 'profile_screen.dart';
 import 'search_screen.dart';
 
@@ -36,6 +38,44 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
   int _refresh = 0;
+
+  bool _hasUnread = false;
+  StreamSubscription<List<Map<String, dynamic>>>? _notifSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _watchNotifications();
+  }
+
+  @override
+  void dispose() {
+    _notifSub?.cancel();
+    super.dispose();
+  }
+
+  /// Listens live: the red dot shows as soon as a new notification arrives
+  /// and goes away once they are all read.
+  void _watchNotifications() {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid == null) return;
+
+    _notifSub = Supabase.instance.client
+        .from('notifications')
+        .stream(primaryKey: ['id'])
+        .eq('user_id', uid)
+        .order('created_at', ascending: false)
+        .limit(50)
+        .listen(
+      (rows) {
+        final unread = rows.any((r) => r['read'] != true);
+        if (mounted && unread != _hasUnread) {
+          setState(() => _hasUnread = unread);
+        }
+      },
+      onError: (_) {},
+    );
+  }
 
   Future<void> _onPlus() async {
     final posted = await Navigator.of(context).push<bool>(
@@ -126,17 +166,21 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                         stops: [0.0, 0.5, 1.0],
                       ).createShader(rect),
+                      // Only 9 tall: the icon starts about 11 below the top
+                      // line, so this light fades out before it touches it.
                       child: Container(
-                        width: 66,
-                        height: 18,
+                        width: 84,
+                        height: 9,
                         decoration: const BoxDecoration(
                           gradient: LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
                             colors: [
-                              Color(0x555E7BE8),
-                              Color(0x005E7BE8),
+                              Color(0x666A7BE8),
+                              Color(0x226A7BE8),
+                              Color(0x006A7BE8),
                             ],
+                            stops: [0.0, 0.45, 1.0],
                           ),
                         ),
                       ),
@@ -177,7 +221,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openNotifications() {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => const _NotificationsPage(),
+        builder: (_) => const NotificationsPage(),
       ),
     );
   }
@@ -192,6 +236,7 @@ class _HomeScreenState extends State<HomeScreen> {
           _HomeFeed(
             key: ValueKey(_refresh),
             onNotifications: _openNotifications,
+            hasUnread: _hasUnread,
           ),
           const CommsScreen(),
           const SearchScreen(),
@@ -458,9 +503,11 @@ class _HomeFeed extends StatefulWidget {
   const _HomeFeed({
     super.key,
     required this.onNotifications,
+    this.hasUnread = false,
   });
 
   final VoidCallback onNotifications;
+  final bool hasUnread;
 
   @override
   State<_HomeFeed> createState() => _HomeFeedState();
@@ -644,12 +691,35 @@ class _HomeFeedState extends State<_HomeFeed> {
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: widget.onNotifications,
-                  child: const Padding(
-                    padding: EdgeInsets.all(6),
-                    child: Icon(
-                      Icons.notifications_none_rounded,
-                      size: 28,
-                      color: Colors.white,
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        const Icon(
+                          Icons.notifications_none_rounded,
+                          size: 28,
+                          color: Colors.white,
+                        ),
+                        // red dot, only when there is something unread
+                        if (widget.hasUnread)
+                          Positioned(
+                            right: 2,
+                            top: 1,
+                            child: Container(
+                              width: 11,
+                              height: 11,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFF3B4F),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.black,
+                                  width: 1.8,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
@@ -768,28 +838,3 @@ class _HomeFeedState extends State<_HomeFeed> {
   }
 }
 
-class _NotificationsPage extends StatelessWidget {
-  const _NotificationsPage();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white),
-        title: const Text(
-          'Notifications',
-          style: TextStyle(color: Colors.white, fontSize: 17),
-        ),
-      ),
-      body: const Center(
-        child: Text(
-          'No notifications yet.',
-          style: TextStyle(color: _grey),
-        ),
-      ),
-    );
-  }
-}
