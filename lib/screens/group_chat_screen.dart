@@ -44,6 +44,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   Map<String, dynamic>? _state;
   late String _title = widget.name;
   bool _sending = false;
+  bool _left = false;
   Timer? _poll;
 
   String get _me => _sb.auth.currentUser?.id ?? '';
@@ -89,10 +90,26 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   Future<void> _loadState() async {
     try {
+      // carries out any removal an admin scheduled that is now due
+      try {
+        await _sb.rpc('process_due_removals');
+      } catch (_) {}
+
       final r = await _sb
           .rpc('group_state', params: {'p_cid': widget.conversationId});
       final list = r as List;
-      if (list.isEmpty || !mounted) return;
+
+      // empty = you were removed from this group
+      if (list.isEmpty) {
+        if (mounted && !_left) {
+          _left = true;
+          _toast('You are no longer in this group.');
+          Navigator.of(context).pop();
+        }
+        return;
+      }
+
+      if (!mounted) return;
 
       final s = Map<String, dynamic>.from(list.first as Map);
       setState(() {
@@ -115,6 +132,26 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         };
       });
     } catch (_) {}
+  }
+
+  Widget _titleAvatar() {
+    final url = _state?['avatar_url']?.toString();
+    const fallback = Icon(Icons.groups_rounded, color: _grey, size: 19);
+
+    return ClipOval(
+      child: Container(
+        width: 34,
+        height: 34,
+        color: const Color(0xFF1C1C1C),
+        child: (url != null && url.isNotEmpty)
+            ? Image.network(
+                url,
+                fit: BoxFit.cover,
+                errorBuilder: (c, e, s) => fallback,
+              )
+            : fallback,
+      ),
+    );
   }
 
   bool get _canSend {
@@ -385,19 +422,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           onTap: _openInfo,
           child: Row(
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Color(0xFF1C1C1C),
-                ),
-                child: const Icon(
-                  Icons.groups_rounded,
-                  color: _grey,
-                  size: 19,
-                ),
-              ),
+              _titleAvatar(),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(

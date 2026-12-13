@@ -59,6 +59,11 @@ class _CommsScreenState extends State<CommsScreen> {
   }
 
   Future<List<Map<String, dynamic>>> _loadGroups() async {
+    // carries out any removal an admin scheduled that is now due
+    try {
+      await _sb.rpc('process_due_removals');
+    } catch (_) {}
+
     final rows = await _sb.rpc('my_groups');
     return [
       for (final r in (rows as List)) Map<String, dynamic>.from(r as Map),

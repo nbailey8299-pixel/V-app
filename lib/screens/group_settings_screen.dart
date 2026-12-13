@@ -1,0 +1,381 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'chat_screen.dart' show ChatAvatar;
+
+const _grey = Color(0xFF8A8A8A);
+const _line = Color(0xFF1E1E1E);
+const _blue = Color(0xFF4F8FE8);
+const _redSoft = Color(0xFFFF6B6B);
+
+Future<bool> _ask(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String action,
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (d) => AlertDialog(
+      backgroundColor: const Color(0xFF111111),
+      title: Text(title, style: const TextStyle(color: Colors.white)),
+      content: Text(body, style: const TextStyle(color: _grey, height: 1.35)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(d).pop(false),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(d).pop(true),
+          child: Text(action),
+        ),
+      ],
+    ),
+  );
+
+  return ok == true;
+}
+
+/// Group settings: lock the group, pass admin, delete all messages.
+/// Only admins can change anything here.
+class GroupSettingsScreen extends StatefulWidget {
+  const GroupSettingsScreen({super.key, required this.conversationId});
+
+  final String conversationId;
+
+  @override
+  State<GroupSettingsScreen> createState() => _GroupSettingsScreenState();
+}
+
+class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
+  final _sb = Supabase.instance.client;
+
+  Map<String, dynamic>? _state;
+  List<Map<String, dynamic>> _members = [];
+  bool _loading = true;
+  String? _error;
+
+  bool get _isAdmin => _state?['my_role'] == 'admin';
+  bool get _locked => _state?['locked'] == true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
+  Future<void> _load() async {
+    try {
+      final s = await _sb
+          .rpc('group_state', params: {'p_cid': widget.conversationId});
+      final m = await _sb
+          .rpc('group_members', params: {'p_cid': widget.conversationId});
+
+      final stateList = s as List;
+      if (!mounted) return;
+
+      setState(() {
+        _state = stateList.isEmpty
+            ? null
+            : Map<String, dynamic>.from(stateList.first as Map);
+        _members = [
+          for (final r in (m as List)) Map<String, dynamic>.from(r as Map),
+        ];
+        _loading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  Future<bool> _call(String fn, Map<String, dynamic> params) async {
+    try {
+      await _sb.rpc(fn, params: params);
+      await _load();
+      return true;
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Something went wrong. Try again.');
+    }
+    return false;
+  }
+
+  Future<void> _passAdmin() async {
+    final others = _members.where((m) => m['role'] != 'admin').toList();
+
+    if (others.isEmpty) {
+      _toast('There is no one to pass admin to yet');
+      return;
+    }
+
+    final picked = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      isScrollControlled: true,
+      builder: (sheet) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.6,
+        child: Column(
+          children: [
+            const SizedBox(height: 16),
+            const Text(
+              'Pass admin to',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: ListView.builder(
+                itemCount: others.length,
+                itemBuilder: (context, i) {
+                  final p = others[i];
+                  final name =
+                      (p['display_name'] ?? p['username'] ?? 'V user')
+                          .toString();
+
+                  return ListTile(
+                    leading: ChatAvatar(
+                      url: p['avatar_url']?.toString(),
+                      size: 44,
+                    ),
+                    title: Text(
+                      name,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    subtitle: Text(
+                      '@${p['username'] ?? ''}',
+                      style: const TextStyle(color: _grey),
+                    ),
+                    onTap: () => Navigator.of(sheet).pop(p),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (picked == null || !mounted) return;
+
+    final name =
+        (picked['display_name'] ?? picked['username'] ?? 'V user').toString();
+
+    final ok = await _ask(
+      context,
+      title: 'Pass admin to $name?',
+      body: '$name becomes the admin and you become a normal member. '
+          'You cannot undo this yourself.',
+      action: 'Pass admin',
+    );
+    if (!ok) return;
+
+    if (await _call('group_pass_admin', {
+      'p_cid': widget.conversationId,
+      'p_user': picked['user_id'],
+    })) {
+      _toast('$name is now the admin');
+    }
+  }
+
+  Future<void> _deleteAll() async {
+    final ok = await _ask(
+      context,
+      title: 'Delete all messages?',
+      body: 'Every message in this group is removed for everyone. '
+          'This cannot be undone.',
+      action: 'Delete all',
+    );
+    if (!ok) return;
+
+    if (await _call('group_delete_all_messages', {
+      'p_cid': widget.conversationId,
+    })) {
+      _toast('All messages deleted');
+    }
+  }
+
+  Widget _card(List<Widget> children) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF111216),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _line),
+      ),
+      child: Column(children: children),
+    );
+  }
+
+  Widget _tile(
+    IconData icon,
+    String title,
+    String sub,
+    VoidCallback onTap, {
+    Color color = Colors.white,
+  }) {
+    return ListTile(
+      onTap: onTap,
+      leading: Icon(icon, color: color, size: 23),
+      title: Text(title, style: TextStyle(color: color, fontSize: 15)),
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Text(
+          sub,
+          style: const TextStyle(color: _grey, fontSize: 12, height: 1.3),
+        ),
+      ),
+      trailing: const Icon(Icons.chevron_right_rounded, color: _grey),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        iconTheme: const IconThemeData(color: Colors.white),
+        title: const Text(
+          'Settings',
+          style: TextStyle(color: Colors.white, fontSize: 17),
+        ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(height: 1, color: _line),
+        ),
+      ),
+      body: _loading
+          ? const Center(
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
+            )
+          : _error != null
+              ? Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Center(
+                    child: Text(
+                      'Could not load settings.\n\n$_error',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: _grey, fontSize: 12),
+                    ),
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  children: [
+                    if (_isAdmin) ...[
+                      _card([
+                        SwitchListTile(
+                          value: _locked,
+                          activeColor: Colors.white,
+                          activeTrackColor: _blue,
+                          inactiveTrackColor: const Color(0xFF2A2A2A),
+                          title: const Text(
+                            'Lock group',
+                            style: TextStyle(color: Colors.white, fontSize: 15),
+                          ),
+                          subtitle: const Padding(
+                            padding: EdgeInsets.only(top: 3),
+                            child: Text(
+                              'Only admins and the members you allow can '
+                              'send messages. Everyone else can read.',
+                              style: TextStyle(
+                                color: _grey,
+                                fontSize: 12,
+                                height: 1.3,
+                              ),
+                            ),
+                          ),
+                          onChanged: (v) => _call('group_set_locked', {
+                            'p_cid': widget.conversationId,
+                            'p_locked': v,
+                          }),
+                        ),
+                      ]),
+                      _card([
+                        _tile(
+                          Icons.swap_horiz_rounded,
+                          'Pass admin',
+                          'Hand leadership of this group to another member',
+                          _passAdmin,
+                        ),
+                      ]),
+                      _card([
+                        _tile(
+                          Icons.delete_sweep_outlined,
+                          'Delete all messages',
+                          'Clear the whole chat for everyone',
+                          _deleteAll,
+                          color: _redSoft,
+                        ),
+                      ]),
+                    ] else ...[
+                      _card([
+                        ListTile(
+                          leading: Icon(
+                            _locked
+                                ? Icons.lock_outline_rounded
+                                : Icons.lock_open_rounded,
+                            color: Colors.white,
+                            size: 23,
+                          ),
+                          title: Text(
+                            _locked ? 'Group is locked' : 'Group is open',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                            ),
+                          ),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              _locked
+                                  ? 'Only admins and chosen members can send '
+                                      'messages.'
+                                  : 'Everyone in the group can send messages.',
+                              style: const TextStyle(
+                                color: _grey,
+                                fontSize: 12,
+                                height: 1.3,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ]),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 20),
+                        child: Text(
+                          'Only admins can change the settings of this group.',
+                          style: TextStyle(color: _grey, fontSize: 12.5),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+    );
+  }
+}
