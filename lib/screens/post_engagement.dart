@@ -314,7 +314,8 @@ class _PostEngagementState extends State<PostEngagement> {
           // a little space around them).
           const SizedBox(width: 0),
           _stat(
-            const VBubbleIcon(size: 27),
+            // smaller now (was 27) so it matches the heart
+            const VBubbleIcon(size: 24),
             _comments,
             _openComments,
           ),

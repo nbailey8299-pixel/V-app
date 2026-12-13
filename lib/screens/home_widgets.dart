@@ -9,6 +9,9 @@ import 'status_viewer_screen.dart';
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 
+const _ringBlue = Color(0xFF4F8FE8);
+const _ringViolet = Color(0xFF8E6BE8);
+
 void vToast(BuildContext context, String msg) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
@@ -46,6 +49,39 @@ class VAvatar extends StatelessWidget {
                     Icon(Icons.person, color: _grey, size: size * 0.55),
               )
             : Icon(Icons.person, color: _grey, size: size * 0.55),
+      ),
+    );
+  }
+}
+
+/// Soft blue to purple ring with a faint glow. Only used when a status exists.
+class _StatusRing extends StatelessWidget {
+  const _StatusRing({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [_ringBlue, _ringViolet],
+        ),
+        boxShadow: [
+          BoxShadow(color: Color(0x334F8FE8), blurRadius: 9),
+        ],
+      ),
+      child: Container(
+        padding: const EdgeInsets.all(3),
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          color: Colors.black,
+        ),
+        child: child,
       ),
     );
   }
@@ -145,20 +181,24 @@ class StatusRow extends StatelessWidget {
           children: [
             GestureDetector(
               onTap: live ? open : () => create(context),
-              child: Container(
-                width: 64,
-                height: 64,
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: const Color(0xFF1C1C1C),
-                  border: Border.all(
-                    color: live ? Colors.white : const Color(0xFF5A5A5A),
-                    width: 1.5,
-                  ),
-                ),
-                child: VAvatar(url: myAvatarUrl, size: 54),
-              ),
+              child: live
+                  ? _StatusRing(
+                      child: VAvatar(url: myAvatarUrl, size: 54),
+                    )
+                  : Container(
+                      width: 64,
+                      height: 64,
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: const Color(0xFF1C1C1C),
+                        border: Border.all(
+                          color: const Color(0xFF5A5A5A),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: VAvatar(url: myAvatarUrl, size: 54),
+                    ),
             ),
             Positioned(
               right: -3,
@@ -205,7 +245,8 @@ class StatusRow extends StatelessWidget {
 
           return ListView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.only(left: 16),
+            // top: 4 gives the glow room so it is not cut off
+            padding: const EdgeInsets.only(left: 16, top: 4),
             children: [
               _own(context, live),
               for (final s in others) _other(context, s),
@@ -223,14 +264,7 @@ class StatusRow extends StatelessWidget {
     final avatar = p?['avatar_url']?.toString();
 
     return _item(
-      Container(
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white, width: 1.5),
-        ),
-        child: VAvatar(url: avatar, size: 58),
-      ),
+      _StatusRing(child: VAvatar(url: avatar, size: 58)),
       name,
       () => view(
         context,

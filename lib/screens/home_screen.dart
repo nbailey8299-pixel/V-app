@@ -54,8 +54,9 @@ class _HomeScreenState extends State<HomeScreen> {
   // (about 20 dp of visible shape). The icons themselves are unchanged.
   //
   // Idle icons are a soft grey. The page you are on gets its icon filled
-  // white, then painted with a cyan to violet light, a soft glow behind it
-  // and a short bar on top of its slot. Only the active tab has any colour.
+  // white, then painted with a cyan to violet light, a short bar on top of
+  // its slot and a soft glow that only spills a little way down from that
+  // bar (it never reaches the icon). Only the active tab has any colour.
   Widget _nav(
     IconData icon,
     IconData activeIcon,
@@ -107,18 +108,36 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              // soft light spilling down from the top of the active slot
-              Positioned.fill(
+              // soft light that only spills a little way down from the
+              // top bar, fading out sideways and downwards
+              Positioned(
+                top: 0,
                 child: IgnorePointer(
                   child: AnimatedOpacity(
                     opacity: on ? 1 : 0,
                     duration: const Duration(milliseconds: 180),
-                    child: const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          center: Alignment(0, -1),
-                          radius: 0.9,
-                          colors: [Color(0x404F8FE8), Color(0x004F8FE8)],
+                    child: ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (rect) => const LinearGradient(
+                        colors: [
+                          Color(0x00FFFFFF),
+                          Color(0xFFFFFFFF),
+                          Color(0x00FFFFFF),
+                        ],
+                        stops: [0.0, 0.5, 1.0],
+                      ).createShader(rect),
+                      child: Container(
+                        width: 66,
+                        height: 18,
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0x555E7BE8),
+                              Color(0x005E7BE8),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -233,7 +252,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     context,
                     'Trade unlocks when V reaches 3,000 users',
                   ),
-                  size: 24,
+                  builder: (color, on) =>
+                      _ThinStoreIcon(size: 25, color: color),
                 ),
               ],
             ),
@@ -345,7 +365,8 @@ class _BigCircleSearchPainter extends CustomPainter {
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = size.width * 0.1
+      // thin ink (was 0.1)
+      ..strokeWidth = size.width * 0.065
       ..strokeCap = StrokeCap.round
       ..isAntiAlias = true;
 
@@ -365,6 +386,71 @@ class _BigCircleSearchPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _BigCircleSearchPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+/// Thin line storefront icon (same line weight as the search icon).
+class _ThinStoreIcon extends StatelessWidget {
+  const _ThinStoreIcon({this.size = 25, this.color = Colors.white});
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(painter: _ThinStorePainter(color)),
+    );
+  }
+}
+
+class _ThinStorePainter extends CustomPainter {
+  const _ThinStorePainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width;
+
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = s * 0.065
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..isAntiAlias = true;
+
+    // awning with three scallops
+    final r = Radius.circular(s * 0.14);
+    final awning = Path()
+      ..moveTo(s * 0.20, s * 0.16)
+      ..lineTo(s * 0.80, s * 0.16)
+      ..lineTo(s * 0.92, s * 0.42)
+      ..arcToPoint(Offset(s * 0.64, s * 0.42), radius: r, clockwise: true)
+      ..arcToPoint(Offset(s * 0.36, s * 0.42), radius: r, clockwise: true)
+      ..arcToPoint(Offset(s * 0.08, s * 0.42), radius: r, clockwise: true)
+      ..close();
+
+    // walls and door
+    final body = Path()
+      ..moveTo(s * 0.14, s * 0.47)
+      ..lineTo(s * 0.14, s * 0.86)
+      ..lineTo(s * 0.86, s * 0.86)
+      ..lineTo(s * 0.86, s * 0.47)
+      ..moveTo(s * 0.40, s * 0.86)
+      ..lineTo(s * 0.40, s * 0.68)
+      ..lineTo(s * 0.60, s * 0.68)
+      ..lineTo(s * 0.60, s * 0.86);
+
+    canvas.drawPath(awning, paint);
+    canvas.drawPath(body, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ThinStorePainter oldDelegate) =>
       oldDelegate.color != color;
 }
 
