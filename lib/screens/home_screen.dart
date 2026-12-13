@@ -648,8 +648,10 @@ class _HomeFeedState extends State<_HomeFeed> {
     final rows = await _sb
         .from('posts')
         .select(
-          'id, author_id, body, image_urls, image_ratios, created_at, '
-          'profiles!author_id(username, display_name, avatar_url, is_verified)',
+          'id, author_id, community_id, body, image_urls, image_ratios, '
+          'created_at, '
+          'profiles!author_id(username, display_name, avatar_url, is_verified), '
+          'communities!community_id(name, avatar_url, is_verified)',
         )
         .order('created_at', ascending: false)
         .limit(30);

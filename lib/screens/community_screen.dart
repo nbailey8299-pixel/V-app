@@ -1,0 +1,761 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'community_info_screen.dart';
+import 'community_widgets.dart';
+import 'home_widgets.dart' show VAvatar;
+
+const _grey = Color(0xFF8A8A8A);
+const _emojis = ['❤️', '🔥', '😂', '👍', '🎮'];
+
+/// The community room. Only admins can post. Members can react and reply
+/// to one message at a time.
+class CommunityScreen extends StatefulWidget {
+  const CommunityScreen({super.key, required this.communityId});
+
+  final String communityId;
+
+  @override
+  State<CommunityScreen> createState() => _CommunityScreenState();
+}
+
+class _CommunityScreenState extends State<CommunityScreen> {
+  final _sb = Supabase.instance.client;
+  final _ctrl = TextEditingController();
+  final _focus = FocusNode();
+  StreamSubscription<dynamic>? _msgSub;
+  StreamSubscription<dynamic>? _reactSub;
+
+  Map<String, dynamic>? _community;
+  String _role = 'member';
+  int _members = 0;
+  bool _ready = false;
+  bool _announce = false;
+  Map<String, dynamic>? _replyingTo;
+
+  List<Map<String, dynamic>> _messages = [];
+  List<Map<String, dynamic>> _reactions = [];
+  final Map<String, Map<String, dynamic>> _profiles = {};
+  final Set<String> _admins = {};
+
+  String get _me => _sb.auth.currentUser?.id ?? '';
+  bool get _isAdmin => _role == 'owner' || _role == 'admin';
+  bool get _canReact => _community?['allow_reactions'] != false;
+
+  @override
+  void initState() {
+    super.initState();
+    _boot();
+  }
+
+  @override
+  void dispose() {
+    _msgSub?.cancel();
+    _reactSub?.cancel();
+    _ctrl.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _toast(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
+  // ---------------------------------------------------------------- data
+
+  Future<void> _boot() async {
+    try {
+      final c = await _sb
+          .from('communities')
+          .select()
+          .eq('id', widget.communityId)
+          .single();
+      final me = await _sb
+          .from('community_members')
+          .select('role, status')
+          .eq('community_id', widget.communityId)
+          .eq('user_id', _me)
+          .maybeSingle();
+
+      if (me == null || me['status'] != 'active') {
+        if (mounted) {
+          _toast('You are not a member of this community.');
+          Navigator.of(context).pop();
+        }
+        return;
+      }
+
+      await _loadMeta();
+
+      _msgSub = _sb
+          .from('community_messages')
+          .stream(primaryKey: ['id'])
+          .eq('community_id', widget.communityId)
+          .order('created_at', ascending: false)
+          .listen((rows) {
+        final list = List<Map<String, dynamic>>.from(rows);
+        list.sort((a, b) =>
+            b['created_at'].toString().compareTo(a['created_at'].toString()));
+        if (!mounted) return;
+        setState(() => _messages = list);
+        _loadProfiles(list.map((e) => e['sender_id'].toString()));
+      }, onError: (_) {});
+
+      _reactSub = _sb
+          .from('community_reactions')
+          .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
+          .eq('community_id', widget.communityId)
+          .listen((rows) {
+        if (!mounted) return;
+        setState(() => _reactions = List<Map<String, dynamic>>.from(rows));
+      }, onError: (_) {});
+
+      if (!mounted) return;
+      setState(() {
+        _community = Map<String, dynamic>.from(c as Map);
+        _role = me['role'].toString();
+        _ready = true;
+      });
+    } catch (_) {
+      if (mounted) {
+        _toast('Could not open community.');
+        Navigator.of(context).pop();
+      }
+    }
+  }
+
+  Future<void> _loadMeta() async {
+    try {
+      final stats = await _sb
+          .rpc('community_stats', params: {'cid': widget.communityId});
+      final admins = await _sb
+          .from('community_members')
+          .select('user_id')
+          .eq('community_id', widget.communityId)
+          .eq('status', 'active')
+          .or('role.eq.owner,role.eq.admin');
+      if (!mounted) return;
+      setState(() {
+        _members = (Map<String, dynamic>.from(stats as Map)['current'] ?? 0)
+            as int;
+        _admins
+          ..clear()
+          ..addAll([for (final r in admins) r['user_id'].toString()]);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _reloadCommunity() async {
+    try {
+      final c = await _sb
+          .from('communities')
+          .select()
+          .eq('id', widget.communityId)
+          .single();
+      await _loadMeta();
+      if (mounted) setState(() => _community = Map<String, dynamic>.from(c as Map));
+    } catch (_) {}
+  }
+
+  Future<void> _loadProfiles(Iterable<String> ids) async {
+    final missing = ids.where((i) => !_profiles.containsKey(i)).toSet();
+    if (missing.isEmpty) return;
+    try {
+      final rows = await _sb
+          .from('profiles')
+          .select('id, username, display_name, avatar_url')
+          .or(missing.map((i) => 'id.eq.$i').join(','));
+      if (!mounted) return;
+      setState(() {
+        for (final r in rows) {
+          final m = Map<String, dynamic>.from(r as Map);
+          _profiles[m['id'].toString()] = m;
+        }
+      });
+    } catch (_) {}
+  }
+
+  String _nameOf(String id) {
+    final p = _profiles[id];
+    return (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
+  }
+
+  String _snip(Map<String, dynamic> m) {
+    final t = m['body'].toString().replaceAll('\n', ' ');
+    return t.length > 80 ? '${t.substring(0, 80)}...' : t;
+  }
+
+  String _hm(String iso) {
+    final t = DateTime.tryParse(iso)?.toLocal();
+    if (t == null) return '';
+    return '${t.hour.toString().padLeft(2, '0')}:'
+        '${t.minute.toString().padLeft(2, '0')}';
+  }
+
+  // ------------------------------------------------------------- actions
+
+  Future<void> _send() async {
+    final text = _ctrl.text.trim();
+    if (text.isEmpty) return;
+    final isAnn = _isAdmin && (_announce || text.contains('@everyone'));
+    final reply = _replyingTo;
+
+    if (!_isAdmin && reply == null) return;
+
+    _ctrl.clear();
+    setState(() {
+      _replyingTo = null;
+      _announce = false;
+    });
+    try {
+      await _sb.from('community_messages').insert({
+        'community_id': widget.communityId,
+        'sender_id': _me,
+        'body': text,
+        'reply_to': reply?['id'],
+        'is_announcement': isAnn,
+      });
+    } catch (_) {
+      _toast('Could not send.');
+    }
+  }
+
+  Future<void> _toggleReact(String messageId, String emoji) async {
+    final mine = _reactions.any((r) =>
+        r['message_id'].toString() == messageId &&
+        r['user_id'].toString() == _me &&
+        r['emoji'] == emoji);
+    try {
+      if (mine) {
+        await _sb
+            .from('community_reactions')
+            .delete()
+            .eq('message_id', messageId)
+            .eq('user_id', _me)
+            .eq('emoji', emoji);
+      } else {
+        await _sb.from('community_reactions').insert({
+          'message_id': messageId,
+          'community_id': widget.communityId,
+          'user_id': _me,
+          'emoji': emoji,
+        });
+      }
+    } catch (_) {
+      _toast('Reactions are turned off.');
+    }
+  }
+
+  Future<void> _delete(Map<String, dynamic> m) async {
+    setState(() => _messages.removeWhere((x) => x['id'] == m['id']));
+    try {
+      await _sb.from('community_messages').delete().eq('id', m['id']);
+    } catch (_) {
+      _toast('Could not delete.');
+    }
+  }
+
+  void _startReply(Map<String, dynamic> m) {
+    setState(() => _replyingTo = m);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
+  }
+
+  void _actions(Map<String, dynamic> m) {
+    final id = m['id'].toString();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF14171B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            if (_canReact)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    for (final e in _emojis)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(24),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _toggleReact(id, e);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Text(e, style: const TextStyle(fontSize: 28)),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ListTile(
+              leading: const Icon(Icons.reply, color: Colors.white),
+              title: const Text('Reply', style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _startReply(m);
+              },
+            ),
+            if (_isAdmin || m['sender_id'].toString() == _me)
+              ListTile(
+                leading:
+                    const Icon(Icons.delete_outline, color: Color(0xFFF43F5E)),
+                title: const Text('Delete',
+                    style: TextStyle(color: Color(0xFFF43F5E))),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _delete(m);
+                },
+              ),
+            const SizedBox(height: 6),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openInfo() async {
+    final left = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => CommunityInfoScreen(communityId: widget.communityId),
+    ));
+    if (!mounted) return;
+    if (left == true) {
+      Navigator.of(context).pop();
+      return;
+    }
+    _reloadCommunity();
+  }
+
+  // ------------------------------------------------------------- pieces
+
+  List<TextSpan> _spans(String t) {
+    final out = <TextSpan>[];
+    var i = 0;
+    for (final m in RegExp('@everyone').allMatches(t)) {
+      if (m.start > i) out.add(TextSpan(text: t.substring(i, m.start)));
+      out.add(const TextSpan(
+        text: '@everyone',
+        style: TextStyle(color: kCommAccent, fontWeight: FontWeight.w700),
+      ));
+      i = m.end;
+    }
+    if (i < t.length) out.add(TextSpan(text: t.substring(i)));
+    return out;
+  }
+
+  Widget _chips(String id) {
+    final counts = <String, int>{};
+    final mine = <String>{};
+    for (final r in _reactions) {
+      if (r['message_id'].toString() != id) continue;
+      final e = r['emoji'].toString();
+      counts[e] = (counts[e] ?? 0) + 1;
+      if (r['user_id'].toString() == _me) mine.add(e);
+    }
+    if (counts.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final e in counts.entries)
+          GestureDetector(
+            onTap: _canReact ? () => _toggleReact(id, e.key) : null,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(
+                color: mine.contains(e.key)
+                    ? kCommAccentSoft
+                    : const Color(0xFF1E2227),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: mine.contains(e.key)
+                      ? kCommAccent
+                      : const Color(0xFF2A3036),
+                ),
+              ),
+              child: Text('${e.key} ${e.value}',
+                  style: const TextStyle(color: Colors.white, fontSize: 13)),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  Widget _quote(Map<String, dynamic> m) {
+    final q = _messages.firstWhere(
+      (x) => x['id'] == m['reply_to'],
+      orElse: () => <String, dynamic>{},
+    );
+    if (q.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+      decoration: const BoxDecoration(
+        color: Color(0x1AFFFFFF),
+        border: Border(left: BorderSide(color: kCommAccent, width: 3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(_nameOf(q['sender_id'].toString()),
+              style: const TextStyle(
+                  color: kCommAccent, fontSize: 12.5, fontWeight: FontWeight.w600)),
+          Text(_snip(q),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white70, fontSize: 13)),
+        ],
+      ),
+    );
+  }
+
+  Widget _announcement(Map<String, dynamic> m) {
+    final sid = m['sender_id'].toString();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+      child: GestureDetector(
+        onTap: () => _actions(m),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0x662DD4BF)),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF0E2A2A), Color(0xFF0F1418)],
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                const Icon(Icons.campaign, color: kCommAccent, size: 20),
+                const SizedBox(width: 8),
+                const Text('ANNOUNCEMENT',
+                    style: TextStyle(
+                        color: kCommAccent,
+                        fontSize: 12,
+                        letterSpacing: 1,
+                        fontWeight: FontWeight.w700)),
+                const Spacer(),
+                Text(_hm(m['created_at'].toString()),
+                    style: const TextStyle(color: _grey, fontSize: 12)),
+              ]),
+              const SizedBox(height: 10),
+              if (m['reply_to'] != null) _quote(m),
+              Text.rich(
+                TextSpan(children: _spans(m['body'].toString())),
+                style: const TextStyle(
+                    color: Colors.white, fontSize: 15.5, height: 1.35),
+              ),
+              const SizedBox(height: 8),
+              Text('- ${_nameOf(sid)}',
+                  style: const TextStyle(color: _grey, fontSize: 12.5)),
+              _chips(m['id'].toString()),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _bubble(Map<String, dynamic> m) {
+    final sid = m['sender_id'].toString();
+    final mine = sid == _me;
+    final p = _profiles[sid];
+    final maxW = MediaQuery.of(context).size.width * 0.74;
+
+    final bubble = Container(
+      constraints: BoxConstraints(maxWidth: maxW),
+      padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
+      decoration: BoxDecoration(
+        color: mine ? const Color(0xFF0F3B3A) : const Color(0xFF16191E),
+        borderRadius: BorderRadius.only(
+          topLeft: const Radius.circular(16),
+          topRight: const Radius.circular(16),
+          bottomLeft: Radius.circular(mine ? 16 : 4),
+          bottomRight: Radius.circular(mine ? 4 : 16),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!mine)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 3),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Flexible(
+                  child: Text(_nameOf(sid),
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: kCommAccent,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600)),
+                ),
+                if (_admins.contains(sid)) ...[
+                  const SizedBox(width: 6),
+                  const Text('Admin',
+                      style: TextStyle(color: Color(0xFF5B9DFF), fontSize: 11)),
+                ],
+              ]),
+            ),
+          if (m['reply_to'] != null) _quote(m),
+          Text.rich(
+            TextSpan(children: _spans(m['body'].toString())),
+            style:
+                const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
+          ),
+          const SizedBox(height: 3),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Text(_hm(m['created_at'].toString()),
+                style: const TextStyle(color: _grey, fontSize: 11)),
+          ),
+          _chips(m['id'].toString()),
+        ],
+      ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      child: Row(
+        mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (!mine) ...[
+            VAvatar(url: p?['avatar_url']?.toString(), size: 32),
+            const SizedBox(width: 8),
+          ],
+          GestureDetector(onTap: () => _actions(m), child: bubble),
+        ],
+      ),
+    );
+  }
+
+  Widget _composer() {
+    final replying = _replyingTo != null;
+
+    if (!_isAdmin && !replying) {
+      return SafeArea(
+        top: false,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          decoration: const BoxDecoration(
+            color: Color(0xFF0B0D10),
+            border: Border(top: BorderSide(color: Color(0xFF1C2127))),
+          ),
+          child: const Row(children: [
+            Icon(Icons.lock_outline, color: _grey, size: 18),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Only admins can post. Tap a message to react or reply.',
+                style: TextStyle(color: _grey, fontSize: 13.5),
+              ),
+            ),
+          ]),
+        ),
+      );
+    }
+
+    final r = _replyingTo;
+    return SafeArea(
+      top: false,
+      child: Container(
+        decoration: const BoxDecoration(
+          color: Color(0xFF0B0D10),
+          border: Border(top: BorderSide(color: Color(0xFF1C2127))),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (r != null)
+              Container(
+                margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF14171B),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(children: [
+                  const Icon(Icons.reply, color: kCommAccent, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Replying to ${_nameOf(r['sender_id'].toString())}',
+                            style: const TextStyle(
+                                color: kCommAccent,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600)),
+                        Text(_snip(r),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: _grey, fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => setState(() => _replyingTo = null),
+                    icon: const Icon(Icons.close, color: _grey, size: 20),
+                  ),
+                ]),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Expanded(
+                  child: TextField(
+                    controller: _ctrl,
+                    focusNode: _focus,
+                    minLines: 1,
+                    maxLines: 4,
+                    cursorColor: Colors.white,
+                    style: const TextStyle(color: Colors.white, fontSize: 15.5),
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: const Color(0xFF16191E),
+                      hintText: _isAdmin
+                          ? (_announce
+                              ? 'Announce to everyone...'
+                              : 'Message the community')
+                          : 'Write your reply...',
+                      hintStyle: const TextStyle(color: _grey),
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 11),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(24),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                ),
+                if (_isAdmin)
+                  IconButton(
+                    tooltip: 'Announcement',
+                    onPressed: () => setState(() => _announce = !_announce),
+                    icon: Icon(Icons.campaign,
+                        color: _announce ? kCommAccent : _grey),
+                  ),
+                const SizedBox(width: 2),
+                GestureDetector(
+                  onTap: _send,
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: const BoxDecoration(
+                      color: kCommAccent,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.arrow_upward,
+                        color: Colors.black, size: 22),
+                  ),
+                ),
+              ]),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _community;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        iconTheme: const IconThemeData(color: Colors.white),
+        titleSpacing: 0,
+        title: c == null
+            ? null
+            : GestureDetector(
+                onTap: _openInfo,
+                behavior: HitTestBehavior.opaque,
+                child: Row(children: [
+                  CommunityAvatar(url: c['avatar_url']?.toString(), size: 38),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [
+                          Flexible(
+                            child: Text(c['name'].toString(),
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                          if (c['is_verified'] == true) ...[
+                            const SizedBox(width: 5),
+                            const VerifiedBadge(size: 16),
+                          ],
+                        ]),
+                        Text(_members == 1 ? '1 member' : '$_members members',
+                            style: const TextStyle(color: _grey, fontSize: 12.5)),
+                      ],
+                    ),
+                  ),
+                ]),
+              ),
+        actions: [
+          IconButton(
+            onPressed: _openInfo,
+            icon: const Icon(Icons.info_outline, color: Colors.white),
+          ),
+        ],
+      ),
+      body: !_ready
+          ? const Center(
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: Colors.white),
+            )
+          : Column(children: [
+              Expanded(
+                child: _messages.isEmpty
+                    ? Center(
+                        child: Text(
+                          _isAdmin
+                              ? 'Post the first announcement.'
+                              : 'No messages yet.',
+                          style: const TextStyle(color: _grey),
+                        ),
+                      )
+                    : ListView.builder(
+                        reverse: true,
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        itemCount: _messages.length,
+                        itemBuilder: (context, i) {
+                          final m = _messages[i];
+                          return m['is_announcement'] == true
+                              ? _announcement(m)
+                              : _bubble(m);
+                        },
+                      ),
+              ),
+              _composer(),
+            ]),
+    );
+  }
+}

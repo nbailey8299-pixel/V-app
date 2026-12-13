@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'community_widgets.dart' show CommunityAvatar;
 import 'create_status_screen.dart';
 import 'post_engagement.dart';
 import 'profile_screen.dart';
@@ -401,6 +402,11 @@ class PostCard extends StatelessWidget {
         (profile?['display_name'] ?? profile?['username'] ?? 'V user')
             .toString();
     final verified = profile?['is_verified'] == true;
+    final community = post['communities'] as Map?;
+    final shownName =
+        community != null ? community['name'].toString() : name;
+    final shownVerified =
+        community != null ? community['is_verified'] == true : verified;
     final body = (post['body'] ?? '').toString();
     final urls = List<String>.from(post['image_urls'] ?? const []);
 
@@ -420,10 +426,15 @@ class PostCard extends StatelessWidget {
                           ProfileScreen(userId: post['author_id'].toString()),
                     ),
                   ),
-                  child: VAvatar(
-                    url: profile?['avatar_url']?.toString(),
-                    size: 42,
-                  ),
+                  child: community != null
+                      ? CommunityAvatar(
+                          url: community['avatar_url']?.toString(),
+                          size: 42,
+                        )
+                      : VAvatar(
+                          url: profile?['avatar_url']?.toString(),
+                          size: 42,
+                        ),
                 ),
                 const SizedBox(width: 11),
                 Expanded(
@@ -434,7 +445,7 @@ class PostCard extends StatelessWidget {
                         children: [
                           Flexible(
                             child: Text(
-                              name,
+                              shownName,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 color: Colors.white,
@@ -443,7 +454,7 @@ class PostCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (verified) ...[
+                          if (shownVerified) ...[
                             const SizedBox(width: 5),
                             const Icon(
                               Icons.verified,
@@ -454,7 +465,9 @@ class PostCard extends StatelessWidget {
                         ],
                       ),
                       Text(
-                        _timeAgo((post['created_at'] ?? '').toString()),
+                        community != null
+                            ? '$name \u2022 ${_timeAgo((post['created_at'] ?? '').toString())}'
+                            : _timeAgo((post['created_at'] ?? '').toString()),
                         style: const TextStyle(color: _grey, fontSize: 12),
                       ),
                     ],

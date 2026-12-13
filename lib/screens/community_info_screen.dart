@@ -1,0 +1,848 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'community_widgets.dart';
+import 'create_post_screen.dart';
+import 'home_widgets.dart' show VAvatar;
+import 'profile_screen.dart';
+
+const _grey = Color(0xFF8A8A8A);
+const _red = Color(0xFFF43F5E);
+
+String _date(String iso) {
+  final t = DateTime.tryParse(iso)?.toLocal();
+  if (t == null) return '-';
+  const m = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  final hh = t.hour.toString().padLeft(2, '0');
+  final mm = t.minute.toString().padLeft(2, '0');
+  return '${t.day} ${m[t.month - 1]} ${t.year}, $hh:$mm';
+}
+
+/// Community "profile". Pops with `true` when the user leaves.
+class CommunityInfoScreen extends StatefulWidget {
+  const CommunityInfoScreen({super.key, required this.communityId});
+
+  final String communityId;
+
+  @override
+  State<CommunityInfoScreen> createState() => _CommunityInfoScreenState();
+}
+
+class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
+  final _sb = Supabase.instance.client;
+
+  bool _loading = true;
+  Map<String, dynamic> _c = {};
+  List<Map<String, dynamic>> _members = [];
+  Map<String, dynamic> _stats = {};
+  String _role = 'member';
+  bool _muted = false;
+
+  String get _me => _sb.auth.currentUser?.id ?? '';
+  bool get _isAdmin => _role == 'owner' || _role == 'admin';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _toast(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
+  int _rank(String r) => r == 'owner' ? 0 : (r == 'admin' ? 1 : 2);
+
+  Future<void> _load() async {
+    try {
+      final c = await _sb
+          .from('communities')
+          .select()
+          .eq('id', widget.communityId)
+          .single();
+      final rows = await _sb
+          .from('community_members')
+          .select('user_id, role, muted, joined_at, '
+              'profiles!user_id(username, display_name, avatar_url, is_verified)')
+          .eq('community_id', widget.communityId)
+          .eq('status', 'active')
+          .order('joined_at');
+      final stats = await _sb
+          .rpc('community_stats', params: {'cid': widget.communityId});
+
+      final list = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+      list.sort((a, b) {
+        final byRank = _rank(a['role'].toString()).compareTo(_rank(b['role'].toString()));
+        return byRank != 0
+            ? byRank
+            : a['joined_at'].toString().compareTo(b['joined_at'].toString());
+      });
+      final me = list.firstWhere(
+        (m) => m['user_id'].toString() == _me,
+        orElse: () => <String, dynamic>{},
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _c = Map<String, dynamic>.from(c as Map);
+        _members = list;
+        _stats = Map<String, dynamic>.from(stats as Map);
+        _role = (me['role'] ?? 'member').toString();
+        _muted = me['muted'] == true;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _loading = false);
+        _toast('Could not load community.');
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ actions
+
+  Future<void> _setRole(String uid, String role) async {
+    try {
+      await _sb.rpc('set_community_role', params: {
+        'cid': widget.communityId,
+        'target_user': uid,
+        'p_role': role,
+      });
+      _load();
+    } catch (_) {
+      _toast('Not allowed.');
+    }
+  }
+
+  Future<bool> _confirm(String title, String body, String action) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: Text(title,
+            style: const TextStyle(color: Colors.white, fontSize: 18)),
+        content: Text(body, style: const TextStyle(color: _grey)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(action, style: const TextStyle(color: _red)),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _remove(String uid, String name) async {
+    if (!await _confirm('Remove $name?',
+        'They will be removed and can\'t rejoin.', 'Remove')) {
+      return;
+    }
+    try {
+      await _sb.rpc('remove_community_member', params: {
+        'cid': widget.communityId,
+        'target_user': uid,
+      });
+      _load();
+    } catch (_) {
+      _toast('Not allowed.');
+    }
+  }
+
+  Future<void> _leave() async {
+    if (!await _confirm('Leave community?',
+        'You will stop receiving messages from ${_c['name']}.', 'Leave')) {
+      return;
+    }
+    try {
+      await _sb.rpc('leave_community', params: {'cid': widget.communityId});
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (_) {
+      _toast('Could not leave.');
+    }
+  }
+
+  Future<void> _edit() async {
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => CommunityEditScreen(community: _c),
+    ));
+    if (saved == true) _load();
+  }
+
+  // ------------------------------------------------------------- sheets
+
+  Widget _sheetRow(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 11),
+        child: Row(children: [
+          Expanded(
+            child: Text(label,
+                style: const TextStyle(color: _grey, fontSize: 15.5)),
+          ),
+          Text(value,
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w600)),
+        ]),
+      );
+
+  void _sheet(Widget child) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF14171B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  void _details() {
+    _sheet(Column(mainAxisSize: MainAxisSize.min, children: [
+      const Align(
+        alignment: Alignment.centerLeft,
+        child: Text('Community details',
+            style: TextStyle(
+                color: Colors.white, fontSize: 19, fontWeight: FontWeight.w600)),
+      ),
+      const SizedBox(height: 8),
+      _sheetRow('Created', _date((_stats['created_at'] ?? '').toString())),
+      _sheetRow('Current members', '${_stats['current'] ?? 0}'),
+      _sheetRow('Removed members', '${_stats['removed'] ?? 0}'),
+      _sheetRow('Left on their own', '${_stats['left'] ?? 0}'),
+      const Divider(color: Color(0xFF242A30)),
+      _sheetRow('Total members (all time)', '${_stats['total'] ?? 0}'),
+    ]));
+  }
+
+  void _verification() {
+    _sheet(Column(mainAxisSize: MainAxisSize.min, children: [
+      const Icon(Icons.verified, color: Color(0xFF3B9BFF), size: 44),
+      const SizedBox(height: 12),
+      Text(
+        _c['is_verified'] == true
+            ? 'This community is verified'
+            : 'Get your community verified',
+        style: const TextStyle(
+            color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(height: 8),
+      const Text(
+        'Verified communities get a badge so members know they are official.',
+        textAlign: TextAlign.center,
+        style: TextStyle(color: _grey, fontSize: 14.5),
+      ),
+      const SizedBox(height: 16),
+      if (_c['is_verified'] != true)
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+                backgroundColor: kCommAccent, foregroundColor: Colors.black),
+            onPressed: () {
+              Navigator.pop(context);
+              _toast('Verification requests are coming soon.');
+            },
+            child: const Text('Request verification'),
+          ),
+        ),
+    ]));
+  }
+
+  void _settings() {
+    var muted = _muted;
+    var react = _c['allow_reactions'] != false;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF14171B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 18, 8, 10),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Padding(
+                padding: EdgeInsets.only(left: 12, bottom: 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Settings',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w600)),
+                ),
+              ),
+              SwitchListTile(
+                activeColor: kCommAccent,
+                title: const Text('Mute notifications',
+                    style: TextStyle(color: Colors.white)),
+                value: muted,
+                onChanged: (v) async {
+                  set(() => muted = v);
+                  _muted = v;
+                  try {
+                    await _sb.rpc('set_community_muted', params: {
+                      'cid': widget.communityId,
+                      'p_muted': v,
+                    });
+                  } catch (_) {
+                    _toast('Could not update.');
+                  }
+                },
+              ),
+              if (_isAdmin)
+                SwitchListTile(
+                  activeColor: kCommAccent,
+                  title: const Text('Allow reactions',
+                      style: TextStyle(color: Colors.white)),
+                  subtitle: const Text('Members can react to messages',
+                      style: TextStyle(color: _grey)),
+                  value: react,
+                  onChanged: (v) async {
+                    set(() => react = v);
+                    _c['allow_reactions'] = v;
+                    try {
+                      await _sb
+                          .from('communities')
+                          .update({'allow_reactions': v}).eq(
+                              'id', widget.communityId);
+                    } catch (_) {
+                      _toast('Could not update.');
+                    }
+                  },
+                ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _post() async {
+    await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => CreatePostScreen(
+        communityId: widget.communityId,
+        communityName: _c['name']?.toString(),
+      ),
+    ));
+  }
+
+  // ------------------------------------------------------------- pieces
+
+  PopupMenuItem<String> _item(String v, IconData icon, String label,
+          {Color color = Colors.white}) =>
+      PopupMenuItem<String>(
+        value: v,
+        child: Row(children: [
+          Icon(icon, color: color, size: 22),
+          const SizedBox(width: 14),
+          Text(label, style: TextStyle(color: color, fontSize: 16)),
+        ]),
+      );
+
+  Widget _menu() => PopupMenuButton<String>(
+        icon: const Icon(Icons.more_vert, color: Colors.white),
+        color: const Color(0xFF1C1C1E),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        onSelected: (v) {
+          switch (v) {
+            case 'details':
+              _details();
+              break;
+            case 'edit':
+              _edit();
+              break;
+            case 'verify':
+              _verification();
+              break;
+            case 'leave':
+              _leave();
+              break;
+            case 'post':
+              _post();
+              break;
+            case 'settings':
+              _settings();
+              break;
+          }
+        },
+        itemBuilder: (_) => [
+          _item('details', Icons.info_outline, 'Community details'),
+          if (_isAdmin) _item('edit', Icons.edit_outlined, 'Edit community'),
+          _item('verify', Icons.verified_outlined, 'Verification'),
+          if (_role != 'owner')
+            _item('leave', Icons.logout, 'Leave community', color: _red),
+          if (_isAdmin)
+            _item('post', Icons.dynamic_feed_outlined, 'Post'),
+          _item('settings', Icons.settings_outlined, 'Settings'),
+        ],
+      );
+
+  Widget _roleChip(String role) {
+    final owner = role == 'owner';
+    final color = owner ? const Color(0xFFF5B942) : const Color(0xFF4F8FE8);
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withAlpha(36),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(owner ? 'Owner' : 'Admin',
+          style: TextStyle(color: color, fontSize: 12.5)),
+    );
+  }
+
+  Widget _member(Map<String, dynamic> m) {
+    final p = m['profiles'] as Map?;
+    final uid = m['user_id'].toString();
+    final role = m['role'].toString();
+    final isMe = uid == _me;
+    final name = (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
+    final canManage =
+        !isMe && role != 'owner' && _isAdmin && !(role == 'admin' && _role != 'owner');
+
+    return InkWell(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => ProfileScreen(userId: uid)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
+        child: Row(children: [
+          VAvatar(url: p?['avatar_url']?.toString(), size: 46),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Flexible(
+                    child: Text(isMe ? '$name (You)' : name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w600)),
+                  ),
+                  if (p?['is_verified'] == true) ...[
+                    const SizedBox(width: 5),
+                    const VerifiedBadge(size: 15),
+                  ],
+                ]),
+                if (role != 'member')
+                  _roleChip(role)
+                else
+                  const Text('Member',
+                      style: TextStyle(color: _grey, fontSize: 13.5)),
+              ],
+            ),
+          ),
+          if (canManage)
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert, color: Colors.white70),
+              color: const Color(0xFF1C1C1E),
+              onSelected: (v) {
+                if (v == 'admin') _setRole(uid, 'admin');
+                if (v == 'member') _setRole(uid, 'member');
+                if (v == 'remove') _remove(uid, name);
+              },
+              itemBuilder: (_) => [
+                if (role == 'member')
+                  const PopupMenuItem(
+                    value: 'admin',
+                    child: Text('Make admin',
+                        style: TextStyle(color: Colors.white)),
+                  ),
+                if (role == 'admin')
+                  const PopupMenuItem(
+                    value: 'member',
+                    child: Text('Remove as admin',
+                        style: TextStyle(color: Colors.white)),
+                  ),
+                const PopupMenuItem(
+                  value: 'remove',
+                  child: Text('Remove from community',
+                      style: TextStyle(color: _red)),
+                ),
+              ],
+            )
+          else
+            const SizedBox(width: 48),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = (_stats['current'] ?? _members.length) as int;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        iconTheme: const IconThemeData(color: Colors.white),
+        title: const Text('Community info',
+            style: TextStyle(color: Colors.white, fontSize: 17)),
+        actions: [if (!_loading) _menu()],
+      ),
+      body: _loading
+          ? const Center(
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: Colors.white),
+            )
+          : ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    CommunityBanner(
+                        url: _c['banner_url']?.toString(), height: 230),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: -52,
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: Colors.black,
+                            borderRadius: BorderRadius.circular(36),
+                          ),
+                          child: CommunityAvatar(
+                              url: _c['avatar_url']?.toString(), size: 98),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 64),
+                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Flexible(
+                    child: Text(_c['name'].toString(),
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w600)),
+                  ),
+                  if (_c['is_verified'] == true) ...[
+                    const SizedBox(width: 7),
+                    const VerifiedBadge(size: 21),
+                  ],
+                ]),
+                const SizedBox(height: 4),
+                Center(
+                  child: Text(count == 1 ? '1 member' : '$count members',
+                      style: const TextStyle(color: _grey, fontSize: 15)),
+                ),
+                if ((_c['description'] ?? '').toString().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(28, 12, 28, 0),
+                    child: Text(_c['description'].toString(),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 14.5, height: 1.35)),
+                  ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 28, 20, 8),
+                  child: Text('MEMBERS',
+                      style: TextStyle(
+                          color: _grey, fontSize: 13.5, letterSpacing: 0.6)),
+                ),
+                for (final m in _members) _member(m),
+                const SizedBox(height: 40),
+              ],
+            ),
+    );
+  }
+}
+
+// ====================================================================
+// Edit community
+// ====================================================================
+
+class CommunityEditScreen extends StatefulWidget {
+  const CommunityEditScreen({super.key, required this.community});
+
+  final Map<String, dynamic> community;
+
+  @override
+  State<CommunityEditScreen> createState() => _CommunityEditScreenState();
+}
+
+class _CommunityEditScreenState extends State<CommunityEditScreen> {
+  final _sb = Supabase.instance.client;
+  late final _name =
+      TextEditingController(text: widget.community['name']?.toString() ?? '');
+  late final _desc = TextEditingController(
+      text: widget.community['description']?.toString() ?? '');
+
+  XFile? _avatarFile;
+  XFile? _bannerFile;
+  Uint8List? _avatarBytes;
+  Uint8List? _bannerBytes;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _desc.dispose();
+    super.dispose();
+  }
+
+  void _toast(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
+  Future<void> _pick(bool avatar) async {
+    final x = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: avatar ? 800 : 1600,
+      imageQuality: 85,
+    );
+    if (x == null) return;
+    final bytes = await x.readAsBytes();
+    if (!mounted) return;
+    setState(() {
+      if (avatar) {
+        _avatarFile = x;
+        _avatarBytes = bytes;
+      } else {
+        _bannerFile = x;
+        _bannerBytes = bytes;
+      }
+    });
+  }
+
+  Future<String> _upload(String kind, XFile f, Uint8List bytes) async {
+    final id = widget.community['id'];
+    final ext = f.name.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
+    final path = '$id/${kind}_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await _sb.storage.from('community-media').uploadBinary(
+          path,
+          bytes,
+          fileOptions: FileOptions(
+            contentType: ext == 'png' ? 'image/png' : 'image/jpeg',
+          ),
+        );
+    return _sb.storage.from('community-media').getPublicUrl(path);
+  }
+
+  Future<void> _save() async {
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      _toast('Name can\'t be empty.');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      final update = <String, dynamic>{
+        'name': name,
+        'description': _desc.text.trim(),
+      };
+      if (_avatarFile != null && _avatarBytes != null) {
+        update['avatar_url'] = await _upload('avatar', _avatarFile!, _avatarBytes!);
+      }
+      if (_bannerFile != null && _bannerBytes != null) {
+        update['banner_url'] = await _upload('banner', _bannerFile!, _bannerBytes!);
+      }
+      await _sb
+          .from('communities')
+          .update(update)
+          .eq('id', widget.community['id']);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _saving = false);
+        _toast('Could not save. Try again.');
+      }
+    }
+  }
+
+  InputDecoration _dec(String label) => InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(color: _grey),
+        filled: true,
+        fillColor: const Color(0xFF14171B),
+        counterStyle: const TextStyle(color: _grey),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide.none,
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        iconTheme: const IconThemeData(color: Colors.white),
+        title: const Text('Edit community',
+            style: TextStyle(color: Colors.white, fontSize: 17)),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : _save,
+            child: _saving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white),
+                  )
+                : const Text('Save',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: EdgeInsets.zero,
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              CommunityBanner(
+                url: widget.community['banner_url']?.toString(),
+                bytes: _bannerBytes,
+                height: 230,
+              ),
+              Positioned(
+                right: 16,
+                bottom: 18,
+                child: GestureDetector(
+                  onTap: () => _pick(false),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.white24),
+                    ),
+                    child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.image_outlined, color: Colors.white, size: 18),
+                      SizedBox(width: 8),
+                      Text('Banner', style: TextStyle(color: Colors.white)),
+                    ]),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: -52,
+                child: Center(
+                  child: GestureDetector(
+                    onTap: () => _pick(true),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: Colors.black,
+                            borderRadius: BorderRadius.circular(36),
+                          ),
+                          child: CommunityAvatar(
+                            url: widget.community['avatar_url']?.toString(),
+                            bytes: _avatarBytes,
+                            size: 98,
+                          ),
+                        ),
+                        Positioned(
+                          right: -2,
+                          bottom: -2,
+                          child: Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1C1C1C),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.black, width: 3),
+                            ),
+                            child: const Icon(Icons.camera_alt,
+                                color: Colors.white, size: 16),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 76),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Column(children: [
+              TextField(
+                controller: _name,
+                maxLength: 40,
+                style: const TextStyle(color: Colors.white, fontSize: 16),
+                decoration: _dec('Community name'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _desc,
+                maxLength: 160,
+                minLines: 3,
+                maxLines: 4,
+                style: const TextStyle(color: Colors.white, fontSize: 15),
+                decoration: _dec('Description'),
+              ),
+              const SizedBox(height: 8),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Tap the picture or the Banner button to change them.',
+                  style: TextStyle(color: _grey, fontSize: 13.5),
+                ),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 40),
+        ],
+      ),
+    );
+  }
+}

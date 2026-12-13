@@ -20,7 +20,11 @@ class _Pic {
 }
 
 class CreatePostScreen extends StatefulWidget {
-  const CreatePostScreen({super.key});
+  const CreatePostScreen({super.key, this.communityId, this.communityName});
+
+  /// Set when posting as a community (from the community menu).
+  final String? communityId;
+  final String? communityName;
 
   @override
   State<CreatePostScreen> createState() => _CreatePostScreenState();
@@ -35,10 +39,14 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   bool _posting = false;
   String _name = '';
   String? _avatar;
+  String? _communityId;
+  String? _communityName;
 
   @override
   void initState() {
     super.initState();
+    _communityId = widget.communityId;
+    _communityName = widget.communityName;
     _loadMe();
   }
 
@@ -133,6 +141,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         'body': body.isEmpty ? null : body,
         'image_urls': urls,
         'image_ratios': ratios,
+        if (_communityId != null) 'community_id': _communityId,
       });
 
       if (!mounted) return;
@@ -150,6 +159,79 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       }
     } finally {
       if (mounted) setState(() => _posting = false);
+    }
+  }
+
+  Future<void> _pickCommunity() async {
+    try {
+      final rows = await _sb
+          .from('community_members')
+          .select('role, communities(id, name)')
+          .eq('user_id', _sb.auth.currentUser!.id)
+          .eq('status', 'active')
+          .or('role.eq.owner,role.eq.admin');
+
+      final list = [
+        for (final r in rows)
+          if (r['communities'] != null)
+            Map<String, dynamic>.from(r['communities'] as Map),
+      ];
+
+      if (!mounted) return;
+      if (list.isEmpty) {
+        showAuthError(context, 'You are not an admin of any community.');
+        return;
+      }
+
+      final picked = await showModalBottomSheet<Map<String, dynamic>>(
+        context: context,
+        backgroundColor: _dark,
+        builder: (sheet) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 14),
+              const Text(
+                'Post as',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 6),
+              ListTile(
+                leading: const Icon(Icons.person, color: _grey),
+                title: const Text('Yourself',
+                    style: TextStyle(color: Colors.white)),
+                trailing: _communityId == null
+                    ? const Icon(Icons.check, color: _blue)
+                    : null,
+                onTap: () => Navigator.of(sheet).pop(<String, dynamic>{}),
+              ),
+              for (final c in list)
+                ListTile(
+                  leading: const Icon(Icons.hub_rounded, color: _grey),
+                  title: Text(c['name'].toString(),
+                      style: const TextStyle(color: Colors.white)),
+                  trailing: _communityId == c['id'].toString()
+                      ? const Icon(Icons.check, color: _blue)
+                      : null,
+                  onTap: () => Navigator.of(sheet).pop(c),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      );
+
+      if (picked == null) return;
+      setState(() {
+        _communityId = picked['id']?.toString();
+        _communityName = picked['name']?.toString();
+      });
+    } catch (_) {
+      if (mounted) showAuthError(context, 'Could not load your communities.');
     }
   }
 
@@ -415,10 +497,13 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                                       dropdown: true,
                                     ),
                                     const SizedBox(width: 8),
-                                    _pill(
-                                      icon: Icons.sports_esports,
-                                      label: 'Ethics Clan',
-                                      dropdown: true,
+                                    GestureDetector(
+                                      onTap: _pickCommunity,
+                                      child: _pill(
+                                        icon: Icons.hub_rounded,
+                                        label: _communityName ?? 'No community',
+                                        dropdown: true,
+                                      ),
                                     ),
                                   ],
                                 ),

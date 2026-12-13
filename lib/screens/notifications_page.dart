@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'home_widgets.dart' show VAvatar;
+import 'post_view_screen.dart';
 import 'profile_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -34,6 +35,7 @@ String? _pick(Map? m, List<String> keys) {
 }
 
 const _imgKeys = [
+  'image_urls',
   'image_url',
   'media_url',
   'thumbnail_url',
@@ -272,9 +274,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
     _openProfile(n['actor_id'].toString());
   }
 
-  // TODO: swap this for your real post screen (needs the post screen file).
   void _openPost(String postId, Map<String, dynamic> n) {
-    _openProfile(n['actor_id'].toString());
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => PostViewScreen(postId: postId),
+    ));
   }
 
   // ------------------------------------------------------------- pieces

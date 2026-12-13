@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'chat_screen.dart';
+import 'community_tab.dart';
 import 'group_chat_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -346,8 +347,7 @@ class _CommsScreenState extends State<CommsScreen> {
       case 1:
         return _groupList();
       case 2:
-        return _placeholder(Icons.public, 'Communities',
-            'Communities are coming soon.');
+        return const CommunityTab();
       default:
         return _placeholder(Icons.lock_outline, 'Huddle', 'Unlock soon.');
     }
