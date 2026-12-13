@@ -291,8 +291,8 @@ String _timeAgo(String iso) {
   return '${d.inDays}d ago';
 }
 
-/// A thin line that fades out at both ends, so it blends into the background.
-/// It is a little more visible than before in the middle.
+/// A thin solid line between posts that runs from the left edge of the
+/// screen to the right edge (no fading at the ends).
 class _FadeDivider extends StatelessWidget {
   const _FadeDivider();
 
@@ -301,17 +301,7 @@ class _FadeDivider extends StatelessWidget {
     return Container(
       height: 1,
       margin: const EdgeInsets.only(top: 6),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            Color(0x00FFFFFF),
-            Color(0x38FFFFFF),
-            Color(0x38FFFFFF),
-            Color(0x00FFFFFF),
-          ],
-          stops: [0.0, 0.2, 0.8, 1.0],
-        ),
-      ),
+      color: const Color(0x33FFFFFF),
     );
   }
 }

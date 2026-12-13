@@ -505,6 +505,70 @@ class _ThinStorePainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
+/// Thin line bell for the top bar: a little fuller than a normal bell, with
+/// the same line weight as the search and Trade icons in the bottom bar.
+class _ThinBellIcon extends StatelessWidget {
+  const _ThinBellIcon({this.size = 29, this.color = Colors.white});
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(painter: _ThinBellPainter(color)),
+    );
+  }
+}
+
+class _ThinBellPainter extends CustomPainter {
+  const _ThinBellPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width;
+
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = s * 0.065
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..isAntiAlias = true;
+
+    // the bell: round dome, flared rim
+    final bell = Path()
+      ..moveTo(s * 0.14, s * 0.75)
+      ..cubicTo(s * 0.24, s * 0.67, s * 0.25, s * 0.55, s * 0.25, s * 0.43)
+      ..cubicTo(s * 0.25, s * 0.29, s * 0.36, s * 0.20, s * 0.50, s * 0.20)
+      ..cubicTo(s * 0.64, s * 0.20, s * 0.75, s * 0.29, s * 0.75, s * 0.43)
+      ..cubicTo(s * 0.75, s * 0.55, s * 0.76, s * 0.67, s * 0.86, s * 0.75)
+      ..close();
+
+    // the little top knob and the clapper underneath
+    final extras = Path()
+      ..moveTo(s * 0.50, s * 0.20)
+      ..lineTo(s * 0.50, s * 0.12)
+      ..moveTo(s * 0.40, s * 0.84)
+      ..arcToPoint(
+        Offset(s * 0.60, s * 0.84),
+        radius: Radius.circular(s * 0.10),
+        clockwise: false,
+      );
+
+    canvas.drawPath(bell, paint);
+    canvas.drawPath(extras, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ThinBellPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
 /// A small line shown above the posts while they are a saved copy.
 class _OfflineNotice extends StatelessWidget {
   const _OfflineNotice();
@@ -760,16 +824,13 @@ class _HomeFeedState extends State<_HomeFeed> {
                     child: Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        const Icon(
-                          Icons.notifications_none_rounded,
-                          size: 28,
-                          color: Colors.white,
-                        ),
+                        // thin line bell, same colour as the bottom bar icons
+                        const _ThinBellIcon(size: 29, color: _navIdle),
                         // red dot, only when there is something unread
                         if (widget.hasUnread)
                           Positioned(
                             right: 2,
-                            top: 1,
+                            top: 2,
                             child: Container(
                               width: 11,
                               height: 11,
@@ -872,6 +933,9 @@ class _HomeFeedState extends State<_HomeFeed> {
         children: [
           // fixed top bar: stays in place while the feed scrolls
           _header(),
+          const SizedBox(height: 8),
+          // faint line between the top bar and the statuses, edge to edge
+          Container(height: 1, color: _navLine),
           Expanded(
             child: NotificationListener<ScrollNotification>(
               onNotification: _onScroll,
@@ -902,4 +966,3 @@ class _HomeFeedState extends State<_HomeFeed> {
     );
   }
 }
-
