@@ -2,13 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 
+import 'profile_screen.dart';
+
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 
 /// Full screen viewer for one person's live statuses.
 /// - tap the right side: next, tap the left side: back
 /// - press and hold: pause
-/// - your own statuses have a delete button
+/// - tap the picture or name: open their profile
+/// - your own statuses have a delete button, others have a reply box
 class StatusViewerScreen extends StatefulWidget {
   const StatusViewerScreen({
     super.key,
@@ -31,10 +34,14 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     with SingleTickerProviderStateMixin {
   final _sb = Supabase.instance.client;
   late final AnimationController _anim;
+  final _reply = TextEditingController();
+  final _focus = FocusNode();
 
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
   bool _ready = false;
+  bool _sending = false;
+  bool _away = false; // on their profile
   int _index = 0;
   int _token = 0;
   VideoPlayerController? _video;
@@ -46,6 +53,8 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       ..addStatusListener((s) {
         if (s == AnimationStatus.completed) _next();
       });
+    // pause while typing a reply
+    _focus.addListener(() => _hold(_focus.hasFocus));
     _load();
   }
 
@@ -54,6 +63,8 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     _token++;
     _anim.dispose();
     _video?.dispose();
+    _reply.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -70,12 +81,8 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       _items = [];
     }
     if (!mounted) return;
-    if (_items.isEmpty) {
-      setState(() => _loading = false);
-      return;
-    }
     setState(() => _loading = false);
-    _start(0);
+    if (_items.isNotEmpty) _start(0);
   }
 
   Future<void> _start(int i) async {
@@ -93,37 +100,30 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) => old?.dispose());
 
     final item = _items[i];
+    var d = const Duration(seconds: 5);
     if (item['media_type'] == 'video') {
       final c = VideoPlayerController.networkUrl(
           Uri.parse(item['media_url'].toString()));
       try {
         await c.initialize();
+        if (token != _token || !mounted) {
+          await c.dispose();
+          return;
+        }
+        d = c.value.duration;
+        if (d == Duration.zero || d.inSeconds > 30) {
+          d = const Duration(seconds: 30);
+        }
+        _video = c;
       } catch (_) {
         await c.dispose();
-        if (token == _token && mounted) {
-          _anim.duration = const Duration(seconds: 4);
-          setState(() => _ready = true);
-          _anim.forward(from: 0);
-        }
-        return;
+        if (token != _token || !mounted) return;
       }
-      if (token != _token || !mounted) {
-        await c.dispose();
-        return;
-      }
-      var d = c.value.duration;
-      if (d == Duration.zero || d.inSeconds > 30) {
-        d = const Duration(seconds: 30);
-      }
-      _video = c;
-      c.setLooping(false);
-      c.play();
-      _anim.duration = d;
-      setState(() => _ready = true);
-      _anim.forward(from: 0);
-    } else {
-      _anim.duration = const Duration(seconds: 5);
-      setState(() => _ready = true);
+    }
+    _anim.duration = d;
+    setState(() => _ready = true);
+    if (!_focus.hasFocus && !_away) {
+      _video?.play();
       _anim.forward(from: 0);
     }
   }
@@ -136,11 +136,14 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     }
   }
 
-  void _prev() {
-    if (_index > 0) {
-      _start(_index - 1);
+  void _prev() => _start(_index > 0 ? _index - 1 : 0);
+
+  /// A tap while typing only closes the keyboard.
+  void _tap(VoidCallback go) {
+    if (_focus.hasFocus) {
+      _focus.unfocus();
     } else {
-      _start(0);
+      go();
     }
   }
 
@@ -152,15 +155,58 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     if (on) {
       _anim.stop();
       _video?.pause();
-    } else {
+    } else if (_ready && !_away && !_focus.hasFocus) {
       _video?.play();
       _anim.forward();
     }
   }
 
+  Future<void> _openProfile() async {
+    _focus.unfocus();
+    _away = true;
+    _hold(true);
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ProfileScreen(userId: widget.authorId),
+    ));
+    if (!mounted) return;
+    _away = false;
+    _hold(false);
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  /// The reply goes to their chat.
+  Future<void> _send() async {
+    final text = _reply.text.trim();
+    if (text.isEmpty || _sending) return;
+    setState(() => _sending = true);
+    try {
+      final cid =
+          await _sb.rpc('start_chat', params: {'other': widget.authorId});
+      await _sb.from('messages').insert({
+        'conversation_id': cid.toString(),
+        'sender_id': _sb.auth.currentUser!.id,
+        'body': 'Replied to your status: $text',
+      });
+      _reply.clear();
+      _focus.unfocus();
+      _snack('Reply sent');
+    } on PostgrestException catch (e) {
+      _snack(e.message);
+    } catch (_) {
+      _snack('Could not send your reply.');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
   Future<void> _delete() async {
-    _anim.stop();
-    _video?.pause();
+    _hold(true);
     final ok = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
@@ -180,8 +226,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       ),
     );
     if (ok != true) {
-      _video?.play();
-      _anim.forward();
+      _hold(false);
       return;
     }
     final item = _items[_index];
@@ -189,7 +234,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       await _sb.from('statuses').delete().eq('id', item['id']);
       try {
         final url = item['media_url'].toString();
-        final marker = '/status-media/';
+        const marker = '/status-media/';
         final at = url.indexOf(marker);
         if (at != -1) {
           await _sb.storage
@@ -198,13 +243,8 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
         }
       } catch (_) {}
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not delete the status.')),
-        );
-      }
-      _video?.play();
-      _anim.forward();
+      _snack('Could not delete the status.');
+      _hold(false);
       return;
     }
     _items.removeAt(_index);
@@ -243,11 +283,10 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
   }
 
   Widget _media() {
-    if (!_ready) {
-      return const Center(
-        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-      );
-    }
+    const spinner = Center(
+      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+    );
+    if (!_ready) return spinner;
     final item = _items[_index];
     if (item['media_type'] == 'video') {
       final v = _video;
@@ -263,19 +302,14 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
         ),
       );
     }
-    return SizedBox.expand(
-      child: Image.network(
-        item['media_url'].toString(),
-        fit: BoxFit.contain,
-        loadingBuilder: (c, child, p) => p == null
-            ? child
-            : const Center(
-                child: CircularProgressIndicator(
-                    strokeWidth: 2, color: Colors.white),
-              ),
-        errorBuilder: (c, e, s) => const Center(
-          child: Icon(Icons.broken_image_outlined, color: _grey, size: 40),
-        ),
+    return Image.network(
+      item['media_url'].toString(),
+      width: double.infinity,
+      height: double.infinity,
+      fit: BoxFit.contain,
+      loadingBuilder: (c, child, p) => p == null ? child : spinner,
+      errorBuilder: (c, e, s) => const Center(
+        child: Icon(Icons.broken_image_outlined, color: _grey, size: 40),
       ),
     );
   }
@@ -299,6 +333,54 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
               ),
             ),
           ),
+      ]),
+    );
+  }
+
+  Widget _tapArea(VoidCallback go, int flex) => Expanded(
+        flex: flex,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _tap(go),
+          onLongPressStart: (_) => _hold(true),
+          onLongPressEnd: (_) => _hold(false),
+        ),
+      );
+
+  Widget _replyBar() {
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(24),
+      borderSide: const BorderSide(color: Colors.white38),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+      child: Row(children: [
+        Expanded(
+          child: TextField(
+            controller: _reply,
+            focusNode: _focus,
+            maxLength: 500,
+            textInputAction: TextInputAction.send,
+            onSubmitted: (_) => _send(),
+            cursorColor: Colors.white,
+            style: const TextStyle(color: Colors.white),
+            decoration: InputDecoration(
+              hintText: 'Reply',
+              hintStyle: const TextStyle(color: Colors.white70),
+              counterText: '',
+              filled: true,
+              fillColor: Colors.black54,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              enabledBorder: border,
+              focusedBorder: border,
+            ),
+          ),
+        ),
+        IconButton(
+          onPressed: _sending ? null : _send,
+          icon: const Icon(Icons.send_outlined, color: Colors.white),
+        ),
       ]),
     );
   }
@@ -328,96 +410,88 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     }
     final item = _items[_index];
     final caption = (item['caption'] ?? '').toString();
+    final media = MediaQuery.of(context);
 
     return Scaffold(
       backgroundColor: Colors.black,
-      body: Stack(children: [
-        Positioned.fill(child: _media()),
-        // tap left = back, tap right = next, hold = pause
-        Positioned.fill(
-          child: Row(children: [
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _prev,
-                onLongPressStart: (_) => _hold(true),
-                onLongPressEnd: (_) => _hold(false),
-              ),
-            ),
-            Expanded(
-              flex: 2,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _next,
-                onLongPressStart: (_) => _hold(true),
-                onLongPressEnd: (_) => _hold(false),
-              ),
-            ),
-          ]),
-        ),
-        // top: bars and who posted it
-        SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              _bars(),
-              const SizedBox(height: 10),
-              Row(children: [
-                const SizedBox(width: 6),
-                _avatar(),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Row(children: [
-                    Flexible(
-                      child: Text(widget.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600)),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(_ago(item['created_at']?.toString()),
-                        style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                  ]),
-                ),
-                if (widget.mine)
-                  IconButton(
-                    onPressed: _delete,
-                    icon: const Icon(Icons.delete_outline, color: Colors.white),
-                  ),
-                IconButton(
-                  onPressed: _close,
-                  icon: const Icon(Icons.close, color: Colors.white),
-                ),
-              ]),
-            ]),
+      resizeToAvoidBottomInset: false,
+      // fills the whole screen so the picture is big and centred
+      body: SizedBox.expand(
+        child: Stack(children: [
+          Positioned.fill(child: _media()),
+          Positioned.fill(
+            child: Row(children: [_tapArea(_prev, 1), _tapArea(_next, 2)]),
           ),
-        ),
-        if (caption.isNotEmpty)
+          // top: bars and who posted it
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                _bars(),
+                const SizedBox(height: 10),
+                Row(children: [
+                  const SizedBox(width: 6),
+                  GestureDetector(onTap: _openProfile, child: _avatar()),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Row(children: [
+                      Flexible(
+                        child: GestureDetector(
+                          onTap: _openProfile,
+                          child: Text(widget.name,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(_ago(item['created_at']?.toString()),
+                          style: const TextStyle(
+                              color: Colors.white70, fontSize: 12)),
+                    ]),
+                  ),
+                  if (widget.mine)
+                    IconButton(
+                      onPressed: _delete,
+                      icon: const Icon(Icons.delete_outline,
+                          color: Colors.white),
+                    ),
+                  IconButton(
+                    onPressed: _close,
+                    icon: const Icon(Icons.close, color: Colors.white),
+                  ),
+                ]),
+              ]),
+            ),
+          ),
+          // bottom: caption, then the reply box
           Positioned(
             left: 0,
             right: 0,
-            bottom: 0,
-            child: IgnorePointer(
-              child: Container(
-                padding: EdgeInsets.fromLTRB(
-                    20, 40, 20, 24 + MediaQuery.of(context).padding.bottom),
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0x00000000), Color(0xCC000000)],
+            bottom: media.viewInsets.bottom > 0
+                ? media.viewInsets.bottom
+                : media.padding.bottom,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (caption.isNotEmpty)
+                IgnorePointer(
+                  child: Container(
+                    width: double.infinity,
+                    color: Colors.black45,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 20, vertical: 12),
+                    child: Text(caption,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 16, height: 1.35)),
                   ),
                 ),
-                child: Text(caption,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        color: Colors.white, fontSize: 16, height: 1.35)),
-              ),
-            ),
+              if (!widget.mine) _replyBar(),
+            ]),
           ),
-      ]),
+        ]),
+      ),
     );
   }
 }
