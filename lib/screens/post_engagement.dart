@@ -310,8 +310,9 @@ class _PostEngagementState extends State<PostEngagement> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
         child: Row(children: [
           _stat(_heart(), _likes, () => _setLiked(!_liked)),
-          // Reduced the gap so Like and Comment sit closer together.
-          const SizedBox(width: 12),
+          // Like and Comment sit close together (the buttons already have
+          // a little space around them).
+          const SizedBox(width: 0),
           _stat(
             const VBubbleIcon(size: 27),
             _comments,

@@ -1,4 +1,3 @@
-
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -38,7 +37,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // Existing navigation dimensions, positions, and brightness are preserved.
+  // Every icon below is sized so it looks the same size on screen
+  // (about 20 dp of visible shape). The icons themselves are unchanged.
   Widget _nav(
     IconData icon,
     IconData activeIcon,
@@ -46,6 +46,7 @@ class _HomeScreenState extends State<HomeScreen> {
     VoidCallback onTap, {
     bool on = false,
     bool tile = false,
+    double size = 24,
     Widget Function(Color color, bool on)? builder,
   }) {
     const color = Colors.white;
@@ -59,15 +60,15 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Center(
             child: tile
                 ? Container(
-                    width: 28,
-                    height: 28,
+                    width: 20.5,
+                    height: 20.5,
                     decoration: BoxDecoration(
-                      border: Border.all(color: Colors.white, width: 1.6),
-                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(color: Colors.white, width: 1.3),
+                      borderRadius: BorderRadius.circular(6.5),
                     ),
                     child: const Icon(
                       Icons.add_rounded,
-                      size: 18,
+                      size: 13,
                       color: Colors.white,
                     ),
                   )
@@ -75,7 +76,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ? builder(color, on)
                     : Icon(
                         on ? activeIcon : icon,
-                        size: 24,
+                        size: size,
                         color: color,
                       ),
           ),
@@ -101,14 +102,18 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           _HomeFeed(
             key: ValueKey(_refresh),
-            onSearch: () => setState(() => _index = 2),
+            onNotifications: _openNotifications,
           ),
           const CommsScreen(),
           const SearchScreen(),
         ],
       ),
       bottomNavigationBar: Container(
-        color: Colors.black,
+        decoration: const BoxDecoration(
+          color: Colors.black,
+          // faint line that separates the posts from the bottom bar
+          border: Border(top: BorderSide(color: Color(0xFF242424))),
+        ),
         child: SafeArea(
           top: false,
           child: SizedBox(
@@ -121,6 +126,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   'Home',
                   () => setState(() => _index = 0),
                   on: _index == 0,
+                  size: 27,
                 ),
                 _nav(
                   Icons.chat_bubble_outline_rounded,
@@ -129,7 +135,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   () => setState(() => _index = 1),
                   on: _index == 1,
                   builder: (color, on) => VCommsIcon(
-                    size: 24,
+                    size: 21,
                     color: color,
                   ),
                 ),
@@ -141,10 +147,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   tile: true,
                 ),
                 _nav(
-                  Icons.notifications_none_rounded,
-                  Icons.notifications_rounded,
-                  'Notifications',
-                  _openNotifications,
+                  Icons.search_rounded,
+                  Icons.search_rounded,
+                  'Search',
+                  () => setState(() => _index = 2),
+                  on: _index == 2,
+                  builder: (color, on) => const _BigCircleSearchIcon(size: 27),
                 ),
                 _nav(
                   Icons.storefront_outlined,
@@ -154,6 +162,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     context,
                     'Trade unlocks when V reaches 3,000 users',
                   ),
+                  size: 24,
                 ),
               ],
             ),
@@ -224,23 +233,27 @@ class _PullLogoState extends State<_PullLogo>
 
         return ColorFiltered(
           colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-          child: const VMark(width: 36),
+          // was 36: a little smaller now
+          child: const VMark(width: 30),
         );
       },
     );
   }
 }
 
-/// Option C search icon: large circular lens with a short, compact handle.
+/// Search icon: large circular lens with a short, compact handle.
+/// The line weight grows and shrinks with [size].
 class _BigCircleSearchIcon extends StatelessWidget {
-  const _BigCircleSearchIcon();
+  const _BigCircleSearchIcon({this.size = 30});
+
+  final double size;
 
   @override
   Widget build(BuildContext context) {
-    return const SizedBox(
-      width: 30,
-      height: 30,
-      child: CustomPaint(
+    return SizedBox(
+      width: size,
+      height: size,
+      child: const CustomPaint(
         painter: _BigCircleSearchPainter(),
       ),
     );
@@ -255,7 +268,7 @@ class _BigCircleSearchPainter extends CustomPainter {
     final paint = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.0
+      ..strokeWidth = size.width * 0.1
       ..strokeCap = StrokeCap.round
       ..isAntiAlias = true;
 
@@ -265,9 +278,10 @@ class _BigCircleSearchPainter extends CustomPainter {
       paint,
     );
 
+    // Shorter handle than before.
     final handle = Path()
       ..moveTo(size.width * 0.66, size.height * 0.65)
-      ..lineTo(size.width * 0.84, size.height * 0.83);
+      ..lineTo(size.width * 0.79, size.height * 0.78);
 
     canvas.drawPath(handle, paint);
   }
@@ -279,10 +293,10 @@ class _BigCircleSearchPainter extends CustomPainter {
 class _HomeFeed extends StatefulWidget {
   const _HomeFeed({
     super.key,
-    required this.onSearch,
+    required this.onNotifications,
   });
 
-  final VoidCallback onSearch;
+  final VoidCallback onNotifications;
 
   @override
   State<_HomeFeed> createState() => _HomeFeedState();
@@ -465,10 +479,14 @@ class _HomeFeedState extends State<_HomeFeed> {
                 alignment: Alignment.centerLeft,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: widget.onSearch,
+                  onTap: widget.onNotifications,
                   child: const Padding(
                     padding: EdgeInsets.all(6),
-                    child: _BigCircleSearchIcon(),
+                    child: Icon(
+                      Icons.notifications_none_rounded,
+                      size: 28,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ),
