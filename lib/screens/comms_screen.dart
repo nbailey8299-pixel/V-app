@@ -418,3 +418,78 @@ class _CommsScreenState extends State<CommsScreen> {
         (r['other_name'] ?? r['other_username'] ?? 'V user').toString();
     final avatar = r['other_avatar']?.toString();
     final unread = int.tryParse('${r['unread']}') ?? 0;
+    final at = r['last_at'] == null
+        ? null
+        : DateTime.parse(r['last_at'].toString()).toLocal();
+
+    return InkWell(
+      onTap: () => _open(
+        r['conversation_id'].toString(),
+        r['other_id'].toString(),
+        name,
+        avatar,
+      ),
+      child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          child: Row(children: [
+            ChatAvatar(url: avatar, size: 48),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(name,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 3),
+                  Text(_preview(r),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: unread > 0 ? Colors.white : _grey,
+                          fontSize: 14)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(at == null ? '' : chatAgo(at),
+                    style: const TextStyle(color: _grey, fontSize: 12)),
+                const SizedBox(height: 6),
+                if (unread > 0)
+                  Container(
+                    constraints: const BoxConstraints(minWidth: 21),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(unread > 99 ? '99+' : '$unread',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Colors.black,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700)),
+                  )
+                else
+                  const SizedBox(height: 21),
+              ],
+            ),
+          ]),
+        ),
+        Container(
+          height: 1,
+          margin: const EdgeInsets.only(left: 76),
+          color: _line,
+        ),
+      ]),
+    );
+  }
+}
