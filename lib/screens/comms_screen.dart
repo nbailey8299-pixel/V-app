@@ -2,14 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'chat_screen.dart';
+import 'group_chat_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 const _line = Color(0xFF1E1E1E);
+const _ringCyan = Color(0xFF3FC1E8);
+const _ringViolet = Color(0xFF8E6BE8);
 
 /// The Comms tab: Chat, Group, Community and Huddle.
-/// Only Chat works for now. Group and Community are placeholders and
-/// Huddle stays locked until VEIL.
+/// Chat and Group work. Community is a placeholder and Huddle stays locked
+/// until VEIL.
 class CommsScreen extends StatefulWidget {
   const CommsScreen({super.key});
 
@@ -22,6 +25,7 @@ class _CommsScreenState extends State<CommsScreen> {
   static const _tabs = ['Chat', 'Group', 'Community', 'Huddle'];
   int _tab = 0;
   late Future<List<Map<String, dynamic>>> _chats = _loadChats();
+  late Future<List<Map<String, dynamic>>> _groups = _loadGroups();
 
   String get _me => _sb.auth.currentUser!.id;
 
@@ -51,6 +55,20 @@ class _CommsScreenState extends State<CommsScreen> {
     setState(() => _chats = _loadChats());
     try {
       await _chats;
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> _loadGroups() async {
+    final rows = await _sb.rpc('my_groups');
+    return [
+      for (final r in (rows as List)) Map<String, dynamic>.from(r as Map),
+    ];
+  }
+
+  Future<void> _reloadGroups() async {
+    setState(() => _groups = _loadGroups());
+    try {
+      await _groups;
     } catch (_) {}
   }
 
@@ -189,14 +207,50 @@ class _CommsScreenState extends State<CommsScreen> {
     if (mounted) _reload();
   }
 
+  // -------------------------------------------------------------------------
+  // Groups
+  // -------------------------------------------------------------------------
+  Future<void> _newGroup() async {
+    final res = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      backgroundColor: _dark,
+      isScrollControlled: true,
+      builder: (_) => _NewGroupSheet(people: _loadConnected()),
+    );
+
+    if (res == null) return;
+
+    try {
+      final cid = await _sb.rpc('create_group', params: {
+        'p_name': res['name'],
+        'p_members': res['ids'],
+      });
+
+      if (!mounted) return;
+      await _openGroup(cid.toString(), res['name'].toString());
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Could not create the group. Try again.');
+    }
+  }
+
+  Future<void> _openGroup(String cid, String name) async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => GroupChatScreen(conversationId: cid, name: name),
+    ));
+
+    if (mounted) _reloadGroups();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      floatingActionButton: _tab == 0
+      floatingActionButton: (_tab == 0 || _tab == 1)
           ? FloatingActionButton(
               mini: true,
-              onPressed: _newChat,
+              onPressed: _tab == 0 ? _newChat : _newGroup,
               backgroundColor: const Color(0xFF1A1A1A),
               foregroundColor: Colors.white,
               elevation: 0,
@@ -285,8 +339,7 @@ class _CommsScreenState extends State<CommsScreen> {
       case 0:
         return _chatList();
       case 1:
-        return _placeholder(Icons.groups_outlined, 'Groups',
-            'Groups are coming soon.');
+        return _groupList();
       case 2:
         return _placeholder(Icons.public, 'Communities',
             'Communities are coming soon.');
@@ -311,6 +364,261 @@ class _CommsScreenState extends State<CommsScreen> {
     );
   }
 
+  // -------------------------------------------------------------------------
+  // Group tab
+  // -------------------------------------------------------------------------
+  Widget _groupList() {
+    return RefreshIndicator(
+      color: Colors.black,
+      backgroundColor: Colors.white,
+      onRefresh: _reloadGroups,
+      child: FutureBuilder<List<Map<String, dynamic>>>(
+        future: _groups,
+        builder: (context, snap) {
+          if (snap.connectionState != ConnectionState.done) {
+            return const Center(
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: Colors.white),
+            );
+          }
+
+          if (snap.hasError) {
+            return ListView(children: [
+              const SizedBox(height: 120),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: Text(
+                  'Could not load groups.\n\n${snap.error}',
+                  textAlign: TextAlign.center,
+                  style:
+                      const TextStyle(color: _grey, fontSize: 12, height: 1.4),
+                ),
+              ),
+            ]);
+          }
+
+          final groups = snap.data ?? [];
+
+          if (groups.isEmpty) {
+            return ListView(children: const [
+              SizedBox(height: 120),
+              Center(
+                child: Text('No groups yet.',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600)),
+              ),
+              SizedBox(height: 8),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: 40),
+                child: Text(
+                  'Tap + to start a group with the people you are connected with.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: _grey, fontSize: 14),
+                ),
+              ),
+            ]);
+          }
+
+          return ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 76),
+            itemCount: groups.length,
+            itemBuilder: (context, i) => _groupCard(groups[i]),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _groupAvatar(String? url, double size) {
+    final inner = (url != null && url.isNotEmpty)
+        ? ChatAvatar(url: url, size: size - 5)
+        : Container(
+            width: size - 5,
+            height: size - 5,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: Color(0xFF1C1C1C),
+            ),
+            child: Icon(Icons.groups_rounded, color: _grey, size: size * 0.45),
+          );
+
+    return Container(
+      padding: const EdgeInsets.all(2.5),
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [_ringCyan, _ringViolet],
+        ),
+      ),
+      child: inner,
+    );
+  }
+
+  Widget _groupCard(Map<String, dynamic> g) {
+    final name = (g['name'] ?? 'Group').toString();
+    final members = int.tryParse('${g['member_count']}') ?? 0;
+    final unread = int.tryParse('${g['unread']}') ?? 0;
+    final locked = g['locked'] == true;
+    final at = g['last_at'] == null
+        ? null
+        : DateTime.tryParse(g['last_at'].toString())?.toLocal();
+    final avatars = (g['member_avatars'] as List?) ?? const [];
+
+    String preview;
+    if (g['last_at'] == null) {
+      preview = 'No messages yet';
+    } else if (g['last_deleted'] == true) {
+      preview = 'Message deleted';
+    } else {
+      final who = (g['last_sender_name'] ?? '').toString();
+      final body = (g['last_body'] ?? '').toString().replaceAll('\n', ' ');
+      preview = who.isEmpty ? body : '$who: $body';
+    }
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _openGroup(g['conversation_id'].toString(), name),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: _line),
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF14151B), Color(0xFF0E0F13)],
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _groupAvatar(g['avatar_url']?.toString(), 46),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (locked) ...[
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.lock_outline_rounded,
+                              size: 13,
+                              color: _grey,
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$members ${members == 1 ? 'member' : 'members'}',
+                        style: const TextStyle(color: _grey, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      at == null ? '' : chatAgo(at),
+                      style: const TextStyle(color: _grey, fontSize: 11.5),
+                    ),
+                    const SizedBox(height: 6),
+                    if (unread > 0)
+                      Container(
+                        constraints: const BoxConstraints(minWidth: 19),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5.5,
+                          vertical: 2.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Text(
+                          unread > 99 ? '99+' : '$unread',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.black,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      )
+                    else
+                      const SizedBox(height: 18),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              preview,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: unread > 0 ? Colors.white : _grey,
+                fontSize: 12.5,
+              ),
+            ),
+            if (avatars.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 24,
+                child: Stack(
+                  children: [
+                    for (var i = 0; i < avatars.length; i++)
+                      Positioned(
+                        left: i * 16.0,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: const Color(0xFF0E0F13),
+                              width: 1.5,
+                            ),
+                          ),
+                          child: ChatAvatar(
+                            url: avatars[i]?.toString(),
+                            size: 24,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Chat tab
+  // -------------------------------------------------------------------------
   Widget _chatList() {
     return RefreshIndicator(
       color: Colors.black,
@@ -490,6 +798,201 @@ class _CommsScreenState extends State<CommsScreen> {
           color: _line,
         ),
       ]),
+    );
+  }
+}
+
+/// Bottom sheet: name the group and tick the people to add.
+class _NewGroupSheet extends StatefulWidget {
+  const _NewGroupSheet({required this.people});
+
+  final Future<List<Map<String, dynamic>>> people;
+
+  @override
+  State<_NewGroupSheet> createState() => _NewGroupSheetState();
+}
+
+class _NewGroupSheetState extends State<_NewGroupSheet> {
+  final _name = TextEditingController();
+  final _picked = <String>{};
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  bool get _ready => _name.text.trim().isNotEmpty && _picked.isNotEmpty;
+
+  void _create() {
+    Navigator.of(context).pop({
+      'name': _name.text.trim(),
+      'ids': _picked.toList(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.8,
+        child: Column(
+          children: [
+            const SizedBox(height: 16),
+            const Text(
+              'New group',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextField(
+                controller: _name,
+                maxLength: 40,
+                onChanged: (_) => setState(() {}),
+                style: const TextStyle(color: Colors.white, fontSize: 15),
+                decoration: InputDecoration(
+                  hintText: 'Group name',
+                  hintStyle: const TextStyle(color: _grey),
+                  counterText: '',
+                  filled: true,
+                  fillColor: const Color(0xFF1A1A1A),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 13,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _picked.isEmpty
+                      ? 'ADD PEOPLE'
+                      : 'ADD PEOPLE  (${_picked.length} selected)',
+                  style: const TextStyle(
+                    color: _grey,
+                    fontSize: 12,
+                    letterSpacing: 1,
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: FutureBuilder<List<Map<String, dynamic>>>(
+                future: widget.people,
+                builder: (context, snap) {
+                  if (snap.connectionState != ConnectionState.done) {
+                    return const Center(
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    );
+                  }
+
+                  if (snap.hasError) {
+                    return const Center(
+                      child: Text(
+                        'Could not load your connections.',
+                        style: TextStyle(color: _grey),
+                      ),
+                    );
+                  }
+
+                  final people = snap.data ?? [];
+
+                  if (people.isEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.all(32),
+                      child: Center(
+                        child: Text(
+                          'Connect with people first, then you can add them to a group.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: _grey, fontSize: 15),
+                        ),
+                      ),
+                    );
+                  }
+
+                  return ListView.builder(
+                    itemCount: people.length,
+                    itemBuilder: (context, i) {
+                      final p = people[i];
+                      final id = p['id'].toString();
+                      final name =
+                          (p['display_name'] ?? p['username'] ?? 'V user')
+                              .toString();
+
+                      return CheckboxListTile(
+                        value: _picked.contains(id),
+                        activeColor: Colors.white,
+                        checkColor: Colors.black,
+                        controlAffinity: ListTileControlAffinity.trailing,
+                        secondary: ChatAvatar(
+                          url: p['avatar_url']?.toString(),
+                          size: 42,
+                        ),
+                        title: Text(
+                          name,
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                        subtitle: Text(
+                          '@${p['username'] ?? ''}',
+                          style: const TextStyle(color: _grey),
+                        ),
+                        onChanged: (v) => setState(() {
+                          if (v == true) {
+                            _picked.add(id);
+                          } else {
+                            _picked.remove(id);
+                          }
+                        }),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: ElevatedButton(
+                  onPressed: _ready ? _create : null,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: Colors.black,
+                    disabledBackgroundColor: const Color(0xFF2A2A2A),
+                    disabledForegroundColor: _grey,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: const Text(
+                    'Create group',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
