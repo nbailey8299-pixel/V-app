@@ -14,8 +14,9 @@ class _Game {
   final int players;
 }
 
-/// Search tab: find people and games. With an empty search bar it shows
-/// suggested accounts, popular games and popular tags (all from real data).
+/// Search tab: find people and games. The screen stays clean until the
+/// search bar is focused; then it shows suggested accounts, popular games
+/// and popular tags (all from real data).
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
 
@@ -26,6 +27,7 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   final _sb = Supabase.instance.client;
   final _q = TextEditingController();
+  final _focus = FocusNode();
   Timer? _debounce;
 
   bool _homeLoading = true;
@@ -41,6 +43,9 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void initState() {
     super.initState();
+    _focus.addListener(() {
+      if (mounted) setState(() {});
+    });
     _loadHome();
   }
 
@@ -48,6 +53,7 @@ class _SearchScreenState extends State<SearchScreen> {
   void dispose() {
     _debounce?.cancel();
     _q.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -370,7 +376,10 @@ class _SearchScreenState extends State<SearchScreen> {
       ];
     }
 
-    // empty search bar: discover
+    // search bar not focused: keep the screen clean
+    if (!_focus.hasFocus) return [];
+
+    // focused with empty search bar: discover
     if (_homeLoading) return [_spinner()];
     return [
       if (_suggested.isNotEmpty) _title('Suggested Accounts'),
@@ -429,6 +438,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 Expanded(
                   child: TextField(
                     controller: _q,
+                    focusNode: _focus,
                     onChanged: _onChanged,
                     cursorColor: Colors.white,
                     style: const TextStyle(color: Colors.white, fontSize: 17),
@@ -451,10 +461,15 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           ),
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.only(bottom: 30),
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              children: _content(),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => FocusScope.of(context).unfocus(),
+              child: ListView(
+                padding: const EdgeInsets.only(bottom: 30),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                children: _content(),
+              ),
             ),
           ),
         ]),
