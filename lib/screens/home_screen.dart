@@ -1,4 +1,3 @@
-
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -38,7 +37,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // One slot of the bottom bar. Existing icon sizes and styling are preserved.
+  // Existing navigation dimensions and positions are preserved.
   Widget _nav(
     IconData icon,
     IconData activeIcon,
@@ -48,7 +47,9 @@ class _HomeScreenState extends State<HomeScreen> {
     bool tile = false,
     Widget Function(Color color, bool on)? builder,
   }) {
-    final color = (on || tile) ? Colors.white : _grey;
+    // All navigation icons now use the same white brightness as the Plus tile.
+    const color = Colors.white;
+
     return Expanded(
       child: Tooltip(
         message: label,
@@ -228,6 +229,51 @@ class _PullLogoState extends State<_PullLogo>
       },
     );
   }
+}
+
+/// C Big Circle search icon: larger circular lens and a short, thick handle.
+class _BigCircleSearchIcon extends StatelessWidget {
+  const _BigCircleSearchIcon();
+
+  @override
+  Widget build(BuildContext context) {
+    return const SizedBox(
+      width: 30,
+      height: 30,
+      child: CustomPaint(
+        painter: _BigCircleSearchPainter(),
+      ),
+    );
+  }
+}
+
+class _BigCircleSearchPainter extends CustomPainter {
+  const _BigCircleSearchPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.8
+      ..strokeCap = StrokeCap.round
+      ..isAntiAlias = true;
+
+    canvas.drawCircle(
+      Offset(size.width * 0.43, size.height * 0.42),
+      size.width * 0.29,
+      paint,
+    );
+
+    final handle = Path()
+      ..moveTo(size.width * 0.64, size.height * 0.64)
+      ..lineTo(size.width * 0.88, size.height * 0.89);
+
+    canvas.drawPath(handle, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _BigCircleSearchPainter oldDelegate) => false;
 }
 
 class _HomeFeed extends StatefulWidget {
@@ -422,11 +468,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                   onTap: widget.onSearch,
                   child: const Padding(
                     padding: EdgeInsets.all(6),
-                    child: Icon(
-                      Icons.search_rounded,
-                      size: 23,
-                      color: Colors.white,
-                    ),
+                    child: _BigCircleSearchIcon(),
                   ),
                 ),
               ),
