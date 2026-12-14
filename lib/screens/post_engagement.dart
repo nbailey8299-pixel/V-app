@@ -16,7 +16,7 @@ const _red = Color(0xFFFF3B4F);
 /// The photos of a post plus the row under them:
 /// heart, comment bubble and share (no numbers on the icons).
 /// The like and comment numbers sit inside the picture, bottom left.
-/// Text-only posts show no numbers at all.
+/// Text-only posts show the numbers as a line above the icons.
 /// - tap a photo: it opens full screen
 /// - double tap a photo: likes the post, and a heart pops up right where
 ///   you tapped, tilted a little
@@ -471,6 +471,19 @@ class _PostEngagementState extends State<PostEngagement> {
                 ),
               ),
           ],
+        ),
+      if (widget.urls.isEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+          child: Text(
+            '${_fmt(_likes)} ${_likes == 1 ? 'Like' : 'Likes'}  •  '
+            '${_fmt(_comments)} ${_comments == 1 ? 'Comment' : 'Comments'}',
+            style: const TextStyle(
+              color: Color(0xFF8A8A8A),
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
         ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
