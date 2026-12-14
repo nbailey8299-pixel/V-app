@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../widgets/v_bubble.dart';
+import '../widgets/v_voice.dart';
 import 'community_info_screen.dart';
 import 'community_widgets.dart';
 import 'home_widgets.dart' show VAvatar;
@@ -36,6 +37,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   int _members = 0;
   bool _ready = false;
   bool _announce = false;
+  bool _recording = false;
   Map<String, dynamic>? _replyingTo;
 
   List<Map<String, dynamic>> _messages = [];
@@ -240,6 +242,32 @@ class _CommunityScreenState extends State<CommunityScreen> {
       });
     } catch (_) {
       _toast('Could not send.');
+    }
+  }
+
+  Future<void> _sendVoice(String path, int ms) async {
+    final reply = _replyingTo;
+    if (!_isAdmin && reply == null) {
+      if (mounted) setState(() => _recording = false);
+      return;
+    }
+    try {
+      final url = await vUploadVoice(path);
+      if (reply != null) _open.add(_rootOf(reply)['id'].toString());
+      await _sb.from('community_messages').insert({
+        'community_id': widget.communityId,
+        'sender_id': _me,
+        'body': kVoiceText,
+        'audio_url': url,
+        'audio_ms': ms,
+        'reply_to': reply?['id'],
+        'is_announcement': false,
+      });
+      if (mounted) setState(() => _replyingTo = null);
+    } catch (_) {
+      _toast('Could not send the voice message.');
+    } finally {
+      if (mounted) setState(() => _recording = false);
     }
   }
 
@@ -646,7 +674,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
       constraints: BoxConstraints(maxWidth: maxW),
       padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
       decoration: vBubbleDecoration(mine),
-      child: Column(
+      child: IntrinsicWidth(
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (!mine)
@@ -670,11 +699,16 @@ class _CommunityScreenState extends State<CommunityScreen> {
             ),
           if (m['reply_to'] != null && m['reply_to'] != _rootOf(m)['id'])
             _quote(m),
-          Text.rich(
-            TextSpan(children: _spans(m['body'].toString())),
-            style:
-                const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
-          ),
+          if ((m['audio_url'] ?? '').toString().isNotEmpty)
+            VVoicePlayer(
+                url: m['audio_url'].toString(),
+                ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
+          else
+            Text.rich(
+              TextSpan(children: _spans(m['body'].toString())),
+              style: const TextStyle(
+                  color: Colors.white, fontSize: 15, height: 1.3),
+            ),
           const SizedBox(height: 3),
           Align(
             alignment: Alignment.centerRight,
@@ -683,6 +717,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           ),
           _chips(m['id'].toString()),
         ],
+      ),
       ),
     );
 
@@ -814,13 +849,33 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   ),
                 ]),
               ),
+            if (_recording)
+              VRecordBar(
+                onCancel: () {
+                  if (mounted) setState(() => _recording = false);
+                },
+                onSend: _sendVoice,
+              )
+            else
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              padding: const EdgeInsets.fromLTRB(4, 10, 12, 10),
               child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                if (_isAdmin)
+                  IconButton(
+                    onPressed: () => vShowAttachMenu(
+                      context,
+                      (what) => _toast('$what is coming soon.'),
+                    ),
+                    tooltip: 'Add',
+                    icon: const Icon(Icons.add, color: Colors.white, size: 27),
+                  )
+                else
+                  const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
                     controller: _ctrl,
                     focusNode: _focus,
+                    onChanged: (_) => setState(() {}),
                     minLines: 1,
                     maxLines: 4,
                     cursorColor: Colors.white,
@@ -834,6 +889,17 @@ class _CommunityScreenState extends State<CommunityScreen> {
                               : 'Message the community')
                           : 'Write your reply...',
                       hintStyle: const TextStyle(color: _grey),
+                      suffixIcon: _ctrl.text.trim().isNotEmpty
+                          ? null
+                          : IconButton(
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                  minWidth: 44, minHeight: 40),
+                              onPressed: () =>
+                                  setState(() => _recording = true),
+                              icon: const Icon(Icons.mic_none_rounded,
+                                  color: Colors.white70, size: 23),
+                            ),
                       contentPadding: const EdgeInsets.symmetric(
                           horizontal: 16, vertical: 11),
                       border: OutlineInputBorder(

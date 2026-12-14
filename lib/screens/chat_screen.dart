@@ -9,6 +9,7 @@ import 'profile_screen.dart';
 
 import 'post_engagement.dart';
 import '../widgets/v_bubble.dart';
+import '../widgets/v_voice.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
@@ -83,6 +84,7 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _sending = false;
   String? _editingId;
   String? _lastRead;
+  bool _recording = false;
 
   String get _me => _sb.auth.currentUser!.id;
 
@@ -271,6 +273,28 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  Future<void> _sendVoice(String path, int ms) async {
+    try {
+      final url = await vUploadVoice(path);
+      await _sb.from('messages').insert({
+        'conversation_id': widget.conversationId,
+        'sender_id': _me,
+        'body': kVoiceText,
+        'audio_url': url,
+        'audio_ms': ms,
+        if (_replyTo != null) 'reply_to': _replyTo!['id'],
+      });
+      _replyTo = null;
+      await _load();
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Could not send the voice message.');
+    } finally {
+      if (mounted) setState(() => _recording = false);
+    }
+  }
+
   Future<void> _delete(String id) async {
     try {
       await _sb.rpc('delete_message', params: {'mid': id});
@@ -407,64 +431,9 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  // The plus menu contains only the requested attachment options.
+  // The plus menu: Photos, Camera and Files.
   Future<void> _showPlusMenu() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: _dark,
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _sheetHandle(),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 8, 20, 12),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Add to message',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-          _menuTile(
-            title: 'Gallery',
-            icon: Icons.photo_outlined,
-            onTap: () {
-              Navigator.pop(sheet);
-              _notConnected('Gallery');
-            },
-          ),
-          _menuTile(
-            title: 'Files',
-            icon: Icons.insert_drive_file_outlined,
-            onTap: () {
-              Navigator.pop(sheet);
-              _notConnected('File attachments');
-            },
-          ),
-          _menuTile(
-            title: 'Stickers',
-            icon: Icons.sticky_note_2_outlined,
-            onTap: () {
-              Navigator.pop(sheet);
-              _notConnected('Stickers');
-            },
-          ),
-          _menuTile(
-            title: 'Schedule send',
-            icon: Icons.schedule_outlined,
-            onTap: () {
-              Navigator.pop(sheet);
-              _notConnected('Scheduled messages');
-            },
-          ),
-          const SizedBox(height: 8),
-        ]),
-      ),
-    );
+    await vShowAttachMenu(context, (what) => _notConnected(what));
   }
 
   Future<void> _showMoreMenu() async {
@@ -669,13 +638,14 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Container(
           constraints: BoxConstraints(maxWidth: maxW),
           margin: const EdgeInsets.only(bottom: 6),
-          padding: const EdgeInsets.fromLTRB(14, 9, 14, 7),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
           decoration: deleted
               ? BoxDecoration(
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: const Color(0xFF2A2A2A)))
               : vBubbleDecoration(mine),
-          child: Column(
+          child: IntrinsicWidth(
+            child: Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -694,7 +664,12 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               Align(
                 alignment: Alignment.centerLeft,
-                child: !deleted &&
+                child: (!deleted &&
+                        (m['audio_url'] ?? '').toString().isNotEmpty)
+                    ? VVoicePlayer(
+                        url: m['audio_url'].toString(),
+                        ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
+                    : !deleted &&
                         sharedPostId((m['body'] ?? '').toString()) != null
                     ? SharedPost(
                         postId: sharedPostId((m['body'] ?? '').toString())!,
@@ -752,6 +727,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 ]),
             ],
           ),
+          ),
         ),
       ),
     );
@@ -797,6 +773,14 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ]),
           ),
+        if (_recording)
+          VRecordBar(
+            onCancel: () {
+              if (mounted) setState(() => _recording = false);
+            },
+            onSend: _sendVoice,
+          )
+        else
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 6, 12, 10),
           child: Row(
@@ -829,8 +813,18 @@ class _ChatScreenState extends State<ChatScreen> {
                   decoration: InputDecoration(
                     hintText: 'Message',
                     hintStyle: const TextStyle(color: _grey),
+                    suffixIcon: has
+                        ? null
+                        : IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                                minWidth: 44, minHeight: 40),
+                            onPressed: () => setState(() => _recording = true),
+                            icon: const Icon(Icons.mic_none_rounded,
+                                color: Colors.white70, size: 23),
+                          ),
                     filled: true,
-                    fillColor: _dark,
+                    fillColor: const Color(0xFF16161A),
                     isDense: true,
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 16,
@@ -851,7 +845,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   height: 44,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: has ? Colors.white : _bubble,
+                    color: has ? Colors.white : const Color(0xFF2A2A2E),
                   ),
                   child: _sending
                       ? const Padding(
@@ -865,7 +859,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           _editingId != null
                               ? Icons.check
                               : Icons.arrow_upward,
-                          color: has ? Colors.black : _grey,
+                          color: has ? Colors.black : Colors.white,
                         ),
                 ),
               ),

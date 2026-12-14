@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'chat_screen.dart' show ChatAvatar;
 import 'group_info_screen.dart';
 import '../widgets/v_bubble.dart';
+import '../widgets/v_voice.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _line = Color(0xFF1E1E1E);
@@ -56,6 +57,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   late String _title = widget.name;
   bool _sending = false;
   bool _left = false;
+  bool _recording = false;
   Timer? _poll;
 
   String get _me => _sb.auth.currentUser?.id ?? '';
@@ -237,6 +239,29 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       _toast('Could not send. Try again.');
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _sendVoice(String path, int ms) async {
+    final reply = _replyTo;
+    try {
+      final url = await vUploadVoice(path);
+      await _sb.from('messages').insert({
+        'conversation_id': widget.conversationId,
+        'sender_id': _me,
+        'body': kVoiceText,
+        'audio_url': url,
+        'audio_ms': ms,
+        if (reply != null) 'reply_to': reply['id'],
+      });
+      if (mounted) setState(() => _replyTo = null);
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+      _loadState();
+    } catch (_) {
+      _toast('Could not send the voice message.');
+    } finally {
+      if (mounted) setState(() => _recording = false);
     }
   }
 
@@ -657,7 +682,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               child: Container(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
                 decoration: vBubbleDecoration(mine),
-                child: Column(
+                child: IntrinsicWidth(
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -674,6 +700,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                         ),
                       ),
                     if (m['reply_to'] != null && !deleted) _quote(m, msgs),
+                    if (!deleted &&
+                        (m['audio_url'] ?? '').toString().isNotEmpty)
+                      VVoicePlayer(
+                          url: m['audio_url'].toString(),
+                          ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
+                    else
                     Text(
                       deleted
                           ? 'Message deleted'
@@ -696,6 +728,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                     ),
                     if (!deleted) _chips(m['id'].toString()),
                   ],
+                ),
                 ),
               ),
             ),
@@ -839,14 +872,33 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _replyBar(),
+                  if (_recording)
+                    VRecordBar(
+                      onCancel: () {
+                        if (mounted) setState(() => _recording = false);
+                      },
+                      onSend: _sendVoice,
+                    )
+                  else
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+                    padding: const EdgeInsets.fromLTRB(4, 8, 6, 8),
                     child: Row(
                       children: [
+                        IconButton(
+                          onPressed: () => vShowAttachMenu(
+                            context,
+                            (what) => _toast('$what is coming soon.'),
+                            tally: true,
+                          ),
+                          tooltip: 'Add',
+                          icon: const Icon(Icons.add,
+                              color: Colors.white, size: 27),
+                        ),
                         Expanded(
                           child: TextField(
                             controller: _input,
                             focusNode: _focus,
+                            onChanged: (_) => setState(() {}),
                             minLines: 1,
                             maxLines: 4,
                             textCapitalization: TextCapitalization.sentences,
@@ -855,8 +907,19 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                             decoration: InputDecoration(
                               hintText: 'Message',
                               hintStyle: const TextStyle(color: _grey),
+                              suffixIcon: _input.text.trim().isNotEmpty
+                                  ? null
+                                  : IconButton(
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                          minWidth: 44, minHeight: 40),
+                                      onPressed: () =>
+                                          setState(() => _recording = true),
+                                      icon: const Icon(Icons.mic_none_rounded,
+                                          color: Colors.white70, size: 23),
+                                    ),
                               filled: true,
-                              fillColor: const Color(0xFF1A1A1A),
+                              fillColor: const Color(0xFF16161A),
                               isDense: true,
                               contentPadding: const EdgeInsets.symmetric(
                                 horizontal: 14,

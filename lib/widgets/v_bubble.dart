@@ -84,16 +84,63 @@ BoxDecoration vBubbleDecoration(bool mine) => BoxDecoration(
           ? const LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xFF147D74), Color(0xFF0F5460)])
+              colors: [Color(0xFF3C3C3F), Color(0xFF2E2E31)])
           : null,
-      color: mine ? null : const Color(0xFF1B1F26),
+      color: mine ? null : const Color(0xFF15171C),
       borderRadius: BorderRadius.only(
-        topLeft: const Radius.circular(20),
-        topRight: const Radius.circular(20),
-        bottomLeft: Radius.circular(mine ? 20 : 6),
-        bottomRight: Radius.circular(mine ? 6 : 20),
+        topLeft: const Radius.circular(18),
+        topRight: const Radius.circular(18),
+        bottomLeft: Radius.circular(mine ? 18 : 5),
+        bottomRight: Radius.circular(mine ? 5 : 18),
       ),
     );
+
+/// The plus menu: round buttons for Photos, Camera, Files (and Tally in groups).
+/// [onPick] gets the label of the button that was tapped.
+Future<void> vShowAttachMenu(BuildContext context, ValueChanged<String> onPick,
+    {bool tally = false}) {
+  Widget tile(BuildContext sheet, IconData icon, String label) =>
+      GestureDetector(
+        onTap: () {
+          Navigator.pop(sheet);
+          onPick(label);
+        },
+        child: SizedBox(
+          width: 72,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: const BoxDecoration(
+                  shape: BoxShape.circle, color: Color(0xFF1C1C1F)),
+              child: Icon(icon, color: Colors.white, size: 26),
+            ),
+            const SizedBox(height: 8),
+            Text(label,
+                style: const TextStyle(color: Colors.white, fontSize: 13)),
+          ]),
+        ),
+      );
+
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: const Color(0xFF111111),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+    ),
+    builder: (sheet) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 22),
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+          tile(sheet, Icons.photo_outlined, 'Photos'),
+          tile(sheet, Icons.photo_camera_outlined, 'Camera'),
+          tile(sheet, Icons.insert_drive_file_outlined, 'Files'),
+          if (tally) tile(sheet, Icons.bar_chart_rounded, 'Tally'),
+        ]),
+      ),
+    ),
+  );
+}
 
 const vEmojis = ['❤️', '😂', '👍', '🔥', '😮', '😢'];
 
