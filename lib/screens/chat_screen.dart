@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'profile_screen.dart';
 
 import 'post_engagement.dart';
+import '../widgets/v_bubble.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
@@ -89,11 +90,20 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _load();
+    _loadLocal();
+    _reactSub = _sb
+        .from('message_reactions')
+        .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
+        .eq('conversation_id', widget.conversationId)
+        .listen((rows) {
+      if (mounted) setState(() => _reactions = rows);
+    }, onError: (_) {});
     _listen();
   }
 
   @override
   void dispose() {
+    _reactSub?.cancel();
     _sub?.cancel();
     _input.dispose();
     super.dispose();
@@ -172,6 +182,61 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (_) {}
   }
 
+  Set<String> _hidden = {};
+  List<String> _favs = [];
+
+  Future<void> _loadLocal() async {
+    final h = await vPrefList('hidden_messages');
+    final f = await vPrefList('fav_emojis');
+    if (mounted) {
+      setState(() {
+        _hidden = h.toSet();
+        _favs = f;
+      });
+    }
+  }
+
+  Future<void> _hide(String id) async {
+    setState(() => _hidden.add(id));
+    await vSaveList('hidden_messages', _hidden);
+  }
+
+  Future<void> _addFav(String id) async {
+    final e = await vAskEmoji(context);
+    if (e == null) return;
+    await _loadLocal();
+    await _toggleReact(id, e);
+  }
+
+  bool _canUnsend(Map<String, dynamic> m) =>
+      m['sender_id'].toString() == _me &&
+      DateTime.now().difference(DateTime.parse(m['created_at'].toString())) <
+          const Duration(minutes: 10);
+
+  StreamSubscription<dynamic>? _reactSub;
+  List<Map<String, dynamic>> _reactions = [];
+  Map<String, dynamic>? _replyTo;
+
+  Future<void> _toggleReact(String mid, String emoji) async {
+    final mine = _reactions.any((r) =>
+        r['message_id'].toString() == mid &&
+        r['user_id'].toString() == _me &&
+        r['emoji'] == emoji);
+    try {
+      await _sb
+          .from('message_reactions')
+          .delete()
+          .eq('message_id', mid)
+          .eq('user_id', _me);
+      if (!mine) {
+        await _sb.from('message_reactions').insert(
+            {'message_id': mid, 'user_id': _me, 'emoji': emoji});
+      }
+    } catch (_) {
+      _toast('Could not react.');
+    }
+  }
+
   Future<void> _send() async {
     final text = _input.text.trim();
     if (text.isEmpty || _sending) return;
@@ -190,7 +255,9 @@ class _ChatScreenState extends State<ChatScreen> {
           'conversation_id': widget.conversationId,
           'sender_id': _me,
           'body': text,
+          if (_replyTo != null) 'reply_to': _replyTo!['id'],
         });
+        _replyTo = null;
       }
 
       _input.clear();
@@ -234,9 +301,25 @@ class _ChatScreenState extends State<ChatScreen> {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: _dark,
+      isScrollControlled: true,
       builder: (sheet) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           _sheetHandle(),
+          vEmojiRow(_favs, (e) {
+            Navigator.pop(sheet);
+            _toggleReact(m['id'].toString(), e);
+          }, () {
+            Navigator.pop(sheet);
+            _addFav(m['id'].toString());
+          }),
+          ListTile(
+            leading: const Icon(Icons.reply, color: Colors.white),
+            title: const Text('Reply', style: TextStyle(color: Colors.white)),
+            onTap: () {
+              Navigator.pop(sheet);
+              setState(() => _replyTo = m);
+            },
+          ),
           ListTile(
             leading: const Icon(Icons.copy_rounded, color: Colors.white),
             title: const Text('Copy', style: TextStyle(color: Colors.white)),
@@ -264,7 +347,17 @@ class _ChatScreenState extends State<ChatScreen> {
                 });
               },
             ),
-          if (mine)
+            ListTile(
+              leading: const Icon(Icons.visibility_off_outlined,
+                  color: Colors.white),
+              title: const Text('Delete for me',
+                  style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.pop(sheet);
+                _hide(m['id'].toString());
+              },
+            ),
+          if (_canUnsend(m))
             ListTile(
               leading: const Icon(Icons.delete_outline, color: Colors.white),
               title: const Text(
@@ -562,25 +655,43 @@ class _ChatScreenState extends State<ChatScreen> {
 
     final Color bg =
         deleted ? Colors.transparent : (mine ? Colors.white : _bubble);
-    final Color fg = deleted ? _grey : (mine ? Colors.black : Colors.white);
+    final quoted = _msgs.where((x) => x['id'] == m['reply_to']);
+    final reacts = _reactions
+        .where((r) => r['message_id'].toString() == m['id'].toString())
+        .toList();
+    final Color fg = deleted ? _grey : Colors.white;
 
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-        onLongPress: () => _options(m),
+      child: VHold(
+        onHold: () => _options(m),
+        onSwipe: deleted ? null : () => setState(() => _replyTo = m),
         child: Container(
           constraints: BoxConstraints(maxWidth: maxW),
           margin: const EdgeInsets.only(bottom: 6),
           padding: const EdgeInsets.fromLTRB(14, 9, 14, 7),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(18),
-            border: deleted ? Border.all(color: const Color(0xFF2A2A2A)) : null,
-          ),
+          decoration: deleted
+              ? BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFF2A2A2A)))
+              : vBubbleDecoration(mine),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (!deleted && quoted.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 5),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                      color: Colors.black26,
+                      borderRadius: BorderRadius.circular(10)),
+                  child: Text((quoted.first['body'] ?? '').toString(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          const TextStyle(color: Colors.white70, fontSize: 13)),
+                ),
               Align(
                 alignment: Alignment.centerLeft,
                 child: !deleted &&
@@ -604,10 +715,41 @@ class _ChatScreenState extends State<ChatScreen> {
               Text(
                 edited && !deleted ? 'Edited · $time' : time,
                 style: TextStyle(
-                  color: mine && !deleted ? Colors.black54 : _grey,
+                  color: mine && !deleted ? Colors.white70 : _grey,
                   fontSize: 11,
                 ),
               ),
+              if (!deleted && reacts.isNotEmpty)
+                Wrap(spacing: 6, children: [
+                  for (final r in reacts)
+                    GestureDetector(
+                      onTap: () => showModalBottomSheet<void>(
+                        context: context,
+                        backgroundColor: _dark,
+                        builder: (_) => SafeArea(
+                          child: FutureBuilder(
+                            future: _sb
+                                .from('profiles')
+                                .select('username, display_name, avatar_url')
+                                .eq('id', r['user_id'])
+                                .single(),
+                            builder: (_, snap) => ListTile(
+                              leading: ChatAvatar(
+                                  url: snap.data?['avatar_url']?.toString(),
+                                  size: 36),
+                              title: Text(
+                                  '${snap.data?['display_name'] ?? snap.data?['username'] ?? '...'}',
+                                  style: const TextStyle(color: Colors.white)),
+                              trailing: Text('${r['emoji']}',
+                                  style: const TextStyle(fontSize: 22)),
+                            ),
+                          ),
+                        ),
+                      ),
+                      child: Text('${r['emoji']}',
+                          style: const TextStyle(fontSize: 18)),
+                    ),
+                ]),
             ],
           ),
         ),
@@ -621,6 +763,19 @@ class _ChatScreenState extends State<ChatScreen> {
     return SafeArea(
       top: false,
       child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (_replyTo != null)
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.reply, color: _grey),
+            title: Text((_replyTo!['body'] ?? '').toString(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70)),
+            trailing: IconButton(
+              icon: const Icon(Icons.close, color: _grey),
+              onPressed: () => setState(() => _replyTo = null),
+            ),
+          ),
         if (_editingId != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 6, 8, 0),
@@ -747,7 +902,10 @@ class _ChatScreenState extends State<ChatScreen> {
                       reverse: true,
                       padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
                       itemCount: _msgs.length,
-                      itemBuilder: (context, i) => _bubbleFor(_msgs[i]),
+                      itemBuilder: (context, i) =>
+                          _hidden.contains(_msgs[i]['id'].toString())
+                              ? const SizedBox.shrink()
+                              : _bubbleFor(_msgs[i]),
                     ),
         ),
         _inputBar(),

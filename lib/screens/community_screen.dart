@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../widgets/v_bubble.dart';
 import 'community_info_screen.dart';
 import 'community_widgets.dart';
 import 'home_widgets.dart' show VAvatar;
@@ -39,6 +42,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
   List<Map<String, dynamic>> _reactions = [];
   final Map<String, Map<String, dynamic>> _profiles = {};
   final Set<String> _admins = {};
+
+  final Set<String> _hidden = {};
+  final Set<String> _open = {};
+  List<String> _favs = [];
 
   String get _me => _sb.auth.currentUser?.id ?? '';
   bool get _isAdmin => _role == 'owner' || _role == 'admin';
@@ -93,6 +100,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
         return;
       }
 
+      final prefs = await SharedPreferences.getInstance();
+      _hidden.addAll(prefs.getStringList('hidden_community') ?? []);
+      _favs = prefs.getStringList('fav_emojis') ?? [];
       await _loadMeta();
 
       _msgSub = _sb
@@ -215,6 +225,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
     if (!_isAdmin && reply == null) return;
 
     _ctrl.clear();
+    if (reply != null) _open.add(_rootOf(reply)['id'].toString());
     setState(() {
       _replyingTo = null;
       _announce = false;
@@ -238,14 +249,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
         r['user_id'].toString() == _me &&
         r['emoji'] == emoji);
     try {
-      if (mine) {
-        await _sb
-            .from('community_reactions')
-            .delete()
-            .eq('message_id', messageId)
-            .eq('user_id', _me)
-            .eq('emoji', emoji);
-      } else {
+      // one reaction per person
+      await _sb
+          .from('community_reactions')
+          .delete()
+          .eq('message_id', messageId)
+          .eq('user_id', _me);
+      if (!mine) {
         await _sb.from('community_reactions').insert({
           'message_id': messageId,
           'community_id': widget.communityId,
@@ -256,6 +266,57 @@ class _CommunityScreenState extends State<CommunityScreen> {
     } catch (_) {
       _toast('Reactions are turned off.');
     }
+  }
+
+  Future<void> _addFav(String id) async {
+    final c = TextEditingController();
+    final e = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF14171B),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white, fontSize: 28),
+          decoration: const InputDecoration(hintText: 'Emoji'),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, c.text.trim()),
+              child: const Text('Add')),
+        ],
+      ),
+    );
+    if (e == null || e.isEmpty) return;
+    final emoji = e.characters.first;
+    _favs = [emoji, ..._favs.where((x) => x != emoji)].take(4).toList();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('fav_emojis', _favs);
+    await _toggleReact(id, emoji);
+  }
+
+  Future<void> _hide(Map<String, dynamic> m) async {
+    setState(() => _hidden.add(m['id'].toString()));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('hidden_community', _hidden.toList());
+  }
+
+  bool _canUnsend(Map<String, dynamic> m) {
+    final t = DateTime.tryParse(m['created_at'].toString());
+    return m['sender_id'].toString() == _me &&
+        t != null &&
+        DateTime.now().difference(t) < const Duration(minutes: 10);
+  }
+
+  Map<String, dynamic> _rootOf(Map<String, dynamic> m) {
+    var cur = m;
+    final seen = <dynamic>{};
+    while (cur['reply_to'] != null && seen.add(cur['id'])) {
+      final p = _messages.where((x) => x['id'] == cur['reply_to']);
+      if (p.isEmpty) break;
+      cur = p.first;
+    }
+    return cur;
   }
 
   Future<void> _pin(Map<String, dynamic> m) async {
@@ -317,6 +378,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -328,7 +390,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    for (final e in _emojis)
+                    for (final e in <String>{..._favs, ..._emojis}.take(6))
                       InkWell(
                         borderRadius: BorderRadius.circular(24),
                         onTap: () {
@@ -336,10 +398,17 @@ class _CommunityScreenState extends State<CommunityScreen> {
                           _toggleReact(id, e);
                         },
                         child: Padding(
-                          padding: const EdgeInsets.all(10),
+                          padding: const EdgeInsets.all(5),
                           child: Text(e, style: const TextStyle(fontSize: 28)),
                         ),
                       ),
+                    IconButton(
+                      icon: const Icon(Icons.add, color: Colors.white),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _addFav(id);
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -365,17 +434,27 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   _pin(m);
                 },
               ),
-            if (_isAdmin || m['sender_id'].toString() == _me)
+            if (_canUnsend(m))
               ListTile(
                 leading:
                     const Icon(Icons.delete_outline, color: Color(0xFFF43F5E)),
-                title: const Text('Delete',
+                title: const Text('Delete for everyone',
                     style: TextStyle(color: Color(0xFFF43F5E))),
                 onTap: () {
                   Navigator.pop(ctx);
                   _delete(m);
                 },
               ),
+            ListTile(
+              leading: const Icon(Icons.visibility_off_outlined,
+                  color: Colors.white),
+              title: const Text('Delete for me',
+                  style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _hide(m);
+              },
+            ),
             const SizedBox(height: 6),
           ],
         ),
@@ -427,7 +506,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       child: Wrap(spacing: 6, runSpacing: 6, children: [
         for (final e in counts.entries)
           GestureDetector(
-            onTap: _canReact ? () => _toggleReact(id, e.key) : null,
+            onTap: () => _who(id, e.key),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
               decoration: BoxDecoration(
@@ -446,6 +525,34 @@ class _CommunityScreenState extends State<CommunityScreen> {
             ),
           ),
       ]),
+    );
+  }
+
+  void _who(String id, String emoji) {
+    final ids = [
+      for (final r in _reactions)
+        if (r['message_id'].toString() == id && r['emoji'] == emoji)
+          r['user_id'].toString()
+    ];
+    final load = _loadProfiles(ids);
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF14171B),
+      builder: (_) => FutureBuilder<void>(
+        future: load,
+        builder: (_, __) => SafeArea(
+          child: ListView(shrinkWrap: true, children: [
+            for (final u in ids)
+              ListTile(
+                leading: VAvatar(
+                    url: _profiles[u]?['avatar_url']?.toString(), size: 36),
+                title: Text(_nameOf(u),
+                    style: const TextStyle(color: Colors.white)),
+                trailing: Text(emoji, style: const TextStyle(fontSize: 22)),
+              ),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -481,8 +588,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final sid = m['sender_id'].toString();
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
-      child: GestureDetector(
-        onTap: () => _actions(m),
+      child: VHold(
+        onHold: () => _actions(m),
+        onSwipe: () => _startReply(m),
         child: Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -537,15 +645,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final bubble = Container(
       constraints: BoxConstraints(maxWidth: maxW),
       padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
-      decoration: BoxDecoration(
-        color: mine ? const Color(0xFF0F3B3A) : const Color(0xFF16191E),
-        borderRadius: BorderRadius.only(
-          topLeft: const Radius.circular(16),
-          topRight: const Radius.circular(16),
-          bottomLeft: Radius.circular(mine ? 16 : 4),
-          bottomRight: Radius.circular(mine ? 4 : 16),
-        ),
-      ),
+      decoration: vBubbleDecoration(mine),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -568,7 +668,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ],
               ]),
             ),
-          if (m['reply_to'] != null) _quote(m),
+          if (m['reply_to'] != null && m['reply_to'] != _rootOf(m)['id'])
+            _quote(m),
           Text.rich(
             TextSpan(children: _spans(m['body'].toString())),
             style:
@@ -595,9 +696,50 @@ class _CommunityScreenState extends State<CommunityScreen> {
             VAvatar(url: p?['avatar_url']?.toString(), size: 32),
             const SizedBox(width: 8),
           ],
-          GestureDetector(onTap: () => _actions(m), child: bubble),
+          VHold(
+            onHold: () => _actions(m),
+            onSwipe: () => _startReply(m),
+            child: bubble,
+          ),
         ],
       ),
+    );
+  }
+
+  Widget _thread(Map<String, dynamic> root) {
+    final id = root['id'].toString();
+    final replies = _messages.reversed
+        .where((x) =>
+            x['id'] != root['id'] &&
+            !_hidden.contains(x['id'].toString()) &&
+            _rootOf(x)['id'] == root['id'])
+        .toList();
+    final open = _open.contains(id);
+    return Column(
+      key: ValueKey(id),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        root['is_announcement'] == true ? _announcement(root) : _bubble(root),
+        if (replies.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () =>
+                  setState(() => open ? _open.remove(id) : _open.add(id)),
+              child: Text(
+                  open
+                      ? 'Hide replies'
+                      : '${replies.length} ${replies.length == 1 ? 'reply' : 'replies'}',
+                  style: const TextStyle(color: kCommAccent)),
+            ),
+          ),
+        if (open)
+          for (final r in replies)
+            Padding(
+              padding: const EdgeInsets.only(left: 28),
+              child: _bubble(r),
+            ),
+      ],
     );
   }
 
@@ -619,7 +761,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Only admins can post. Tap a message to react or reply.',
+                'Only admins can post. Hold a message to react or reply.',
                 style: TextStyle(color: _grey, fontSize: 13.5),
               ),
             ),
@@ -732,6 +874,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final roots = _messages
+        .where((m) =>
+            _rootOf(m)['id'] == m['id'] &&
+            !_hidden.contains(m['id'].toString()))
+        .toList();
     final c = _community;
     return Scaffold(
       backgroundColor: Colors.black,
@@ -801,12 +948,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
                     : ListView.builder(
                         reverse: true,
                         padding: const EdgeInsets.symmetric(vertical: 10),
-                        itemCount: _messages.length,
+                        itemCount: roots.length,
                         itemBuilder: (context, i) {
-                          final m = _messages[i];
-                          return m['is_announcement'] == true
-                              ? _announcement(m)
-                              : _bubble(m);
+                          return _thread(roots[i]);
                         },
                       ),
               ),

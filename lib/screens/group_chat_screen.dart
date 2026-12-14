@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'chat_screen.dart' show ChatAvatar;
 import 'group_info_screen.dart';
+import '../widgets/v_bubble.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _line = Color(0xFF1E1E1E);
@@ -69,6 +70,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     _loadSettings();
     _watchReactions();
     _markRead();
+    _loadLocal();
 
     // Picks up a lock, mute or setting an admin just changed.
     _poll = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -238,28 +240,64 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     }
   }
 
+  Set<String> _hidden = {};
+  List<String> _favs = [];
+
+  Future<void> _loadLocal() async {
+    final h = await vPrefList('hidden_messages');
+    final f = await vPrefList('fav_emojis');
+    if (mounted) {
+      setState(() {
+        _hidden = h.toSet();
+        _favs = f;
+      });
+    }
+  }
+
+  Future<void> _hide(String id) async {
+    setState(() => _hidden.add(id));
+    await vSaveList('hidden_messages', _hidden);
+  }
+
+  Future<void> _addFav(String id) async {
+    final e = await vAskEmoji(context);
+    if (e == null) return;
+    await _loadLocal();
+    await _toggleReact(id, e);
+  }
+
+  bool _canUnsend(Map<String, dynamic> m) =>
+      m['sender_id'].toString() == _me &&
+      DateTime.now().difference(DateTime.parse(m['created_at'].toString())) <
+          const Duration(minutes: 10);
+
   Future<void> _toggleReact(String mid, String emoji) async {
     final mine = _reactions.any((r) =>
         r['message_id'].toString() == mid &&
         r['user_id'].toString() == _me &&
         r['emoji'] == emoji);
     try {
-      if (mine) {
-        await _sb
-            .from('message_reactions')
-            .delete()
-            .eq('message_id', mid)
-            .eq('user_id', _me)
-            .eq('emoji', emoji);
-      } else {
-        await _sb.from('message_reactions').insert({
-          'message_id': mid,
-          'user_id': _me,
-          'emoji': emoji,
-        });
+      await _sb
+          .from('message_reactions')
+          .delete()
+          .eq('message_id', mid)
+          .eq('user_id', _me);
+      if (!mine) {
+        await _sb.from('message_reactions').insert(
+            {'message_id': mid, 'user_id': _me, 'emoji': emoji});
       }
     } catch (_) {
       _toast('Could not react.');
+    }
+  }
+
+  Future<void> _delete(String id) async {
+    try {
+      await _sb.rpc('delete_message', params: {'mid': id});
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Could not delete.');
     }
   }
 
@@ -305,6 +343,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -312,23 +351,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             const SizedBox(height: 10),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  for (final e in _emojis)
-                    InkWell(
-                      borderRadius: BorderRadius.circular(24),
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        _toggleReact(id, e);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.all(9),
-                        child: Text(e, style: const TextStyle(fontSize: 27)),
-                      ),
-                    ),
-                ],
-              ),
+              child: vEmojiRow(_favs, (e) {
+                Navigator.pop(ctx);
+                _toggleReact(id, e);
+              }, () {
+                Navigator.pop(ctx);
+                _addFav(id);
+              }),
             ),
             if (_canSend)
               ListTile(
@@ -353,6 +382,27 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 onTap: () {
                   Navigator.pop(ctx);
                   _pin(m);
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.visibility_off_outlined,
+                  color: Colors.white),
+              title: const Text('Delete for me',
+                  style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _hide(m['id'].toString());
+              },
+            ),
+            if (_canUnsend(m))
+              ListTile(
+                leading:
+                    const Icon(Icons.delete_outline, color: Color(0xFFF43F5E)),
+                title: const Text('Delete for everyone',
+                    style: TextStyle(color: Color(0xFFF43F5E))),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _delete(id);
                 },
               ),
             const SizedBox(height: 6),
@@ -599,16 +649,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                   ? ChatAvatar(url: p?['avatar_url']?.toString(), size: 26)
                   : null,
             ),
-          GestureDetector(
-            onTap: () => _actions(m),
+          VHold(
+            onHold: () => _actions(m),
+            onSwipe: (_canSend && !deleted) ? () => _startReply(m) : null,
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxW),
               child: Container(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                decoration: BoxDecoration(
-                  color: mine ? _mine : _theirs,
-                  borderRadius: BorderRadius.circular(16),
-                ),
+                decoration: vBubbleDecoration(mine),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -656,26 +704,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       ),
     );
 
-    // Swipe right to reply.
-    return Dismissible(
-      key: ValueKey('msg_${m['id']}'),
-      direction: (_canSend && !deleted)
-          ? DismissDirection.startToEnd
-          : DismissDirection.none,
-      dismissThresholds: const {DismissDirection.startToEnd: 0.18},
-      confirmDismiss: (_) async {
-        _startReply(m);
-        return false;
-      },
-      background: const Align(
-        alignment: Alignment.centerLeft,
-        child: Padding(
-          padding: EdgeInsets.only(left: 14),
-          child: Icon(Icons.reply, color: _grey, size: 22),
-        ),
-      ),
-      child: row,
-    );
+    return KeyedSubtree(key: ValueKey('msg_${m['id']}'), child: row);
   }
 
   Widget _pinnedBar(List<Map<String, dynamic>> msgs) {
@@ -724,7 +753,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
         if (!snap.hasData) return const SizedBox.shrink();
 
-        final msgs = [...snap.data!]..sort(
+        final msgs = snap.data!
+            .where((x) => !_hidden.contains(x['id'].toString()))
+            .toList()
+          ..sort(
             (a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'),
           );
 
