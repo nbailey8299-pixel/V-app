@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../widgets/v_logo.dart';
 import 'home_widgets.dart';
 import 'post_engagement.dart';
 
@@ -175,23 +176,16 @@ class PAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const empty = ColoredBox(
-      color: _dark,
-      child: Icon(Icons.person, color: _grey, size: 34),
+      color: Colors.black,
+      child: Center(child: VLogo(width: 46)),
     );
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.all(2.5),
+        padding: EdgeInsets.all(live ? 2.5 : 1.5),
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: live ? Colors.white : null,
-          gradient: live
-              ? null
-              : const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFF54E7F0), Color(0xFF6B8CFF), Color(0xFFB45BFF)],
-                ),
+          color: live ? Colors.white : const Color(0xFF8A8A8A),
         ),
         child: Container(
           padding: const EdgeInsets.all(3),
@@ -251,40 +245,76 @@ class PUidLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-      child: Align(
-        alignment: Alignment.centerRight,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onCopy,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text.rich(
-                TextSpan(
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  children: [
-                    // the game name and the ID number
-                    TextSpan(
-                      text: '${shortGame(game)} UID: ',
-                      style: const TextStyle(color: _grey),
-                    ),
-                    TextSpan(
-                      text: uid,
-                      style: const TextStyle(color: _grey),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              const Icon(Icons.copy_rounded, size: 16, color: _grey),
-            ]),
-          ),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onCopy,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0E0E10),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFF2E2E33)),
         ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text.rich(
+            TextSpan(
+              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+              children: [
+                // the game name and the ID number
+                TextSpan(
+                  text: '${shortGame(game)} UID  |  ',
+                  style: const TextStyle(color: _grey),
+                ),
+                TextSpan(
+                  text: uid,
+                  style: const TextStyle(color: Color(0xFFD0D0D0)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Icon(Icons.copy_rounded, size: 16, color: _grey),
+        ]),
+      ),
+    );
+  }
+}
+
+/// The Message button on someone else's profile.
+class PMessageButton extends StatelessWidget {
+  const PMessageButton({super.key, required this.onTap, this.busy = false});
+
+  final VoidCallback onTap;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: busy ? null : onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0E0E10),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: const Color(0xFF3A3A40)),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white))
+              : const Icon(Icons.chat_bubble_outline_rounded,
+                  size: 18, color: Colors.white),
+          const SizedBox(width: 8),
+          const Text('Message',
+              style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500)),
+        ]),
       ),
     );
   }

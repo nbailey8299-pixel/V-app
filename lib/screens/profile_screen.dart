@@ -42,6 +42,102 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   String get _me => _sb.auth.currentUser!.id;
 
+  Map<String, dynamic>? _conn;
+  bool _connBusy = false;
+  bool _msgBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadConn();
+  }
+
+  Future<void> _loadConn() async {
+    if (_mine) return;
+    try {
+      final row = await _sb
+          .from('connections')
+          .select('id, requester, addressee, status')
+          .or('and(requester.eq.$_me,addressee.eq.$_uid),and(requester.eq.$_uid,addressee.eq.$_me)')
+          .maybeSingle();
+      if (mounted) setState(() => _conn = row);
+    } catch (_) {}
+  }
+
+  String get _connLabel {
+    final c = _conn;
+    if (c == null) return 'Connect';
+    if (c['status'] == 'accepted') return 'Remove connection';
+    if (c['addressee'] == _me) return 'Accept request';
+    return 'Cancel request';
+  }
+
+  IconData get _connIcon {
+    final c = _conn;
+    if (c == null) return Icons.person_add_alt_1_outlined;
+    if (c['status'] == 'accepted') return Icons.person_remove_outlined;
+    if (c['addressee'] == _me) return Icons.check_circle_outline;
+    return Icons.close;
+  }
+
+  Future<void> _connTap() async {
+    if (_connBusy) return;
+    _connBusy = true;
+    try {
+      final c = _conn;
+      if (c == null) {
+        await _sb
+            .from('connections')
+            .insert({'requester': _me, 'addressee': _uid});
+        _toast('Request sent');
+      } else if (c['status'] == 'pending' && c['addressee'] == _me) {
+        await _sb
+            .from('connections')
+            .update({'status': 'accepted'}).eq('id', c['id']);
+        _toast('Connected');
+      } else if (c['status'] == 'pending') {
+        await _sb.from('connections').delete().eq('id', c['id']);
+        _toast('Request cancelled');
+      } else {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+            backgroundColor: const Color(0xFF111111),
+            title: const Text('Remove connection?',
+                style: TextStyle(color: Colors.white, fontSize: 18)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(d).pop(false),
+                child: const Text('Cancel',
+                    style: TextStyle(color: Colors.white)),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(d).pop(true),
+                child: const Text('Remove',
+                    style: TextStyle(color: Colors.white)),
+              ),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        await _sb.from('connections').delete().eq('id', c['id']);
+        _toast('Connection removed');
+      }
+      await _loadConn();
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Something went wrong. Try again.');
+    } finally {
+      _connBusy = false;
+    }
+  }
+
+  // Needs the "open or create a conversation" code from comms_screen.dart.
+  Future<void> _message(Map<String, dynamic> p) async {
+    _toast('Messaging is coming soon');
+  }
+
   Future<Map<String, dynamic>?> _loadProfile() async {
     return await _sb
         .from('profiles')
@@ -58,6 +154,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _hasStatus = loadHasStatus(_uid);
       _reposts = loadReposts(_uid);
     });
+    _loadConn();
     try {
       await _posts;
     } catch (_) {}
@@ -103,6 +200,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 () => soon('Verification')),
           ]
         : [
+            _MenuItem(_connLabel, _connIcon, _connTap),
             _MenuItem('Block', Icons.block, () => soon('Block')),
             _MenuItem('Report', Icons.flag_outlined, () => soon('Report')),
             _MenuItem('Share profile', Icons.share_outlined,
@@ -254,10 +352,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final top = MediaQuery.of(context).padding.top;
     // Banner height: change this one number to make the banner taller/shorter.
     final bannerH = top + 140;
+    final hasUid = uid.isNotEmpty && uidGame.isNotEmpty;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(
-        height: bannerH + 70,
+        height: bannerH + ((!_mine && hasUid) ? 88 : 70),
         width: double.infinity,
         child: Stack(children: [
           Positioned(
@@ -319,19 +418,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
           ),
-          if (!_mine)
+          if (hasUid || !_mine)
             Positioned(
               right: 16,
-              top: bannerH,
-              child: PConnectButton(userId: _uid),
-            ),
-          if (uid.isNotEmpty && uidGame.isNotEmpty)
-            Positioned(
-              left: 0,
-              right: 0,
-              top: bannerH + 38,
-              child: PUidLine(
-                  game: uidGame, uid: uid, onCopy: () => _copyUid(uid)),
+              top: bannerH + 4,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (hasUid)
+                    PUidLine(
+                        game: uidGame, uid: uid, onCopy: () => _copyUid(uid)),
+                  if (hasUid && !_mine) const SizedBox(height: 8),
+                  if (!_mine)
+                    PMessageButton(
+                      busy: _msgBusy,
+                      onTap: () => _message(p),
+                    ),
+                ],
+              ),
             ),
         ]),
       ),
@@ -392,29 +496,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _tabs() {
-    Widget tab(int i, IconData icon) => Expanded(
+    Widget tab(int i, String label) => Expanded(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => setState(() => _tab = i),
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 12),
+              alignment: Alignment.center,
               decoration: BoxDecoration(
                 border: Border(
                   bottom: BorderSide(
-                    color: _tab == i ? _grey : const Color(0xFF2A2A2A),
+                    color: _tab == i ? Colors.white : const Color(0xFF2A2A2A),
                     width: 1.5,
                   ),
                 ),
               ),
-              child: Icon(icon, color: _tab == i ? Colors.white : _grey),
+              child: Text(label,
+                  style: TextStyle(
+                      color: _tab == i ? Colors.white : _grey,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600)),
             ),
           ),
         );
     return Padding(
       padding: const EdgeInsets.fromLTRB(19, 10, 19, 18),
       child: Row(children: [
-        tab(0, Icons.article_outlined),
-        tab(1, Icons.repeat),
+        tab(0, 'Posts'),
+        tab(1, 'Reposts'),
       ]),
     );
   }

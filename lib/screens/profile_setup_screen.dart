@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../widgets/v_logo.dart';
 import 'home_screen.dart';
 import 'profile_parts.dart';
 
@@ -12,6 +13,7 @@ import 'profile_parts.dart';
 const _grey = Color(0xFF8A8A8A);
 const _line = Color(0xFF3A3A3A);
 const _fill = Color(0xFF121212);
+const _blue = Color(0xFF4DA3FF);
 
 const _platformList = ['PC', 'PlayStation', 'Xbox', 'Mobile', 'Switch'];
 const _lookingList = ['Squad', 'Casual play', 'Ranked', 'Friends'];
@@ -57,6 +59,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   final Set<String> _platforms = {};
   String? _lookingFor;
   String? _uidGame;
+  bool _searchOpen = false;
 
   static final _userRe = RegExp(r'^[a-z0-9_.]{3,20}$');
   static final _uidRe = RegExp(r'^[A-Za-z0-9#_-]{4,24}$');
@@ -135,7 +138,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     if (!_userRe.hasMatch(_username.text.trim().toLowerCase())) {
       return 'Username: 3 to 20 letters, numbers, _ or .';
     }
-    if (_display.text.trim().isEmpty) return 'Add a display name';
+    if (visibleText(_display.text).isEmpty) return 'Add a display name';
     if (_words > 30) return 'Bio is over 30 words';
     if (_tags.length < 2) return 'Pick at least 2 game tags';
     if (_links.any(
@@ -229,79 +232,6 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     }
   }
 
-  // Small pencil beside the displayed name opens a focused editor.
-  Future<void> _editName(TextEditingController controller, String title,
-      {int maxLength = 30, List<TextInputFormatter>? formatters}) async {
-    final draft = TextEditingController(text: controller.text);
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: const Color(0xFF171717),
-        title: Text(title, style: const TextStyle(color: Colors.white)),
-        content: TextField(
-          controller: draft,
-          autofocus: true,
-          maxLength: maxLength,
-          inputFormatters: formatters,
-          cursorColor: Colors.white,
-          style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(
-            counterStyle: TextStyle(color: _grey),
-            enabledBorder: UnderlineInputBorder(
-              borderSide: BorderSide(color: _line),
-            ),
-            focusedBorder: UnderlineInputBorder(
-              borderSide: BorderSide(color: Colors.white),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel', style: TextStyle(color: _grey)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Save', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
-    );
-    if (saved == true && mounted) {
-      controller.text = draft.text.trim();
-      setState(() {});
-    }
-    draft.dispose();
-  }
-
-  Widget _nameLine(String value, String placeholder, VoidCallback onEdit,
-      {bool secondary = false}) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            value.isEmpty ? placeholder : value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: value.isEmpty ? _grey : Colors.white,
-              fontSize: secondary ? 16 : 18,
-              fontWeight: secondary ? FontWeight.w400 : FontWeight.w500,
-            ),
-          ),
-        ),
-        GestureDetector(
-          onTap: onEdit,
-          behavior: HitTestBehavior.opaque,
-          child: const Padding(
-            padding: EdgeInsets.all(5),
-            child: Icon(Icons.edit_outlined, size: 14, color: _grey),
-          ),
-        ),
-      ],
-    );
-  }
-
   // ---- save ----
   Future<void> _save() async {
     setState(() => _saving = true);
@@ -354,9 +284,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     }
   }
 
+
   // ---- small builders ----
   Widget _label(String t) => Padding(
-        padding: const EdgeInsets.only(top: 26, bottom: 10),
+        padding: const EdgeInsets.only(top: 26, bottom: 6),
         child: Text(t.toUpperCase(),
             style: const TextStyle(
                 color: _grey, fontSize: 12, letterSpacing: 1.2)),
@@ -367,6 +298,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     String hint, {
     List<TextInputFormatter>? formatters,
     int? maxLength,
+    String? prefix,
+    double size = 15,
+    FontWeight? weight,
+    Color color = Colors.white,
   }) {
     return TextField(
       controller: c,
@@ -374,24 +309,19 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       inputFormatters: formatters,
       maxLength: maxLength,
       cursorColor: Colors.white,
-      style: const TextStyle(color: Colors.white, fontSize: 15),
+      style: TextStyle(color: color, fontSize: size, fontWeight: weight),
       decoration: InputDecoration(
         hintText: hint,
-        hintStyle: const TextStyle(color: _grey),
+        hintStyle: TextStyle(color: _grey, fontSize: size),
+        prefixText: prefix,
+        prefixStyle: TextStyle(color: _grey, fontSize: size),
         counterText: '',
         isDense: true,
-        filled: true,
-        fillColor: _fill,
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: _line),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Colors.white),
-        ),
+        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+        enabledBorder:
+            const UnderlineInputBorder(borderSide: BorderSide(color: _line)),
+        focusedBorder: const UnderlineInputBorder(
+            borderSide: BorderSide(color: Colors.white)),
       ),
     );
   }
@@ -436,22 +366,18 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     } else if (_avatarUrl != null && _avatarUrl!.isNotEmpty) {
       img = Image.network(_avatarUrl!, fit: BoxFit.cover);
     } else {
-      img = const Icon(Icons.person, color: _grey, size: 48);
+      img = const Center(child: VLogo(width: 46));
     }
     return GestureDetector(
       onTap: () => _pick(true),
       child: Stack(clipBehavior: Clip.none, children: [
         Container(
-          width: 96,
-          height: 96,
-          padding: const EdgeInsets.all(2.5),
+          width: 92,
+          height: 92,
+          padding: const EdgeInsets.all(1.5),
           decoration: const BoxDecoration(
             shape: BoxShape.circle,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF54E7F0), Color(0xFF6B8CFF), Color(0xFFB45BFF)],
-            ),
+            color: Color(0xFF8A8A8A),
           ),
           child: Container(
             padding: const EdgeInsets.all(3),
@@ -459,20 +385,76 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
               shape: BoxShape.circle,
               color: Colors.black,
             ),
-            child: ClipOval(child: Center(child: img)),
+            child: ClipOval(child: SizedBox.expand(child: img)),
           ),
         ),
         Positioned(
           right: 0,
-          bottom: 0,
+          bottom: 4,
           child: Container(
             padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: Colors.white,
+              color: const Color(0xFF2A2A2A),
               border: Border.all(color: Colors.black, width: 2),
             ),
-            child: const Icon(Icons.camera_alt, size: 14, color: Colors.black),
+            child:
+                const Icon(Icons.camera_alt, size: 14, color: Colors.white),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _topBar() {
+    final missing = _missing;
+    final ready = missing == null;
+    return SizedBox(
+      height: 52,
+      child: Stack(children: [
+        Center(
+          child: Text(widget.editing ? 'Edit Profile' : 'Set up profile',
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600)),
+        ),
+        if (Navigator.of(context).canPop())
+          Align(
+            alignment: Alignment.centerLeft,
+            child: IconButton(
+              onPressed: () => Navigator.of(context).pop(),
+              icon: const Icon(Icons.chevron_left,
+                  color: Colors.white, size: 32),
+            ),
+          ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _saving
+                ? null
+                : () {
+                    if (ready) {
+                      _save();
+                    } else {
+                      _snack(missing ?? "");
+                    }
+                  },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white))
+                  : Text('Save',
+                      style: TextStyle(
+                          color: ready ? _blue : _grey,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600)),
+            ),
           ),
         ),
       ]),
@@ -488,19 +470,18 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       );
     }
     final top = MediaQuery.of(context).padding.top;
-    final bannerH = top + 140;
-    final missing = _missing;
-    final ready = missing == null;
+    const bannerH = 140.0;
 
     return Scaffold(
       backgroundColor: Colors.black,
       body: ListView(
         padding: EdgeInsets.zero,
         children: [
+          SizedBox(height: top),
+          _topBar(),
           SizedBox(
-            height: bannerH + 60,
+            height: bannerH + 46,
             child: Stack(clipBehavior: Clip.none, children: [
-              // banner, fading into the black background
               Positioned(
                 top: 0,
                 left: 0,
@@ -510,60 +491,24 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                   onTap: () => _pick(false),
                   child: Stack(fit: StackFit.expand, children: [
                     _banner(),
-                    const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Colors.transparent, Colors.black],
-                          stops: [0.35, 1.0],
-                        ),
-                      ),
-                    ),
                     Positioned(
-                      top: top + 10,
-                      right: 14,
+                      right: 12,
+                      bottom: 10,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 7),
+                        padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
+                          shape: BoxShape.circle,
                           color: Colors.black.withAlpha(150),
-                          borderRadius: BorderRadius.circular(18),
                           border: Border.all(color: _line),
                         ),
-                        child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(Icons.image_outlined,
-                              size: 15, color: Colors.white),
-                          SizedBox(width: 6),
-                          Text('Banner',
-                              style: TextStyle(
-                                  color: Colors.white, fontSize: 13)),
-                        ]),
+                        child: const Icon(Icons.add_a_photo_outlined,
+                            size: 16, color: Colors.white),
                       ),
                     ),
                   ]),
                 ),
               ),
-              if (Navigator.of(context).canPop())
-                Positioned(
-                  top: top + 8,
-                  left: 12,
-                  child: GestureDetector(
-                    onTap: () => Navigator.of(context).pop(),
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.black.withAlpha(150),
-                        border: Border.all(color: _line),
-                      ),
-                      child: const Icon(Icons.chevron_left,
-                          color: Colors.white),
-                    ),
-                  ),
-                ),
-              Positioned(left: 19, top: bannerH - 49, child: _avatar()),
+              Positioned(left: 19, top: bannerH - 46, child: _avatar()),
             ]),
           ),
           Padding(
@@ -571,28 +516,77 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _nameLine(
-                  _display.text,
-                  'Display name',
-                  () => _editName(_display, 'Display name'),
+                _label('Display name'),
+                _field(_display, 'Display name',
+                    maxLength: 30, size: 20, weight: FontWeight.w600),
+                _label('Username'),
+                _field(
+                  _username,
+                  'username',
+                  prefix: '@',
+                  maxLength: 20,
+                  size: 17,
+                  formatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9_.]'))
+                  ],
                 ),
-                _nameLine(
-                  _username.text.isEmpty ? '' : '@${_username.text}',
-                  'Username',
-                  () => _editName(
-                    _username,
-                    'Username',
-                    maxLength: 20,
-                    formatters: [
-                      FilteringTextInputFormatter.allow(
-                          RegExp(r'[a-zA-Z0-9_.]'))
+                _label('Bio'),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+                  decoration: BoxDecoration(
+                    color: _fill,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: _line),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TextField(
+                        controller: _bio,
+                        onChanged: (_) => setState(() {}),
+                        maxLines: 4,
+                        minLines: 2,
+                        cursorColor: Colors.white,
+                        style:
+                            const TextStyle(color: Colors.white, fontSize: 16),
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.zero,
+                          hintText: 'Write a short bio',
+                          hintStyle: TextStyle(color: _grey),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text('$_words/30 words',
+                          style: TextStyle(
+                              color: _words > 30 ? Colors.white : _grey,
+                              fontSize: 12)),
                     ],
                   ),
-                  secondary: true,
                 ),
-                _label('Game tags  ${_tags.length}/7'),
-                _field(_search, 'Search 700+ games', maxLength: 40),
-                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.only(top: 26, bottom: 10),
+                  child: Row(children: [
+                    Text('GAME TAGS  ${_tags.length}/7',
+                        style: const TextStyle(
+                            color: _grey, fontSize: 12, letterSpacing: 1.2)),
+                    const SizedBox(width: 10),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() {
+                        _searchOpen = !_searchOpen;
+                        if (!_searchOpen) _search.clear();
+                      }),
+                      child: Icon(_searchOpen ? Icons.close : Icons.search,
+                          size: 19, color: _grey),
+                    ),
+                  ]),
+                ),
+                if (_searchOpen) ...[
+                  _field(_search, 'Search 700+ games', maxLength: 40),
+                  const SizedBox(height: 12),
+                ],
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   if (_canRequest)
                     _chip('Request "${_search.text.trim()}"', false,
@@ -601,29 +595,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                   for (final g in _shown)
                     _chip(g, _tags.contains(g), () => _toggleTag(g)),
                 ]),
-                _label('Bio'),
-                TextField(
-                  controller: _bio,
-                  onChanged: (_) => setState(() {}),
-                  maxLines: 3,
-                  minLines: 1,
-                  cursorColor: Colors.white,
-                  style: const TextStyle(color: Colors.white, fontSize: 16),
-                  decoration: const InputDecoration(
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: EdgeInsets.zero,
-                    hintText: 'Write a short bio',
-                    hintStyle: TextStyle(color: _grey),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text('$_words/30 words',
-                    style: TextStyle(
-                        color: _words > 30 ? Colors.white : _grey,
-                        fontSize: 12)),
                 _label('Links (max 3)'),
-                for (var i = 0; i < 3; i++) ...[
+                for (var i = 0; i < 3; i++)
                   Row(children: [
                     SizedBox(
                         width: 34,
@@ -634,11 +607,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                         child: _field(_links[i], 'Paste link ${i + 1}',
                             maxLength: 200)),
                   ]),
-                  const SizedBox(height: 8),
-                ],
                 _label('Game UID'),
                 if (_tags.isEmpty)
-                  const Text('Pick your game tags first, then choose the game your UID is for.',
+                  const Text(
+                      'Pick your game tags first, then choose the game your UID is for.',
                       style: TextStyle(color: _grey, fontSize: 13))
                 else ...[
                   Wrap(spacing: 8, runSpacing: 8, children: [
@@ -647,13 +619,17 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                         setState(() => _uidGame = _uidGame == g ? null : g);
                       }),
                   ]),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 6),
                   _field(
                     _gameUid,
-                    _uidGame == null ? 'Pick a game above, then enter your UID' : 'Your $_uidGame UID',
+                    _uidGame == null
+                        ? 'Pick a game above, then enter your UID'
+                        : 'Your $_uidGame UID',
+                    prefix: _uidGame == null ? null : 'UID: ',
                     maxLength: 24,
                     formatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9#_-]')),
+                      FilteringTextInputFormatter.allow(
+                          RegExp(r'[A-Za-z0-9#_-]')),
                     ],
                   ),
                 ],
@@ -674,42 +650,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     }),
                 ]),
                 _label('Gamer IDs'),
-                for (final e in _ids.entries) ...[
-                  _field(e.value, e.key, maxLength: 40),
-                  const SizedBox(height: 8),
-                ],
+                for (final e in _ids.entries) _field(e.value, e.key, maxLength: 40),
                 _label('Country'),
                 _field(_country, 'Country', maxLength: 40),
-                const SizedBox(height: 32),
-                if (!ready)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Text(missing ?? '',
-                        style: const TextStyle(color: _grey, fontSize: 13)),
-                  ),
-                GestureDetector(
-                  onTap: ready && !_saving ? _save : null,
-                  child: Container(
-                    height: 56,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: ready ? Colors.white : _fill,
-                      borderRadius: BorderRadius.circular(28),
-                      border: Border.all(color: ready ? Colors.white : _line),
-                    ),
-                    child: _saving
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.black))
-                        : Text('Save profile',
-                            style: TextStyle(
-                                color: ready ? Colors.black : _grey,
-                                fontSize: 17,
-                                fontWeight: FontWeight.w600)),
-                  ),
-                ),
               ],
             ),
           ),
