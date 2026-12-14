@@ -11,10 +11,14 @@ const _line = Color(0xFF1E1E1E);
 const _mine = Color(0xFF243056);
 const _theirs = Color(0xFF17181D);
 const _nameBlue = Color(0xFF7FA6F0);
+const _emojis = ['❤️', '😂', '👍', '🔥', '😮', '😢'];
 
 /// A group conversation. Who can send is decided by the database:
 /// admins always can, muted members never can, and when the group is locked
 /// only members an admin allowed can. This screen just shows it nicely.
+///
+/// Everyone can react. Swipe a message to the right to reply. Admins (and
+/// members, when an admin allows it) can pin one message.
 class GroupChatScreen extends StatefulWidget {
   const GroupChatScreen({
     super.key,
@@ -32,6 +36,7 @@ class GroupChatScreen extends StatefulWidget {
 class _GroupChatScreenState extends State<GroupChatScreen> {
   final _sb = Supabase.instance.client;
   final _input = TextEditingController();
+  final _focus = FocusNode();
 
   late final Stream<List<Map<String, dynamic>>> _stream = _sb
       .from('messages')
@@ -39,6 +44,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       .eq('conversation_id', widget.conversationId)
       .order('created_at', ascending: false)
       .limit(100);
+
+  StreamSubscription<dynamic>? _reactSub;
+  List<Map<String, dynamic>> _reactions = [];
+  Map<String, dynamic>? _replyTo;
+  Map<String, dynamic> _settings = {};
 
   Map<String, Map<String, dynamic>> _people = {};
   Map<String, dynamic>? _state;
@@ -48,26 +58,32 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   Timer? _poll;
 
   String get _me => _sb.auth.currentUser?.id ?? '';
+  bool get _isAdmin => _state?['my_role'] == 'admin';
+  bool get _canPin => _isAdmin || _settings['members_can_pin'] == true;
 
   @override
   void initState() {
     super.initState();
     _loadState();
     _loadPeople();
+    _loadSettings();
+    _watchReactions();
     _markRead();
 
-    // Picks up a lock or mute an admin just made.
-    _poll = Timer.periodic(
-      const Duration(seconds: 15),
-      (_) => _loadState(),
-    );
+    // Picks up a lock, mute or setting an admin just changed.
+    _poll = Timer.periodic(const Duration(seconds: 15), (_) {
+      _loadState();
+      _loadSettings();
+    });
   }
 
   @override
   void dispose() {
     _poll?.cancel();
+    _reactSub?.cancel();
     _markRead();
     _input.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -85,6 +101,28 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   Future<void> _markRead() async {
     try {
       await _sb.rpc('group_mark_read', params: {'p_cid': widget.conversationId});
+    } catch (_) {}
+  }
+
+  void _watchReactions() {
+    _reactSub = _sb
+        .from('message_reactions')
+        .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
+        .eq('conversation_id', widget.conversationId)
+        .listen((rows) {
+      if (!mounted) return;
+      setState(() => _reactions = List<Map<String, dynamic>>.from(rows));
+    }, onError: (_) {});
+  }
+
+  Future<void> _loadSettings() async {
+    try {
+      final r = await _sb
+          .rpc('group_get_settings', params: {'p_cid': widget.conversationId});
+      final list = r as List;
+      if (list.isNotEmpty && mounted) {
+        setState(() => _settings = Map<String, dynamic>.from(list.first as Map));
+      }
     } catch (_) {}
   }
 
@@ -134,6 +172,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     } catch (_) {}
   }
 
+  String _nameOf(String id) {
+    final p = _people[id];
+    return (p?['display_name'] ?? p?['username'] ?? 'Member').toString();
+  }
+
   Widget _titleAvatar() {
     final url = _state?['avatar_url']?.toString();
     const fallback = Icon(Icons.groups_rounded, color: _grey, size: 19);
@@ -167,10 +210,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       ? 'An admin muted you. You can read, but not send.'
       : 'Only admins and chosen members can send messages.';
 
+  // ------------------------------------------------------------- actions
+
   Future<void> _send() async {
     final text = _input.text.trim();
     if (text.isEmpty || _sending) return;
 
+    final reply = _replyTo;
     setState(() => _sending = true);
 
     try {
@@ -178,8 +224,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         'conversation_id': widget.conversationId,
         'sender_id': _me,
         'body': text,
+        if (reply != null) 'reply_to': reply['id'],
       });
       _input.clear();
+      if (mounted) setState(() => _replyTo = null);
     } on PostgrestException catch (e) {
       _toast(e.message);
       _loadState();
@@ -188,6 +236,49 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  Future<void> _toggleReact(String mid, String emoji) async {
+    final mine = _reactions.any((r) =>
+        r['message_id'].toString() == mid &&
+        r['user_id'].toString() == _me &&
+        r['emoji'] == emoji);
+    try {
+      if (mine) {
+        await _sb
+            .from('message_reactions')
+            .delete()
+            .eq('message_id', mid)
+            .eq('user_id', _me)
+            .eq('emoji', emoji);
+      } else {
+        await _sb.from('message_reactions').insert({
+          'message_id': mid,
+          'user_id': _me,
+          'emoji': emoji,
+        });
+      }
+    } catch (_) {
+      _toast('Could not react.');
+    }
+  }
+
+  Future<void> _pin(Map<String, dynamic> m) async {
+    try {
+      await _sb.rpc('group_pin_message', params: {
+        'p_mid': m['id'],
+        'p_pin': m['pinned_at'] == null,
+      });
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Could not pin.');
+    }
+  }
+
+  void _startReply(Map<String, dynamic> m) {
+    setState(() => _replyTo = m);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
   }
 
   Future<void> _openInfo() async {
@@ -200,8 +291,196 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     if (mounted) {
       _loadState();
       _loadPeople();
+      _loadSettings();
     }
   }
+
+  void _actions(Map<String, dynamic> m) {
+    if (m['deleted_at'] != null) return;
+    final id = m['id'].toString();
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF14151A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  for (final e in _emojis)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(24),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _toggleReact(id, e);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(9),
+                        child: Text(e, style: const TextStyle(fontSize: 27)),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (_canSend)
+              ListTile(
+                leading: const Icon(Icons.reply, color: Colors.white),
+                title: const Text('Reply',
+                    style: TextStyle(color: Colors.white)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _startReply(m);
+                },
+              ),
+            if (_canPin)
+              ListTile(
+                leading: Icon(
+                  m['pinned_at'] != null
+                      ? Icons.push_pin
+                      : Icons.push_pin_outlined,
+                  color: Colors.white,
+                ),
+                title: Text(m['pinned_at'] != null ? 'Unpin' : 'Pin message',
+                    style: const TextStyle(color: Colors.white)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pin(m);
+                },
+              ),
+            const SizedBox(height: 6),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Who reacted, with a filter per emoji.
+  void _who(String mid, String start) {
+    var sel = start;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF14151A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) {
+          final all = _reactions
+              .where((r) => r['message_id'].toString() == mid)
+              .toList();
+          final counts = <String, int>{};
+          for (final r in all) {
+            final e = r['emoji'].toString();
+            counts[e] = (counts[e] ?? 0) + 1;
+          }
+          final shown =
+              sel == 'all' ? all : all.where((r) => r['emoji'] == sel).toList();
+
+          Widget chip(String key, String label) {
+            final on = sel == key;
+            return GestureDetector(
+              onTap: () => set(() => sel = key),
+              child: Container(
+                margin: const EdgeInsets.only(right: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: on ? const Color(0xFF2A2F3A) : const Color(0xFF1B1D23),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Text(label,
+                    style: const TextStyle(color: Colors.white, fontSize: 13.5)),
+              ),
+            );
+          }
+
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.6,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 14),
+                  const Text('Reactions',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 36,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      children: [
+                        chip('all', 'All ${all.length}'),
+                        for (final e in counts.entries)
+                          chip(e.key, '${e.key} ${e.value}'),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Flexible(
+                    child: shown.isEmpty
+                        ? const Padding(
+                            padding: EdgeInsets.all(28),
+                            child: Text('No reactions.',
+                                style: TextStyle(color: _grey)),
+                          )
+                        : ListView(
+                            shrinkWrap: true,
+                            children: [
+                              for (final r in shown)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 7),
+                                  child: Row(children: [
+                                    ChatAvatar(
+                                      url: _people[r['user_id'].toString()]
+                                              ?['avatar_url']
+                                          ?.toString(),
+                                      size: 36,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        r['user_id'].toString() == _me
+                                            ? 'You'
+                                            : _nameOf(r['user_id'].toString()),
+                                        style: const TextStyle(
+                                            color: Colors.white, fontSize: 15),
+                                      ),
+                                    ),
+                                    Text(r['emoji'].toString(),
+                                        style: const TextStyle(fontSize: 20)),
+                                  ]),
+                                ),
+                            ],
+                          ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------- pieces
 
   String _hm(dynamic iso) {
     final t = DateTime.tryParse('$iso')?.toLocal();
@@ -209,6 +488,85 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final h = t.hour.toString().padLeft(2, '0');
     final m = t.minute.toString().padLeft(2, '0');
     return '$h:$m';
+  }
+
+  String _snip(Map<String, dynamic> m) {
+    if (m['deleted_at'] != null) return 'Message deleted';
+    final t = (m['body'] ?? '').toString().replaceAll('\n', ' ');
+    return t.length > 70 ? '${t.substring(0, 70)}...' : t;
+  }
+
+  Widget _quote(Map<String, dynamic> m, List<Map<String, dynamic>> msgs) {
+    final q = msgs.firstWhere(
+      (x) => x['id'] == m['reply_to'],
+      orElse: () => <String, dynamic>{},
+    );
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(9, 5, 9, 5),
+      decoration: const BoxDecoration(
+        color: Color(0x1AFFFFFF),
+        border: Border(left: BorderSide(color: _nameBlue, width: 3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            q.isEmpty
+                ? 'Message'
+                : (q['sender_id'].toString() == _me
+                    ? 'You'
+                    : _nameOf(q['sender_id'].toString())),
+            style: const TextStyle(
+                color: _nameBlue, fontSize: 11.5, fontWeight: FontWeight.w600),
+          ),
+          Text(
+            q.isEmpty ? 'Original message' : _snip(q),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chips(String id) {
+    final counts = <String, int>{};
+    final mine = <String>{};
+    for (final r in _reactions) {
+      if (r['message_id'].toString() != id) continue;
+      final e = r['emoji'].toString();
+      counts[e] = (counts[e] ?? 0) + 1;
+      if (r['user_id'].toString() == _me) mine.add(e);
+    }
+    if (counts.isEmpty) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final e in counts.entries)
+          GestureDetector(
+            onTap: () => _who(id, e.key),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: mine.contains(e.key)
+                    ? const Color(0x334F8FE8)
+                    : const Color(0xFF22242B),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: mine.contains(e.key)
+                      ? const Color(0xFF4F8FE8)
+                      : const Color(0xFF2E313A),
+                ),
+              ),
+              child: Text('${e.key} ${e.value}',
+                  style: const TextStyle(color: Colors.white, fontSize: 12.5)),
+            ),
+          ),
+      ]),
+    );
   }
 
   Widget _bubble(List<Map<String, dynamic>> msgs, int i) {
@@ -227,7 +585,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final name = (p?['display_name'] ?? p?['username'] ?? 'Member').toString();
     final maxW = MediaQuery.of(context).size.width * 0.72;
 
-    return Padding(
+    final row = Padding(
       padding: EdgeInsets.only(top: firstOfRun ? 10 : 2),
       child: Row(
         mainAxisAlignment:
@@ -241,53 +599,109 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                   ? ChatAvatar(url: p?['avatar_url']?.toString(), size: 26)
                   : null,
             ),
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxW),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-              decoration: BoxDecoration(
-                color: mine ? _mine : _theirs,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (!mine && firstOfRun)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
-                      child: Text(
-                        name,
-                        style: const TextStyle(
-                          color: _nameBlue,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
+          GestureDetector(
+            onTap: () => _actions(m),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxW),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                decoration: BoxDecoration(
+                  color: mine ? _mine : _theirs,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!mine && firstOfRun)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Text(
+                          name,
+                          style: const TextStyle(
+                            color: _nameBlue,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
+                    if (m['reply_to'] != null && !deleted) _quote(m, msgs),
+                    Text(
+                      deleted
+                          ? 'Message deleted'
+                          : (m['body'] ?? '').toString(),
+                      style: TextStyle(
+                        color: deleted ? _grey : Colors.white,
+                        fontSize: 14.5,
+                        height: 1.3,
+                        fontStyle:
+                            deleted ? FontStyle.italic : FontStyle.normal,
+                      ),
                     ),
-                  Text(
-                    deleted ? 'Message deleted' : (m['body'] ?? '').toString(),
-                    style: TextStyle(
-                      color: deleted ? _grey : Colors.white,
-                      fontSize: 14.5,
-                      height: 1.3,
-                      fontStyle: deleted ? FontStyle.italic : FontStyle.normal,
+                    const SizedBox(height: 2),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        '${m['pinned_at'] != null ? '\u{1F4CC} ' : ''}${_hm(m['created_at'])}',
+                        style: const TextStyle(color: _grey, fontSize: 10),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      _hm(m['created_at']),
-                      style: const TextStyle(color: _grey, fontSize: 10),
-                    ),
-                  ),
-                ],
+                    if (!deleted) _chips(m['id'].toString()),
+                  ],
+                ),
               ),
             ),
           ),
         ],
       ),
+    );
+
+    // Swipe right to reply.
+    return Dismissible(
+      key: ValueKey('msg_${m['id']}'),
+      direction: (_canSend && !deleted)
+          ? DismissDirection.startToEnd
+          : DismissDirection.none,
+      dismissThresholds: const {DismissDirection.startToEnd: 0.18},
+      confirmDismiss: (_) async {
+        _startReply(m);
+        return false;
+      },
+      background: const Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: EdgeInsets.only(left: 14),
+          child: Icon(Icons.reply, color: _grey, size: 22),
+        ),
+      ),
+      child: row,
+    );
+  }
+
+  Widget _pinnedBar(List<Map<String, dynamic>> msgs) {
+    final p = msgs.firstWhere(
+      (x) => x['pinned_at'] != null && x['deleted_at'] == null,
+      orElse: () => <String, dynamic>{},
+    );
+    if (p.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
+      decoration: const BoxDecoration(
+        color: Color(0xFF0F1014),
+        border: Border(bottom: BorderSide(color: _line)),
+      ),
+      child: Row(children: [
+        const Icon(Icons.push_pin, color: _nameBlue, size: 16),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(_snip(p),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white70, fontSize: 13)),
+        ),
+      ]),
     );
   }
 
@@ -323,13 +737,60 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           );
         }
 
-        return ListView.builder(
-          reverse: true,
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          itemCount: msgs.length,
-          itemBuilder: (context, i) => _bubble(msgs, i),
+        return Column(
+          children: [
+            _pinnedBar(msgs),
+            Expanded(
+              child: ListView.builder(
+                reverse: true,
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                itemCount: msgs.length,
+                itemBuilder: (context, i) => _bubble(msgs, i),
+              ),
+            ),
+          ],
         );
       },
+    );
+  }
+
+  Widget _replyBar() {
+    final r = _replyTo;
+    if (r == null) return const SizedBox.shrink();
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF17181D),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(children: [
+        const Icon(Icons.reply, color: _nameBlue, size: 18),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Replying to ${r['sender_id'].toString() == _me ? 'yourself' : _nameOf(r['sender_id'].toString())}',
+                style: const TextStyle(
+                    color: _nameBlue,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600),
+              ),
+              Text(_snip(r),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: _grey, fontSize: 12.5)),
+            ],
+          ),
+        ),
+        IconButton(
+          onPressed: () => setState(() => _replyTo = null),
+          icon: const Icon(Icons.close, color: _grey, size: 19),
+        ),
+      ]),
     );
   }
 
@@ -342,44 +803,52 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       child: SafeArea(
         top: false,
         child: _canSend
-            ? Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _input,
-                        minLines: 1,
-                        maxLines: 4,
-                        textCapitalization: TextCapitalization.sentences,
-                        style: const TextStyle(color: Colors.white, fontSize: 15),
-                        decoration: InputDecoration(
-                          hintText: 'Message',
-                          hintStyle: const TextStyle(color: _grey),
-                          filled: true,
-                          fillColor: const Color(0xFF1A1A1A),
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 11,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(22),
-                            borderSide: BorderSide.none,
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _replyBar(),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _input,
+                            focusNode: _focus,
+                            minLines: 1,
+                            maxLines: 4,
+                            textCapitalization: TextCapitalization.sentences,
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 15),
+                            decoration: InputDecoration(
+                              hintText: 'Message',
+                              hintStyle: const TextStyle(color: _grey),
+                              filled: true,
+                              fillColor: const Color(0xFF1A1A1A),
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 11,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(22),
+                                borderSide: BorderSide.none,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
+                        IconButton(
+                          onPressed: _send,
+                          icon: const Icon(
+                            Icons.send_rounded,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                        ),
+                      ],
                     ),
-                    IconButton(
-                      onPressed: _send,
-                      icon: const Icon(
-                        Icons.send_rounded,
-                        color: Colors.white,
-                        size: 22,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               )
             : Padding(
                 padding: const EdgeInsets.symmetric(

@@ -1,14 +1,35 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _line = Color(0xFF1E1E1E);
+const _blue = Color(0xFF4F8FE8);
+const _maxBioWords = 30;
 
-/// Edit group (admins): picture, banner and name. Nothing else.
-/// Pops with true when something was saved.
+int _words(String t) {
+  final s = t.trim();
+  return s.isEmpty ? 0 : s.split(RegExp(r'\s+')).length;
+}
+
+/// Stops typing or pasting once the text would pass [max] words.
+class _WordLimit extends TextInputFormatter {
+  _WordLimit(this.max);
+  final int max;
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) =>
+      _words(newValue.text) > max ? oldValue : newValue;
+}
+
+/// Edit group (admins): picture, banner, name, bio (30 words max) and what
+/// members are allowed to do. Pops with true when something was saved.
 class GroupEditScreen extends StatefulWidget {
   const GroupEditScreen({
     super.key,
@@ -31,14 +52,26 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
   final _sb = Supabase.instance.client;
   late final TextEditingController _name =
       TextEditingController(text: widget.name);
+  final _bio = TextEditingController();
 
   Uint8List? _avatarBytes;
   Uint8List? _bannerBytes;
   bool _saving = false;
 
+  bool _settingsOk = false;
+  bool _canPin = false;
+  bool _canAdd = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSettings();
+  }
+
   @override
   void dispose() {
     _name.dispose();
+    _bio.dispose();
     super.dispose();
   }
 
@@ -51,6 +84,22 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
         backgroundColor: const Color(0xFF1A1A1A),
         duration: const Duration(seconds: 2),
       ));
+  }
+
+  Future<void> _loadSettings() async {
+    try {
+      final r = await _sb
+          .rpc('group_get_settings', params: {'p_cid': widget.conversationId});
+      final list = r as List;
+      if (list.isEmpty || !mounted) return;
+      final s = Map<String, dynamic>.from(list.first as Map);
+      setState(() {
+        _bio.text = (s['bio'] ?? '').toString();
+        _canPin = s['members_can_pin'] == true;
+        _canAdd = s['members_can_add'] != false;
+        _settingsOk = true;
+      });
+    } catch (_) {}
   }
 
   Future<void> _pick(bool avatar) async {
@@ -113,6 +162,15 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
         'p_avatar': avatarUrl,
         'p_banner': bannerUrl,
       });
+
+      if (_settingsOk) {
+        await _sb.rpc('group_set_settings', params: {
+          'p_cid': widget.conversationId,
+          'p_bio': _bio.text.trim(),
+          'p_can_pin': _canPin,
+          'p_can_add': _canAdd,
+        });
+      }
 
       if (!mounted) return;
       Navigator.of(context).pop(true);
@@ -197,6 +255,23 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
       ),
     );
   }
+
+  InputDecoration _dec(String label, {String? counter}) => InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(color: _grey),
+        counterText: counter,
+        counterStyle: const TextStyle(color: _grey),
+        filled: true,
+        fillColor: const Color(0xFF1A1A1A),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 14,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -328,20 +403,21 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
               controller: _name,
               maxLength: 40,
               style: const TextStyle(color: Colors.white, fontSize: 15),
-              decoration: InputDecoration(
-                labelText: 'Group name',
-                labelStyle: const TextStyle(color: _grey),
-                counterStyle: const TextStyle(color: _grey),
-                filled: true,
-                fillColor: const Color(0xFF1A1A1A),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 14,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
+              decoration: _dec('Group name').copyWith(counterText: null),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+            child: TextField(
+              controller: _bio,
+              minLines: 2,
+              maxLines: 4,
+              inputFormatters: [_WordLimit(_maxBioWords)],
+              onChanged: (_) => setState(() {}),
+              style: const TextStyle(color: Colors.white, fontSize: 15),
+              decoration: _dec(
+                'Group bio',
+                counter: '${_words(_bio.text)}/$_maxBioWords words',
               ),
             ),
           ),
@@ -352,6 +428,35 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
               style: TextStyle(color: _grey, fontSize: 12.5),
             ),
           ),
+          if (_settingsOk) ...[
+            const SizedBox(height: 18),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
+              child: Text(
+                'MEMBERS CAN',
+                style: TextStyle(
+                    color: _grey, fontSize: 12, letterSpacing: 0.7),
+              ),
+            ),
+            SwitchListTile(
+              activeColor: _blue,
+              title: const Text('Add other members',
+                  style: TextStyle(color: Colors.white, fontSize: 15)),
+              subtitle: const Text('Turn off so only admins can add people',
+                  style: TextStyle(color: _grey, fontSize: 12.5)),
+              value: _canAdd,
+              onChanged: (v) => setState(() => _canAdd = v),
+            ),
+            SwitchListTile(
+              activeColor: _blue,
+              title: const Text('Pin messages',
+                  style: TextStyle(color: Colors.white, fontSize: 15)),
+              subtitle: const Text('Turn off so only admins can pin',
+                  style: TextStyle(color: _grey, fontSize: 12.5)),
+              value: _canPin,
+              onChanged: (v) => setState(() => _canPin = v),
+            ),
+          ],
         ],
       ),
     );

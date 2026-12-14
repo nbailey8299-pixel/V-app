@@ -42,17 +42,28 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool _hasUnread = false;
   StreamSubscription<List<Map<String, dynamic>>>? _notifSub;
+  Timer? _presence;
 
   @override
   void initState() {
     super.initState();
     _watchNotifications();
+    _beat();
+    _presence = Timer.periodic(const Duration(seconds: 45), (_) => _beat());
   }
 
   @override
   void dispose() {
     _notifSub?.cancel();
+    _presence?.cancel();
     super.dispose();
+  }
+
+  /// Tells the server you are online (used for the community Online count).
+  Future<void> _beat() async {
+    try {
+      await Supabase.instance.client.rpc('touch_presence');
+    } catch (_) {}
   }
 
   /// Listens live: the red dot shows as soon as a new notification arrives

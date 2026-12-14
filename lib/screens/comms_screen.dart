@@ -279,26 +279,26 @@ class _CommsScreenState extends State<CommsScreen> {
 
   Widget _header() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+      padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
       child: Row(children: [
         IconButton(
           onPressed: () => _toast('Search is coming soon'),
           tooltip: 'Search',
-          icon: const Icon(Icons.search, color: Colors.white, size: 23),
+          icon: const Icon(Icons.search, color: Colors.white, size: 20),
         ),
         const Expanded(
           child: Center(
             child: Text('Comms',
                 style: TextStyle(
                     color: Colors.white,
-                    fontSize: 19,
+                    fontSize: 15,
                     fontWeight: FontWeight.w600)),
           ),
         ),
         IconButton(
           onPressed: () => _toast('Comms settings are coming soon'),
           tooltip: 'Comms settings',
-          icon: const Icon(Icons.more_vert, color: Colors.white, size: 23),
+          icon: const Icon(Icons.more_vert, color: Colors.white, size: 20),
         ),
       ]),
     );
@@ -307,10 +307,10 @@ class _CommsScreenState extends State<CommsScreen> {
   Widget _tabBar() {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: const Color(0xFF0C0C0C),
-        borderRadius: BorderRadius.circular(26),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: _line),
       ),
       child: Row(children: [
@@ -320,17 +320,17 @@ class _CommsScreenState extends State<CommsScreen> {
               behavior: HitTestBehavior.opaque,
               onTap: () => setState(() => _tab = i),
               child: Container(
-                height: 40,
+                height: 30,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color:
                       _tab == i ? const Color(0xFF1C1C1C) : Colors.transparent,
-                  borderRadius: BorderRadius.circular(22),
+                  borderRadius: BorderRadius.circular(17),
                 ),
                 child: Text(_tabs[i],
                     style: TextStyle(
                         color: _tab == i ? Colors.white : _grey,
-                        fontSize: 14.5,
+                        fontSize: 12.5,
                         fontWeight:
                             _tab == i ? FontWeight.w600 : FontWeight.w500)),
               ),

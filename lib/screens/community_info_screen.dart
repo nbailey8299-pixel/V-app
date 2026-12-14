@@ -178,6 +178,22 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     }
   }
 
+  Future<void> _addMembers() async {
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF14171B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => _AddMembersSheet(
+        communityId: widget.communityId,
+        existing: {for (final m in _members) m['user_id'].toString()},
+      ),
+    );
+    if (mounted) _load();
+  }
+
   Future<void> _edit() async {
     final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
       builder: (_) => CommunityEditScreen(community: _c),
@@ -273,6 +289,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
   void _settings() {
     var muted = _muted;
     var react = _c['allow_reactions'] != false;
+    var priv = _c['is_private'] == true;
+    var canAdd = _c['members_can_add'] != false;
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF14171B),
@@ -313,6 +331,49 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                   }
                 },
               ),
+              if (_isAdmin)
+                SwitchListTile(
+                  activeColor: kCommAccent,
+                  title: const Text('Private community',
+                      style: TextStyle(color: Colors.white)),
+                  subtitle: const Text(
+                      'Hidden from discovery. People join only when added.',
+                      style: TextStyle(color: _grey)),
+                  value: priv,
+                  onChanged: (v) async {
+                    set(() => priv = v);
+                    _c['is_private'] = v;
+                    try {
+                      await _sb
+                          .from('communities')
+                          .update({'is_private': v}).eq(
+                              'id', widget.communityId);
+                    } catch (_) {
+                      _toast('Could not update.');
+                    }
+                  },
+                ),
+              if (_isAdmin)
+                SwitchListTile(
+                  activeColor: kCommAccent,
+                  title: const Text('Members can add members',
+                      style: TextStyle(color: Colors.white)),
+                  subtitle: const Text('Turn off so only admins can add people',
+                      style: TextStyle(color: _grey)),
+                  value: canAdd,
+                  onChanged: (v) async {
+                    set(() => canAdd = v);
+                    _c['members_can_add'] = v;
+                    try {
+                      await _sb
+                          .from('communities')
+                          .update({'members_can_add': v}).eq(
+                              'id', widget.communityId);
+                    } catch (_) {
+                      _toast('Could not update.');
+                    }
+                  },
+                ),
               if (_isAdmin)
                 SwitchListTile(
                   activeColor: kCommAccent,
@@ -571,6 +632,33 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                         style: const TextStyle(
                             color: Colors.white70, fontSize: 14.5, height: 1.35)),
                   ),
+                if (_isAdmin || _c['members_can_add'] != false)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+                    child: GestureDetector(
+                      onTap: _addMembers,
+                      child: Container(
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: kCommAccentSoft,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.person_add_alt_1,
+                                color: kCommAccent, size: 18),
+                            SizedBox(width: 8),
+                            Text('Add members',
+                                style: TextStyle(
+                                    color: kCommAccent,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 const Padding(
                   padding: EdgeInsets.fromLTRB(20, 28, 20, 8),
                   child: Text('MEMBERS',
@@ -604,6 +692,8 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
       TextEditingController(text: widget.community['name']?.toString() ?? '');
   late final _desc = TextEditingController(
       text: widget.community['description']?.toString() ?? '');
+  late final _tags = TextEditingController(
+      text: ((widget.community['tags'] as List?) ?? const []).join(', '));
 
   XFile? _avatarFile;
   XFile? _bannerFile;
@@ -615,6 +705,7 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
   void dispose() {
     _name.dispose();
     _desc.dispose();
+    _tags.dispose();
     super.dispose();
   }
 
@@ -673,6 +764,11 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
       final update = <String, dynamic>{
         'name': name,
         'description': _desc.text.trim(),
+        'tags': [
+          for (final t in _tags.text.split(','))
+            if (t.trim().isNotEmpty)
+              t.trim().length > 14 ? t.trim().substring(0, 14) : t.trim(),
+        ].take(3).toList(),
       };
       if (_avatarFile != null && _avatarBytes != null) {
         update['avatar_url'] = await _upload('avatar', _avatarFile!, _avatarBytes!);
@@ -831,6 +927,12 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
                 decoration: _dec('Description'),
               ),
               const SizedBox(height: 8),
+              TextField(
+                controller: _tags,
+                style: const TextStyle(color: Colors.white, fontSize: 15),
+                decoration: _dec('Tags (up to 3, separated by commas)'),
+              ),
+              const SizedBox(height: 14),
               const Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
@@ -842,6 +944,199 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
           ),
           const SizedBox(height: 40),
         ],
+      ),
+    );
+  }
+}
+
+
+// ====================================================================
+// Add members
+// ====================================================================
+
+class _AddMembersSheet extends StatefulWidget {
+  const _AddMembersSheet({required this.communityId, required this.existing});
+
+  final String communityId;
+  final Set<String> existing;
+
+  @override
+  State<_AddMembersSheet> createState() => _AddMembersSheetState();
+}
+
+class _AddMembersSheetState extends State<_AddMembersSheet> {
+  final _sb = Supabase.instance.client;
+  final _q = TextEditingController();
+  List<Map<String, dynamic>> _results = [];
+  final Set<String> _added = {};
+  bool _loading = true;
+  int _run = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _search('');
+  }
+
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
+  void _toast(String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
+  Future<void> _search(String raw) async {
+    final run = ++_run;
+    final q = raw.trim().replaceAll(RegExp(r'[%,()*\\]'), '');
+    setState(() => _loading = true);
+    try {
+      var query = _sb
+          .from('profiles')
+          .select('id, username, display_name, avatar_url');
+      final rows = q.isEmpty
+          ? await query.limit(40)
+          : await query
+              .or('username.ilike.%$q%,display_name.ilike.%$q%')
+              .limit(40);
+      if (!mounted || run != _run) return;
+      final me = _sb.auth.currentUser?.id;
+      setState(() {
+        _results = [
+          for (final r in rows)
+            if (r['id'] != me && !widget.existing.contains(r['id'].toString()))
+              Map<String, dynamic>.from(r as Map),
+        ];
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted && run == _run) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _add(String uid) async {
+    try {
+      await _sb.rpc('add_community_member', params: {
+        'cid': widget.communityId,
+        'target_user': uid,
+      });
+      if (mounted) setState(() => _added.add(uid));
+    } catch (e) {
+      final t = e.toString();
+      _toast(t.contains('turned off')
+          ? 'Adding members is turned off.'
+          : t.contains('removed')
+              ? 'This person was removed.'
+              : 'Could not add.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final h = MediaQuery.of(context).size.height * 0.8;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SizedBox(
+        height: h,
+        child: Column(children: [
+          const SizedBox(height: 16),
+          const Text('Add members',
+              style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: TextField(
+              controller: _q,
+              onChanged: _search,
+              style: const TextStyle(color: Colors.white, fontSize: 15),
+              decoration: InputDecoration(
+                hintText: 'Search people',
+                hintStyle: const TextStyle(color: _grey),
+                prefixIcon: const Icon(Icons.search, color: _grey, size: 20),
+                filled: true,
+                fillColor: const Color(0xFF1C1F24),
+                contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white))
+                : _results.isEmpty
+                    ? const Center(
+                        child: Text('No one to add.',
+                            style: TextStyle(color: _grey)))
+                    : ListView(children: [
+                        for (final p in _results)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 6),
+                            child: Row(children: [
+                              VAvatar(
+                                  url: p['avatar_url']?.toString(), size: 42),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                        (p['display_name'] ??
+                                                p['username'] ??
+                                                'V user')
+                                            .toString(),
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w600)),
+                                    Text('@${p['username'] ?? ''}',
+                                        style: const TextStyle(
+                                            color: _grey, fontSize: 12.5)),
+                                  ],
+                                ),
+                              ),
+                              _added.contains(p['id'].toString())
+                                  ? const Text('Added',
+                                      style: TextStyle(
+                                          color: _grey, fontSize: 13))
+                                  : GestureDetector(
+                                      onTap: () => _add(p['id'].toString()),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 16, vertical: 7),
+                                        decoration: BoxDecoration(
+                                          color: kCommAccentSoft,
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                        ),
+                                        child: const Text('Add',
+                                            style: TextStyle(
+                                                color: kCommAccent,
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600)),
+                                      ),
+                                    ),
+                            ]),
+                          ),
+                      ]),
+          ),
+        ]),
       ),
     );
   }

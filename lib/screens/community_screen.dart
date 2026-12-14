@@ -258,6 +258,43 @@ class _CommunityScreenState extends State<CommunityScreen> {
     }
   }
 
+  Future<void> _pin(Map<String, dynamic> m) async {
+    try {
+      await _sb.rpc('pin_community_message', params: {
+        'mid': m['id'],
+        'p_pin': m['is_pinned'] != true,
+      });
+    } catch (_) {
+      _toast('Could not pin.');
+    }
+  }
+
+  Widget _pinnedBar() {
+    final p = _messages.firstWhere(
+      (x) => x['is_pinned'] == true,
+      orElse: () => <String, dynamic>{},
+    );
+    if (p.isEmpty) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
+      decoration: const BoxDecoration(
+        color: Color(0xFF0E1417),
+        border: Border(bottom: BorderSide(color: Color(0xFF1C2127))),
+      ),
+      child: Row(children: [
+        const Icon(Icons.push_pin, color: kCommAccent, size: 16),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(_snip(p),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white70, fontSize: 13)),
+        ),
+      ]),
+    );
+  }
+
   Future<void> _delete(Map<String, dynamic> m) async {
     setState(() => _messages.removeWhere((x) => x['id'] == m['id']));
     try {
@@ -314,6 +351,20 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 _startReply(m);
               },
             ),
+            if (_isAdmin)
+              ListTile(
+                leading: Icon(
+                    m['is_pinned'] == true
+                        ? Icons.push_pin
+                        : Icons.push_pin_outlined,
+                    color: Colors.white),
+                title: Text(m['is_pinned'] == true ? 'Unpin' : 'Pin message',
+                    style: const TextStyle(color: Colors.white)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pin(m);
+                },
+              ),
             if (_isAdmin || m['sender_id'].toString() == _me)
               ListTile(
                 leading:
@@ -736,6 +787,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   strokeWidth: 2, color: Colors.white),
             )
           : Column(children: [
+              _pinnedBar(),
               Expanded(
                 child: _messages.isEmpty
                     ? Center(
