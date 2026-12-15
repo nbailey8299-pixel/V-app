@@ -1,9 +1,14 @@
 
+import 'dart:async';
+import 'dart:io' show Directory;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart' show showAuthError;
@@ -35,6 +40,14 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   final _picker = ImagePicker();
   final _text = TextEditingController();
   final List<_Pic> _pics = [];
+  final _rec = AudioRecorder();
+
+  Uint8List? _audio;
+  String _audioName = '';
+  String _audioExt = 'm4a';
+  bool _recording = false;
+  int _seconds = 0;
+  Timer? _timer;
 
   bool _posting = false;
   String _name = '';
@@ -52,6 +65,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
   @override
   void dispose() {
+    _timer?.cancel();
+    _rec.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -74,7 +89,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   }
 
   bool get _ok =>
-      !_posting && (_text.text.trim().isNotEmpty || _pics.isNotEmpty);
+      !_posting &&
+      !_recording &&
+      (_text.text.trim().isNotEmpty || _pics.isNotEmpty || _audio != null);
 
   Future<void> _addPhotos() async {
     final room = 4 - _pics.length;
@@ -104,6 +121,98 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       if (mounted) {
         showAuthError(context, 'Could not open your photos.');
       }
+    }
+  }
+
+  static const _maxAudio = 10 * 1024 * 1024;
+  static const _types = {
+    'm4a': 'audio/mp4',
+    'mp3': 'audio/mpeg',
+    'aac': 'audio/aac',
+    'wav': 'audio/wav',
+    'ogg': 'audio/ogg',
+    'webm': 'audio/webm',
+  };
+
+  /// Tap once to record, tap again to stop. Stops itself at 60 seconds.
+  Future<void> _toggleRecord() async {
+    try {
+      if (_recording) {
+        _timer?.cancel();
+        final path = await _rec.stop();
+        if (path == null) return;
+        final bytes = await XFile(path).readAsBytes();
+        if (!mounted) return;
+        setState(() {
+          _recording = false;
+          _audio = bytes;
+          _audioName = 'Voice note';
+        });
+        return;
+      }
+      if (!await _rec.hasPermission()) {
+        if (mounted) showAuthError(context, 'Allow the microphone first.');
+        return;
+      }
+      final opus =
+          kIsWeb && await _rec.isEncoderSupported(AudioEncoder.opus);
+      _audioExt = opus ? 'webm' : 'm4a';
+      await _rec.start(
+        RecordConfig(
+            encoder: opus ? AudioEncoder.opus : AudioEncoder.aacLc),
+        path: kIsWeb
+            ? ''
+            : '${Directory.systemTemp.path}/voice_'
+                '${DateTime.now().millisecondsSinceEpoch}.m4a',
+      );
+      if (!mounted) return;
+      setState(() {
+        _recording = true;
+        _seconds = 0;
+        _audio = null;
+      });
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() => _seconds++);
+        if (_seconds >= 60) _toggleRecord();
+      });
+    } catch (_) {
+      _timer?.cancel();
+      if (!mounted) return;
+      setState(() => _recording = false);
+      showAuthError(context, 'Could not record.');
+    }
+  }
+
+  Future<void> _pickMusic() async {
+    if (_recording) return;
+    try {
+      final f = await openFile(acceptedTypeGroups: [
+        XTypeGroup(
+          label: 'audio',
+          extensions: _types.keys.toList(),
+          mimeTypes: _types.values.toList(),
+        ),
+      ]);
+      if (f == null) return;
+      final ext = f.name.split('.').last.toLowerCase();
+      if (!_types.containsKey(ext)) {
+        if (mounted) showAuthError(context, 'Pick an mp3, m4a or wav file.');
+        return;
+      }
+      final bytes = await f.readAsBytes();
+      if (!mounted) return;
+      if (bytes.length > _maxAudio) {
+        showAuthError(context, 'Keep the audio under 10 MB.');
+        return;
+      }
+      setState(() {
+        _audio = bytes;
+        _audioExt = ext;
+        _audioName = f.name.substring(0, f.name.length - ext.length - 1);
+      });
+    } catch (_) {
+      if (mounted) showAuthError(context, 'Could not open that file.');
     }
   }
 
@@ -137,10 +246,24 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
       final body = _text.text.trim();
 
+      String? audioUrl;
+      final audio = _audio;
+      if (audio != null) {
+        final path = '$uid/$stamp.$_audioExt';
+        await _sb.storage.from('post-audio').uploadBinary(
+              path,
+              audio,
+              fileOptions: FileOptions(contentType: _types[_audioExt]),
+            );
+        audioUrl = _sb.storage.from('post-audio').getPublicUrl(path);
+      }
+
       await _sb.from('posts').insert({
         'body': body.isEmpty ? null : body,
         'image_urls': urls,
         'image_ratios': ratios,
+        if (audioUrl != null) 'audio_url': audioUrl,
+        if (audioUrl != null) 'audio_name': _audioName,
         if (_communityId != null) 'community_id': _communityId,
       });
 
@@ -149,7 +272,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       Navigator.of(context).pop(true);
     } on StorageException catch (e) {
       if (mounted) {
-        showAuthError(context, 'Photo upload failed: ${e.message}');
+        showAuthError(context, 'Upload failed: ${e.message}');
       }
     } on PostgrestException catch (e) {
       if (mounted) showAuthError(context, e.message);
@@ -600,6 +723,40 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                         ],
                       ),
                     ),
+
+                    const SizedBox(height: 14),
+
+                    // Voice note or music
+                    Row(children: [
+                      GestureDetector(
+                        onTap: _toggleRecord,
+                        child: _pill(
+                          icon: _recording ? Icons.stop : Icons.mic,
+                          label: _recording
+                              ? 'Stop  ${_seconds}s'
+                              : 'Voice note',
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: _pickMusic,
+                        child: _pill(icon: Icons.music_note, label: 'Music'),
+                      ),
+                    ]),
+                    if (_audio != null)
+                      Row(children: [
+                        const Icon(Icons.audiotrack, color: _blue, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(_audioName,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white)),
+                        ),
+                        IconButton(
+                          onPressed: () => setState(() => _audio = null),
+                          icon: const Icon(Icons.close, color: _grey),
+                        ),
+                      ]),
                   ],
                 ),
               ),
