@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
-/// Two kinds of verification, two colours:
+/// Two kinds of verification, two colours, one clean round badge:
 ///  - Official (free, approved by V admins, permanent): GREEN
 ///  - Verified (paid, for normal accounts): BLUE
-const vVerifiedGreen = Color(0xFF22C55E);
+const vVerifiedGreen = Color(0xFF1FB655);
 const vVerifiedBlue = Color(0xFF3B9CFF);
 
 class VerifiedBadge extends StatelessWidget {
@@ -16,16 +16,26 @@ class VerifiedBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Icon(
-      Icons.verified,
-      size: size,
-      color: paid ? vVerifiedBlue : vVerifiedGreen,
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: paid ? vVerifiedBlue : vVerifiedGreen,
+        shape: BoxShape.circle,
+      ),
+      child: Center(
+        child: Icon(
+          Icons.check_rounded,
+          size: size * 0.78,
+          color: Colors.white,
+        ),
+      ),
     );
   }
 }
 
 /// The right badge for a profile row, or null when the person has none.
-/// Use it everywhere a name is shown, so the colour is the same on every
+/// Use it everywhere a name is shown, so the badge looks the same on every
 /// page:
 ///   final badge = verifiedBadgeFor(profile, size: 15);
 ///   if (badge != null) ...[SizedBox(width: 5), badge]

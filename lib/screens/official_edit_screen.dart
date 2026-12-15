@@ -6,11 +6,27 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'home_widgets.dart' show VAvatar;
 
+const _bg = Color(0xFF08090D);
+const _fieldBg = Color(0xFF0F1116);
+const _fieldLine = Color(0xFF262933);
+const _cardBg = Color(0xFF0E1015);
+const _line = Color(0xFF1B1D24);
 const _grey = Color(0xFF8A8A8A);
-const _line = Color(0xFF1E1E1E);
+const _saveBlue = Color(0xFF3B9CFF);
 
-/// The profile setup for Official accounts: picture, name, username, bio and
-/// link. No game tags, no platforms, no gamer IDs. Pops with true when saved.
+const _categories = <String>[
+  'Gaming / Technology',
+  'Game studio',
+  'Publisher',
+  'Esports',
+  'Creator or streamer',
+  'Brand',
+  'Other',
+];
+
+/// The profile setup for Official accounts: picture, name, username, bio,
+/// one link and a category. No game tags, no platforms, no gamer IDs, no
+/// country. Pops with true when saved.
 class OfficialEditScreen extends StatefulWidget {
   const OfficialEditScreen({super.key, required this.profile});
 
@@ -31,6 +47,10 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
       TextEditingController(text: (widget.profile['bio'] ?? '').toString());
   late final _site = TextEditingController(
       text: (widget.profile['website'] ?? '').toString());
+
+  late String? _category = (widget.profile['category'] ?? '').toString().isEmpty
+      ? null
+      : widget.profile['category'].toString();
 
   Uint8List? _avatarBytes;
   bool _saving = false;
@@ -70,6 +90,45 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
     } catch (_) {
       _toast('Could not open your photos.');
     }
+  }
+
+  Future<void> _pickCategory() async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 16),
+            const Text(
+              'Category',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            for (final c in _categories)
+              ListTile(
+                title: Text(c, style: const TextStyle(color: Colors.white)),
+                trailing: c == _category
+                    ? const Icon(Icons.check, color: Colors.white)
+                    : null,
+                onTap: () => Navigator.of(sheet).pop(c),
+              ),
+            ListTile(
+              title: const Text('None', style: TextStyle(color: _grey)),
+              onTap: () => Navigator.of(sheet).pop(''),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (picked == null) return;
+    setState(() => _category = picked.isEmpty ? null : picked);
   }
 
   Future<void> _save() async {
@@ -114,6 +173,7 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
         'username': username,
         'bio': _bio.text.trim(),
         'website': site.isEmpty ? null : site,
+        'category': _category,
         if (avatarUrl != null) 'avatar_url': avatarUrl,
       }).eq('id', uid);
 
@@ -130,44 +190,200 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
     }
   }
 
+  // ----------------------------------------------------------------- views
+  Widget _topBar() {
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: _line)),
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          const Text(
+            'Edit Profile',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(context).maybePop(),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.close, color: Colors.white, size: 24),
+                  SizedBox(width: 10),
+                  Text(
+                    'Cancel',
+                    style: TextStyle(color: Colors.white, fontSize: 16),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _saving ? null : _save,
+              child: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: _saveBlue,
+                      ),
+                    )
+                  : const Text(
+                      'Save',
+                      style: TextStyle(
+                        color: _saveBlue,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _label(String t) => Padding(
-        padding: const EdgeInsets.fromLTRB(2, 20, 2, 8),
+        padding: const EdgeInsets.fromLTRB(2, 22, 2, 9),
         child: Text(
           t,
-          style: const TextStyle(color: _grey, fontSize: 12, letterSpacing: 1),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       );
 
-  Widget _field(
-    TextEditingController c,
-    String hint, {
-    int maxLines = 1,
-    int? maxLength,
-    TextInputType? type,
-    String? prefix,
-  }) {
-    return TextField(
-      controller: c,
-      maxLines: maxLines,
-      maxLength: maxLength,
-      keyboardType: type,
-      style: const TextStyle(color: Colors.white, fontSize: 15),
-      decoration: InputDecoration(
-        hintText: hint,
-        prefixText: prefix,
-        prefixStyle: const TextStyle(color: _grey, fontSize: 15),
-        hintStyle: const TextStyle(color: _grey, fontSize: 14.5),
-        counterStyle: const TextStyle(color: _grey),
-        filled: true,
-        fillColor: const Color(0xFF1A1A1A),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 13,
+  InputDecoration _decoration({String? hint, String? prefix}) {
+    OutlineInputBorder b() => OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: _fieldLine),
+        );
+
+    return InputDecoration(
+      hintText: hint,
+      prefixText: prefix,
+      prefixStyle: const TextStyle(color: _grey, fontSize: 16),
+      hintStyle: const TextStyle(color: _grey, fontSize: 15.5),
+      counterText: '',
+      filled: true,
+      fillColor: _fieldBg,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+      enabledBorder: b(),
+      focusedBorder: b(),
+      border: b(),
+    );
+  }
+
+  Widget _bioField() {
+    return Stack(
+      children: [
+        TextField(
+          controller: _bio,
+          maxLines: 4,
+          minLines: 4,
+          maxLength: 160,
+          onChanged: (_) => setState(() {}),
+          style: const TextStyle(color: Colors.white, fontSize: 16, height: 1.3),
+          decoration: _decoration(hint: 'Tell people who you are').copyWith(
+            contentPadding: const EdgeInsets.fromLTRB(16, 15, 16, 34),
+          ),
         ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
+        Positioned(
+          right: 16,
+          bottom: 10,
+          child: Text(
+            '${_bio.text.length}/160',
+            style: const TextStyle(color: _grey, fontSize: 13.5),
+          ),
         ),
+      ],
+    );
+  }
+
+  Widget _card() {
+    return Container(
+      margin: const EdgeInsets.only(top: 26),
+      decoration: BoxDecoration(
+        color: _cardBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _line),
+      ),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Links',
+                  style: TextStyle(color: _grey, fontSize: 13.5),
+                ),
+                TextField(
+                  controller: _site,
+                  keyboardType: TextInputType.url,
+                  style: const TextStyle(color: Colors.white, fontSize: 16),
+                  decoration: const InputDecoration(
+                    hintText: 'Add link',
+                    hintStyle: TextStyle(color: _grey, fontSize: 16),
+                    isDense: true,
+                    contentPadding: EdgeInsets.only(top: 6),
+                    border: InputBorder.none,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(height: 1, color: _line),
+          InkWell(
+            onTap: _pickCategory,
+            borderRadius: const BorderRadius.vertical(
+              bottom: Radius.circular(14),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Category',
+                          style: TextStyle(color: _grey, fontSize: 13.5),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _category ?? 'None',
+                          style: TextStyle(
+                            color: _category == null ? _grey : Colors.white,
+                            fontSize: 16,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right_rounded, color: _grey),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -175,109 +391,90 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white),
-        title: const Text(
-          'Edit profile',
-          style: TextStyle(color: Colors.white, fontSize: 17),
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: TextButton(
-              onPressed: _saving ? null : _save,
-              child: _saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Text(
-                      'Save',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-            ),
-          ),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Container(height: 1, color: _line),
-        ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 22, 16, 36),
-        children: [
-          Center(
-            child: GestureDetector(
-              onTap: _pickAvatar,
-              child: Stack(
-                clipBehavior: Clip.none,
+      backgroundColor: _bg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            _topBar(),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 30, 16, 40),
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: const Color(0xFF3A3A3A),
-                        width: 1.5,
-                      ),
-                    ),
-                    child: _avatarBytes != null
-                        ? ClipOval(
-                            child: Image.memory(
-                              _avatarBytes!,
-                              width: 92,
-                              height: 92,
-                              fit: BoxFit.cover,
+                  Center(
+                    child: GestureDetector(
+                      onTap: _pickAvatar,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: const Color(0xFF8F95A3),
+                                width: 2,
+                              ),
                             ),
-                          )
-                        : VAvatar(
-                            url: widget.profile['avatar_url']?.toString(),
-                            size: 92,
+                            child: _avatarBytes != null
+                                ? ClipOval(
+                                    child: Image.memory(
+                                      _avatarBytes!,
+                                      width: 104,
+                                      height: 104,
+                                      fit: BoxFit.cover,
+                                    ),
+                                  )
+                                : VAvatar(
+                                    url: widget.profile['avatar_url']
+                                        ?.toString(),
+                                    size: 104,
+                                  ),
                           ),
-                  ),
-                  Positioned(
-                    right: 0,
-                    bottom: 0,
-                    child: Container(
-                      width: 30,
-                      height: 30,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: const Color(0xFF2A2A2A),
-                        border: Border.all(color: Colors.black, width: 2),
-                      ),
-                      child: const Icon(
-                        Icons.camera_alt_rounded,
-                        size: 15,
-                        color: Colors.white,
+                          Positioned(
+                            right: 0,
+                            bottom: 0,
+                            child: Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: const Color(0xFF22252E),
+                                border: Border.all(color: _bg, width: 2),
+                              ),
+                              child: const Icon(
+                                Icons.photo_camera_outlined,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
+                  const SizedBox(height: 14),
+                  _label('Name'),
+                  TextField(
+                    controller: _name,
+                    maxLength: 40,
+                    style: const TextStyle(color: Colors.white, fontSize: 16),
+                    decoration: _decoration(hint: 'Your organization or brand'),
+                  ),
+                  _label('Username'),
+                  TextField(
+                    controller: _user,
+                    maxLength: 20,
+                    style: const TextStyle(color: Colors.white, fontSize: 16),
+                    decoration: _decoration(hint: 'username', prefix: '@'),
+                  ),
+                  _label('Bio'),
+                  _bioField(),
+                  _card(),
                 ],
               ),
             ),
-          ),
-          _label('NAME'),
-          _field(_name, 'Your organization or brand', maxLength: 40),
-          _label('USERNAME'),
-          _field(_user, 'username', maxLength: 20, prefix: '@'),
-          _label('BIO'),
-          _field(_bio, 'Tell people who you are', maxLines: 4, maxLength: 200),
-          _label('LINK'),
-          _field(_site, 'https://', type: TextInputType.url),
-        ],
+          ],
+        ),
       ),
     );
   }

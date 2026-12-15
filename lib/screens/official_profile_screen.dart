@@ -31,6 +31,9 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
   bool _loading = true;
   String? _error;
 
+  // Turn this on once the Community button is connected to your communities.
+  static const bool _hasCommunity = false;
+
   bool get _isMe => _sb.auth.currentUser?.id == widget.userId;
 
   @override
@@ -126,7 +129,11 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
         children: [
           IconButton(
             onPressed: () => Navigator.of(context).maybePop(),
-            icon: const Icon(Icons.arrow_back, color: Colors.white),
+            icon: const Icon(
+              Icons.arrow_back_ios_new_rounded,
+              color: Colors.white,
+              size: 21,
+            ),
           ),
           const Spacer(),
           PopupMenuButton<String>(
@@ -217,7 +224,7 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
             isMe: _isMe,
             onEdit: _edit,
             onFollowers: _openFollowers,
-            onCommunity: _openCommunity,
+            onCommunity: _hasCommunity ? _openCommunity : null,
             // the Message button only exists once the account unlocks it
             onMessage:
                 (!_isMe && p['allow_messages'] == true) ? _message : null,
@@ -250,7 +257,7 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: const Color(0xFF08090D),
       body: SafeArea(
         child: Column(
           children: [

@@ -6,9 +6,9 @@ import 'home_widgets.dart' show VAvatar, vToast;
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
-const _line = Color(0xFF1E1E1E);
+const _line = Color(0xFF1B1D24);
+const _ring = Color(0xFF8F95A3);
 const _linkBlue = Color(0xFF4F8FE8);
-const _followBlue = Color(0xFF3B82F6);
 
 String _fmt(int n) {
   if (n >= 1000000) {
@@ -22,10 +22,10 @@ String _fmt(int n) {
   return '$n';
 }
 
-/// The top of an Official account's profile: centred picture, name with the
-/// green badge, @handle, followers with a Follow button, a Community button,
-/// bio, link and a single Posts tab. No Message button, no game tags, no
-/// reposts.
+/// The top of an Official account's profile. Simple on purpose: picture on
+/// the left with the Follow button, then the name with the green badge and
+/// the followers, the @handle, the bio and one Posts tab. No game tags, no
+/// Reposts, no Connect.
 class OfficialProfileHeader extends StatefulWidget {
   const OfficialProfileHeader({
     super.key,
@@ -43,6 +43,8 @@ class OfficialProfileHeader extends StatefulWidget {
   final bool isMe;
   final VoidCallback? onEdit;
   final VoidCallback? onFollowers;
+
+  /// Null = no Community button.
   final VoidCallback? onCommunity;
 
   /// Only given when this account unlocked messages. Null = no Message button.
@@ -117,18 +119,25 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
 
   Widget _button() {
     if (widget.isMe) {
-      return OutlinedButton(
-        onPressed: widget.onEdit,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: Colors.white,
-          side: const BorderSide(color: Color(0xFF3A3A3A)),
-          minimumSize: const Size(0, 34),
-          padding: const EdgeInsets.symmetric(horizontal: 18),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+      return GestureDetector(
+        onTap: widget.onEdit,
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 22),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: const Color(0xFF3A3A3A)),
+          ),
+          child: const Text(
+            'Edit profile',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
-        child: const Text('Edit profile', style: TextStyle(fontSize: 14)),
       );
     }
 
@@ -136,22 +145,22 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
       onTap: _toggle,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 26),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: _following ? Colors.transparent : _followBlue,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: _following ? const Color(0xFF3A3A3A) : _followBlue,
-          ),
+          color: _following ? Colors.transparent : Colors.white,
+          borderRadius: BorderRadius.circular(22),
+          border: _following
+              ? Border.all(color: const Color(0xFF3A3A3A))
+              : null,
         ),
         child: Text(
           _following ? 'Following' : 'Follow',
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
+          style: TextStyle(
+            color: _following ? Colors.white : Colors.black,
+            fontSize: 15.5,
+            fontWeight: FontWeight.w700,
           ),
         ),
       ),
@@ -162,8 +171,8 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 36,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: const Color(0xFF3A3A3A)),
@@ -171,13 +180,13 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 19, color: Colors.white),
-            const SizedBox(width: 8),
+            Icon(icon, size: 17, color: Colors.white),
+            const SizedBox(width: 7),
             Text(
               label,
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 14.5,
+                fontSize: 14,
                 fontWeight: FontWeight.w500,
               ),
             ),
@@ -196,139 +205,146 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
     final site = (p['website'] ?? '').toString().trim();
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(color: const Color(0xFF3A3A3A), width: 1.5),
-          ),
-          child: VAvatar(url: p['avatar_url']?.toString(), size: 84),
-        ),
-        const SizedBox(height: 14),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Flexible(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 26,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 7),
-              const VerifiedBadge(size: 22),
-            ],
-          ),
-        ),
-        if (username.isNotEmpty) ...[
-          const SizedBox(height: 3),
-          Text(
-            '@$username',
-            style: const TextStyle(color: _grey, fontSize: 15),
-          ),
-        ],
-        const SizedBox(height: 14),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            // tap the number to see who follows
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onFollowers,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.people_alt_rounded,
-                        color: Colors.white, size: 20),
-                    const SizedBox(width: 7),
-                    Text(
-                      '${_fmt(_followers)} ${_followers == 1 ? 'Follower' : 'Followers'}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 14),
-            _button(),
-          ],
-        ),
-        if (widget.onCommunity != null || widget.onMessage != null) ...[
-          const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (widget.onCommunity != null)
-                _pill(Icons.groups_rounded, 'Community', widget.onCommunity!),
-              if (widget.onCommunity != null && widget.onMessage != null)
-                const SizedBox(width: 10),
-              if (widget.onMessage != null)
-                _pill(
-                  Icons.chat_bubble_outline_rounded,
-                  'Message',
-                  widget.onMessage!,
-                ),
-            ],
-          ),
-        ],
-        if (bio.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 28),
-            child: Text(
-              bio,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Color(0xFFE6E6E6),
-                fontSize: 14.5,
-                height: 1.4,
-              ),
-            ),
-          ),
-        ],
-        if (site.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          GestureDetector(
-            onTap: () async {
-              await Clipboard.setData(ClipboardData(text: site));
-              if (context.mounted) vToast(context, 'Link copied');
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              const SizedBox(height: 14),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  const Icon(Icons.link_rounded, color: _linkBlue, size: 18),
-                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: _ring, width: 2),
+                    ),
+                    child: VAvatar(url: p['avatar_url']?.toString(), size: 82),
+                  ),
+                  const Spacer(),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: _button(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
                   Flexible(
                     child: Text(
-                      site,
+                      name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: _linkBlue, fontSize: 14.5),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  const VerifiedBadge(size: 20),
+                  const Spacer(),
+                  // tap the number to see who follows
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onFollowers,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 12),
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: _fmt(_followers),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            TextSpan(
+                              text: _followers == 1
+                                  ? ' Follower'
+                                  : ' Followers',
+                              style: const TextStyle(color: _grey),
+                            ),
+                          ],
+                        ),
+                        style: const TextStyle(fontSize: 16),
+                      ),
                     ),
                   ),
                 ],
               ),
-            ),
+              if (username.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  '@$username',
+                  style: const TextStyle(color: _grey, fontSize: 15),
+                ),
+              ],
+              if (bio.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(
+                  bio,
+                  style: const TextStyle(
+                    color: Color(0xFFE8E8E8),
+                    fontSize: 15,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+              if (site.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                GestureDetector(
+                  onTap: () async {
+                    await Clipboard.setData(ClipboardData(text: site));
+                    if (context.mounted) vToast(context, 'Link copied');
+                  },
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.link_rounded,
+                          color: _linkBlue, size: 18),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          site,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: _linkBlue,
+                            fontSize: 14.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (widget.onCommunity != null || widget.onMessage != null) ...[
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    if (widget.onCommunity != null)
+                      _pill(Icons.groups_rounded, 'Community',
+                          widget.onCommunity!),
+                    if (widget.onCommunity != null && widget.onMessage != null)
+                      const SizedBox(width: 10),
+                    if (widget.onMessage != null)
+                      _pill(Icons.chat_bubble_outline_rounded, 'Message',
+                          widget.onMessage!),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 24),
+            ],
           ),
-        ],
-        const SizedBox(height: 22),
+        ),
+        // the one and only tab
         Container(
           width: double.infinity,
           decoration: const BoxDecoration(
@@ -339,17 +355,17 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 13),
+                  padding: EdgeInsets.symmetric(vertical: 14),
                   child: Text(
                     'Posts',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 16,
+                      fontSize: 15.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
-                Container(width: 100, height: 2, color: Colors.white),
+                Container(width: 54, height: 2, color: Colors.white),
               ],
             ),
           ),
