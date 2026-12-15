@@ -1,4 +1,3 @@
-
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -231,8 +230,12 @@ class _ChatScreenState extends State<ChatScreen> {
           .eq('message_id', mid)
           .eq('user_id', _me);
       if (!mine) {
-        await _sb.from('message_reactions').insert(
-            {'message_id': mid, 'user_id': _me, 'emoji': emoji});
+        await _sb.from('message_reactions').insert({
+          'message_id': mid,
+          'conversation_id': widget.conversationId,
+          'user_id': _me,
+          'emoji': emoji,
+        });
       }
     } catch (_) {
       _toast('Could not react.');
@@ -285,13 +288,14 @@ class _ChatScreenState extends State<ChatScreen> {
         if (_replyTo != null) 'reply_to': _replyTo!['id'],
       });
       _replyTo = null;
+      if (mounted) setState(() => _recording = false);
       await _load();
     } on PostgrestException catch (e) {
       _toast(e.message);
+      rethrow;
     } catch (_) {
       _toast('Could not send the voice message.');
-    } finally {
-      if (mounted) setState(() => _recording = false);
+      rethrow;
     }
   }
 
@@ -315,7 +319,6 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _options(Map<String, dynamic> m) async {
     final deleted = m['deleted_at'] != null;
-    final mine = m['sender_id'] == _me;
 
     if (deleted) return;
 
@@ -371,16 +374,16 @@ class _ChatScreenState extends State<ChatScreen> {
                 });
               },
             ),
-            ListTile(
-              leading: const Icon(Icons.visibility_off_outlined,
-                  color: Colors.white),
-              title: const Text('Delete for me',
-                  style: TextStyle(color: Colors.white)),
-              onTap: () {
-                Navigator.pop(sheet);
-                _hide(m['id'].toString());
-              },
-            ),
+          ListTile(
+            leading: const Icon(Icons.visibility_off_outlined,
+                color: Colors.white),
+            title: const Text('Delete for me',
+                style: TextStyle(color: Colors.white)),
+            onTap: () {
+              Navigator.pop(sheet);
+              _hide(m['id'].toString());
+            },
+          ),
           if (_canUnsend(m))
             ListTile(
               leading: const Icon(Icons.delete_outline, color: Colors.white),
@@ -622,8 +625,6 @@ class _ChatScreenState extends State<ChatScreen> {
 
     final maxW = MediaQuery.of(context).size.width * 0.78;
 
-    final Color bg =
-        deleted ? Colors.transparent : (mine ? Colors.white : _bubble);
     final quoted = _msgs.where((x) => x['id'] == m['reply_to']);
     final reacts = _reactions
         .where((r) => r['message_id'].toString() == m['id'].toString())
@@ -646,87 +647,93 @@ class _ChatScreenState extends State<ChatScreen> {
               : vBubbleDecoration(mine),
           child: IntrinsicWidth(
             child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (!deleted && quoted.isNotEmpty)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 5),
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                      color: Colors.black26,
-                      borderRadius: BorderRadius.circular(10)),
-                  child: Text((quoted.first['body'] ?? '').toString(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          const TextStyle(color: Colors.white70, fontSize: 13)),
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!deleted && quoted.isNotEmpty)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 5),
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                        color: Colors.black26,
+                        borderRadius: BorderRadius.circular(10)),
+                    child: Text((quoted.first['body'] ?? '').toString(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 13)),
+                  ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: (!deleted &&
+                          (m['audio_url'] ?? '').toString().isNotEmpty)
+                      ? VVoicePlayer(
+                          url: m['audio_url'].toString(),
+                          ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
+                      : !deleted &&
+                              sharedPostId((m['body'] ?? '').toString()) !=
+                                  null
+                          ? SharedPost(
+                              postId: sharedPostId(
+                                  (m['body'] ?? '').toString())!,
+                              color: fg)
+                          : Text(
+                              deleted
+                                  ? 'This message was deleted'
+                                  : (m['body'] ?? '').toString(),
+                              style: TextStyle(
+                                color: fg,
+                                fontSize: 15.5,
+                                height: 1.3,
+                                fontStyle: deleted
+                                    ? FontStyle.italic
+                                    : FontStyle.normal,
+                              ),
+                            ),
                 ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: (!deleted &&
-                        (m['audio_url'] ?? '').toString().isNotEmpty)
-                    ? VVoicePlayer(
-                        url: m['audio_url'].toString(),
-                        ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
-                    : !deleted &&
-                        sharedPostId((m['body'] ?? '').toString()) != null
-                    ? SharedPost(
-                        postId: sharedPostId((m['body'] ?? '').toString())!,
-                        color: fg)
-                    : Text(
-                  deleted
-                      ? 'This message was deleted'
-                      : (m['body'] ?? '').toString(),
+                const SizedBox(height: 3),
+                Text(
+                  edited && !deleted ? 'Edited · $time' : time,
                   style: TextStyle(
-                    color: fg,
-                    fontSize: 15.5,
-                    height: 1.3,
-                    fontStyle: deleted ? FontStyle.italic : FontStyle.normal,
+                    color: mine && !deleted ? Colors.white70 : _grey,
+                    fontSize: 11,
                   ),
                 ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                edited && !deleted ? 'Edited · $time' : time,
-                style: TextStyle(
-                  color: mine && !deleted ? Colors.white70 : _grey,
-                  fontSize: 11,
-                ),
-              ),
-              if (!deleted && reacts.isNotEmpty)
-                Wrap(spacing: 6, children: [
-                  for (final r in reacts)
-                    GestureDetector(
-                      onTap: () => showModalBottomSheet<void>(
-                        context: context,
-                        backgroundColor: _dark,
-                        builder: (_) => SafeArea(
-                          child: FutureBuilder(
-                            future: _sb
-                                .from('profiles')
-                                .select('username, display_name, avatar_url')
-                                .eq('id', r['user_id'])
-                                .single(),
-                            builder: (_, snap) => ListTile(
-                              leading: ChatAvatar(
-                                  url: snap.data?['avatar_url']?.toString(),
-                                  size: 36),
-                              title: Text(
-                                  '${snap.data?['display_name'] ?? snap.data?['username'] ?? '...'}',
-                                  style: const TextStyle(color: Colors.white)),
-                              trailing: Text('${r['emoji']}',
-                                  style: const TextStyle(fontSize: 22)),
+                if (!deleted && reacts.isNotEmpty)
+                  Wrap(spacing: 6, children: [
+                    for (final r in reacts)
+                      GestureDetector(
+                        onTap: () => showModalBottomSheet<void>(
+                          context: context,
+                          backgroundColor: _dark,
+                          builder: (_) => SafeArea(
+                            child: FutureBuilder(
+                              future: _sb
+                                  .from('profiles')
+                                  .select(
+                                      'username, display_name, avatar_url')
+                                  .eq('id', r['user_id'])
+                                  .single(),
+                              builder: (_, snap) => ListTile(
+                                leading: ChatAvatar(
+                                    url: snap.data?['avatar_url']?.toString(),
+                                    size: 36),
+                                title: Text(
+                                    '${snap.data?['display_name'] ?? snap.data?['username'] ?? '...'}',
+                                    style:
+                                        const TextStyle(color: Colors.white)),
+                                trailing: Text('${r['emoji']}',
+                                    style: const TextStyle(fontSize: 22)),
+                              ),
                             ),
                           ),
                         ),
+                        child: Text('${r['emoji']}',
+                            style: const TextStyle(fontSize: 18)),
                       ),
-                      child: Text('${r['emoji']}',
-                          style: const TextStyle(fontSize: 18)),
-                    ),
-                ]),
-            ],
-          ),
+                  ]),
+              ],
+            ),
           ),
         ),
       ),
@@ -781,91 +788,94 @@ class _ChatScreenState extends State<ChatScreen> {
             onSend: _sendVoice,
           )
         else
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 12, 10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (_editingId == null)
-                Padding(
-                  padding: const EdgeInsets.only(right: 5, bottom: 2),
-                  child: IconButton(
-                    onPressed: _showPlusMenu,
-                    tooltip: 'Add attachment',
-                    icon: const Icon(
-                      Icons.add,
-                      color: Colors.white,
-                      size: 27,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 12, 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (_editingId == null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 5, bottom: 2),
+                    child: IconButton(
+                      onPressed: _showPlusMenu,
+                      tooltip: 'Add attachment',
+                      icon: const Icon(
+                        Icons.add,
+                        color: Colors.white,
+                        size: 27,
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: TextField(
+                    controller: _input,
+                    onChanged: (_) => setState(() {}),
+                    minLines: 1,
+                    maxLines: 5,
+                    cursorColor: Colors.white,
+                    inputFormatters: [
+                      LengthLimitingTextInputFormatter(4000),
+                    ],
+                    style: const TextStyle(color: Colors.white, fontSize: 16),
+                    decoration: InputDecoration(
+                      hintText: 'Message',
+                      hintStyle: const TextStyle(color: _grey),
+                      suffixIcon: has
+                          ? null
+                          : IconButton(
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                  minWidth: 44, minHeight: 40),
+                              onPressed: () {
+                                FocusScope.of(context).unfocus();
+                                setState(() => _recording = true);
+                              },
+                              icon: const Icon(Icons.mic_none_rounded,
+                                  color: Colors.white70, size: 23),
+                            ),
+                      filled: true,
+                      fillColor: const Color(0xFF16161A),
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 11,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(24),
+                        borderSide: BorderSide.none,
+                      ),
                     ),
                   ),
                 ),
-              Expanded(
-                child: TextField(
-                  controller: _input,
-                  onChanged: (_) => setState(() {}),
-                  minLines: 1,
-                  maxLines: 5,
-                  cursorColor: Colors.white,
-                  inputFormatters: [
-                    LengthLimitingTextInputFormatter(4000),
-                  ],
-                  style: const TextStyle(color: Colors.white, fontSize: 16),
-                  decoration: InputDecoration(
-                    hintText: 'Message',
-                    hintStyle: const TextStyle(color: _grey),
-                    suffixIcon: has
-                        ? null
-                        : IconButton(
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                                minWidth: 44, minHeight: 40),
-                            onPressed: () => setState(() => _recording = true),
-                            icon: const Icon(Icons.mic_none_rounded,
-                                color: Colors.white70, size: 23),
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: has && !_sending ? _send : null,
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: has ? Colors.white : const Color(0xFF2A2A2E),
+                    ),
+                    child: _sending
+                        ? const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.black,
+                            ),
+                          )
+                        : Icon(
+                            _editingId != null
+                                ? Icons.check
+                                : Icons.arrow_upward,
+                            color: has ? Colors.black : Colors.white,
                           ),
-                    filled: true,
-                    fillColor: const Color(0xFF16161A),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 11,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: BorderSide.none,
-                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              GestureDetector(
-                onTap: has && !_sending ? _send : null,
-                child: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: has ? Colors.white : const Color(0xFF2A2A2E),
-                  ),
-                  child: _sending
-                      ? const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.black,
-                          ),
-                        )
-                      : Icon(
-                          _editingId != null
-                              ? Icons.check
-                              : Icons.arrow_upward,
-                          color: has ? Colors.black : Colors.white,
-                        ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
       ]),
     );
   }
