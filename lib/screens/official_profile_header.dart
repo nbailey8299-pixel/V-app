@@ -35,6 +35,7 @@ class OfficialProfileHeader extends StatefulWidget {
     this.onEdit,
     this.onFollowers,
     this.onCommunity,
+    this.onMessage,
   });
 
   final String userId;
@@ -43,6 +44,9 @@ class OfficialProfileHeader extends StatefulWidget {
   final VoidCallback? onEdit;
   final VoidCallback? onFollowers;
   final VoidCallback? onCommunity;
+
+  /// Only given when this account unlocked messages. Null = no Message button.
+  final VoidCallback? onMessage;
 
   @override
   State<OfficialProfileHeader> createState() => _OfficialProfileHeaderState();
@@ -154,6 +158,35 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
     );
   }
 
+  Widget _pill(IconData icon, String label, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFF3A3A3A)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 19, color: Colors.white),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.profile;
@@ -235,33 +268,22 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
             _button(),
           ],
         ),
-        if (widget.onCommunity != null) ...[
+        if (widget.onCommunity != null || widget.onMessage != null) ...[
           const SizedBox(height: 10),
-          GestureDetector(
-            onTap: widget.onCommunity,
-            child: Container(
-              height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 22),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: const Color(0xFF3A3A3A)),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.groups_rounded, size: 19, color: Colors.white),
-                  SizedBox(width: 8),
-                  Text(
-                    'Community',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (widget.onCommunity != null)
+                _pill(Icons.groups_rounded, 'Community', widget.onCommunity!),
+              if (widget.onCommunity != null && widget.onMessage != null)
+                const SizedBox(width: 10),
+              if (widget.onMessage != null)
+                _pill(
+                  Icons.chat_bubble_outline_rounded,
+                  'Message',
+                  widget.onMessage!,
+                ),
+            ],
           ),
         ],
         if (bio.isNotEmpty) ...[

@@ -38,7 +38,8 @@ Future<List<Map<String, dynamic>>> loadProfilePosts(String uid) async {
       .from('posts')
       .select(
         'id, author_id, body, image_urls, image_ratios, video_url, created_at, '
-        'profiles!author_id(username, display_name, avatar_url, is_verified)',
+        'profiles!author_id(username, display_name, avatar_url, is_verified, '
+        'account_type, paid_verified_until)',
       )
       .eq('author_id', uid)
       .order('created_at', ascending: false)
@@ -56,7 +57,8 @@ Future<List<Map<String, dynamic>>> loadReposts(String uid) async {
       .select(
         'posts!post_id(id, author_id, body, image_urls, image_ratios, '
         'video_url, created_at, '
-        'profiles!author_id(username, display_name, avatar_url, is_verified))',
+        'profiles!author_id(username, display_name, avatar_url, is_verified, '
+        'account_type, paid_verified_until))',
       )
       .eq('user_id', uid)
       .order('created_at', ascending: false)

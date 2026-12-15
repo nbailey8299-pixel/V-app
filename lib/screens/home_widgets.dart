@@ -403,12 +403,16 @@ class PostCard extends StatelessWidget {
     final name =
         (profile?['display_name'] ?? profile?['username'] ?? 'V user')
             .toString();
-    final verified = profile?['is_verified'] == true;
     final community = post['communities'] as Map?;
     final shownName =
         community != null ? community['name'].toString() : name;
-    final shownVerified =
-        community != null ? community['is_verified'] == true : verified;
+    // Communities and Official accounts get the green badge. A normal account
+    // with paid verification gets the blue one.
+    final Widget? badge = community != null
+        ? (community['is_verified'] == true
+            ? const VerifiedBadge(size: 15)
+            : null)
+        : verifiedBadgeFor(profile, size: 15);
     final body = (post['body'] ?? '').toString();
     final urls = List<String>.from(post['image_urls'] ?? const []);
     final videoUrl = (post['video_url'] ?? '').toString();
@@ -457,9 +461,9 @@ class PostCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (shownVerified) ...[
+                          if (badge != null) ...[
                             const SizedBox(width: 5),
-                            const VerifiedBadge(size: 15),
+                            badge,
                           ],
                         ],
                       ),

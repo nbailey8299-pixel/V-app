@@ -661,7 +661,8 @@ class _HomeFeedState extends State<_HomeFeed> {
         .select(
           'id, author_id, community_id, body, image_urls, image_ratios, '
           'video_url, created_at, '
-          'profiles!author_id(username, display_name, avatar_url, is_verified), '
+          'profiles!author_id(username, display_name, avatar_url, is_verified, '
+          'account_type, paid_verified_until), '
           'communities!community_id(name, avatar_url, is_verified)',
         )
         .order('created_at', ascending: false)

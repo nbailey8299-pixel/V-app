@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'chat_screen.dart' show ChatScreen;
 import 'home_widgets.dart' show PostCard, vToast;
 import 'official_edit_screen.dart';
 import 'official_followers_screen.dart';
@@ -86,6 +87,36 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
 
   void _openCommunity() {
     vToast(context, 'Community is coming soon');
+  }
+
+  // Only reachable when this account unlocked messages.
+  Future<void> _message() async {
+    final p = _profile;
+    if (p == null) return;
+
+    try {
+      final cid = await _sb.rpc(
+        'start_chat_with_official',
+        params: {'p_other': widget.userId},
+      );
+
+      if (!mounted) return;
+
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(
+            conversationId: cid.toString(),
+            otherId: widget.userId,
+            name: (p['display_name'] ?? p['username'] ?? 'V user').toString(),
+            avatarUrl: p['avatar_url']?.toString(),
+          ),
+        ),
+      );
+    } on PostgrestException catch (e) {
+      if (mounted) vToast(context, e.message);
+    } catch (_) {
+      if (mounted) vToast(context, 'Could not open the chat. Try again.');
+    }
   }
 
   Widget _topBar() {
@@ -187,6 +218,9 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
             onEdit: _edit,
             onFollowers: _openFollowers,
             onCommunity: _openCommunity,
+            // the Message button only exists once the account unlocks it
+            onMessage:
+                (!_isMe && p['allow_messages'] == true) ? _message : null,
           ),
           const SizedBox(height: 16),
           if (_posts.isEmpty)
