@@ -6,6 +6,8 @@ import 'create_status_screen.dart';
 import 'post_engagement.dart';
 import 'profile_screen.dart';
 import 'status_viewer_screen.dart';
+import 'verified_badge.dart';
+import 'video_post_player.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
@@ -409,6 +411,7 @@ class PostCard extends StatelessWidget {
         community != null ? community['is_verified'] == true : verified;
     final body = (post['body'] ?? '').toString();
     final urls = List<String>.from(post['image_urls'] ?? const []);
+    final videoUrl = (post['video_url'] ?? '').toString();
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 20),
@@ -456,11 +459,7 @@ class PostCard extends StatelessWidget {
                           ),
                           if (shownVerified) ...[
                             const SizedBox(width: 5),
-                            const Icon(
-                              Icons.verified,
-                              size: 15,
-                              color: Colors.white,
-                            ),
+                            const VerifiedBadge(size: 15),
                           ],
                         ],
                       ),
@@ -496,6 +495,8 @@ class PostCard extends StatelessWidget {
                 ),
               ),
             ),
+          // a video (official accounts only), full width above the actions
+          if (videoUrl.isNotEmpty) VideoPostPlayer(url: videoUrl),
           PostEngagement(
             postId: post['id'].toString(),
             urls: urls,

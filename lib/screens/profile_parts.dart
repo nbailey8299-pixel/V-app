@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../widgets/v_logo.dart';
 import 'home_widgets.dart';
 import 'post_engagement.dart';
+import 'video_post_player.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
@@ -36,7 +37,7 @@ Future<List<Map<String, dynamic>>> loadProfilePosts(String uid) async {
   final rows = await sb
       .from('posts')
       .select(
-        'id, author_id, body, image_urls, image_ratios, created_at, '
+        'id, author_id, body, image_urls, image_ratios, video_url, created_at, '
         'profiles!author_id(username, display_name, avatar_url, is_verified)',
       )
       .eq('author_id', uid)
@@ -54,7 +55,7 @@ Future<List<Map<String, dynamic>>> loadReposts(String uid) async {
       .from('reposts')
       .select(
         'posts!post_id(id, author_id, body, image_urls, image_ratios, '
-        'created_at, '
+        'video_url, created_at, '
         'profiles!author_id(username, display_name, avatar_url, is_verified))',
       )
       .eq('user_id', uid)
@@ -548,6 +549,7 @@ class ProfilePhotoPost extends StatelessWidget {
             .toString();
     final body = (post['body'] ?? '').toString();
     final urls = List<String>.from(post['image_urls'] ?? const []);
+    final videoUrl = (post['video_url'] ?? '').toString();
 
     // same photo layout as Home
     Widget media(TileWrap wrap) {
@@ -584,6 +586,8 @@ class ProfilePhotoPost extends StatelessWidget {
                 style: const TextStyle(
                     color: Colors.white, fontSize: 15, height: 1.35)),
           ),
+        // a video (official accounts only), full width above the actions
+        if (videoUrl.isNotEmpty) VideoPostPlayer(url: videoUrl),
         PostEngagement(
           postId: post['id'].toString(),
           urls: urls,

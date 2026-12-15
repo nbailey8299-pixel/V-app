@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth_landing_screen.dart';
+import 'official_application_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 
-/// Settings. Only Sign out works for now.
+/// Settings: apply for an Official account, and sign out.
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -60,6 +61,24 @@ class SettingsScreen extends StatelessWidget {
                       fontSize: 20,
                       fontWeight: FontWeight.w600)),
             ]),
+          ),
+          ListTile(
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const OfficialApplicationScreen(),
+              ),
+            ),
+            leading: const Icon(Icons.verified_outlined, color: Colors.white),
+            title: const Text('Apply for Official account',
+                style: TextStyle(color: Colors.white, fontSize: 17)),
+            subtitle: const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Text(
+                'For game owners, studios, brands and creators',
+                style: TextStyle(color: _grey, fontSize: 12.5),
+              ),
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded, color: _grey),
           ),
           ListTile(
             onTap: () => _signOut(context),

@@ -660,7 +660,7 @@ class _HomeFeedState extends State<_HomeFeed> {
         .from('posts')
         .select(
           'id, author_id, community_id, body, image_urls, image_ratios, '
-          'created_at, '
+          'video_url, created_at, '
           'profiles!author_id(username, display_name, avatar_url, is_verified), '
           'communities!community_id(name, avatar_url, is_verified)',
         )
