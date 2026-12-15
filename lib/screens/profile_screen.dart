@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../v_links.dart';
 import 'home_widgets.dart';
 import 'photo_viewer_screen.dart';
 import 'profile_gate.dart';
@@ -208,6 +209,11 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     final items = _mine
         ? [
             _MenuItem('Edit profile', Icons.edit_outlined, _edit),
+            _MenuItem(
+              'Share profile',
+              Icons.share_outlined,
+              () => vCopyLink(context, vProfileLink(_uid)),
+            ),
             _MenuItem('About', Icons.info_outline, () => soon('About')),
             _MenuItem('Subscription', Icons.workspace_premium_outlined,
                 () => soon('Subscription')),
@@ -221,8 +227,11 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
             _MenuItem(_connLabel, _connIcon, _connTap),
             _MenuItem('Block', Icons.block, () => soon('Block')),
             _MenuItem('Report', Icons.flag_outlined, () => soon('Report')),
-            _MenuItem('Share profile', Icons.share_outlined,
-                () => soon('Sharing')),
+            _MenuItem(
+              'Share profile',
+              Icons.share_outlined,
+              () => vCopyLink(context, vProfileLink(_uid)),
+            ),
           ];
     await showModalBottomSheet<void>(
       context: context,

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../v_links.dart';
 import '../widgets/v_icons.dart';
 import 'comments_sheet.dart';
 import 'photo_viewer_screen.dart';
@@ -241,7 +242,12 @@ class _PostEngagementState extends State<PostEngagement> {
               () => _setReposted(!reposted)),
           _shareTile(sheet, Icons.send_outlined, 'Send to a friend',
               _sendToFriend),
-          _shareTile(sheet, Icons.link, 'Copy link', () => soon('Copy link')),
+          _shareTile(
+            sheet,
+            Icons.link,
+            'Copy link',
+            () => vCopyLink(context, vPostLink(widget.postId)),
+          ),
         ]),
       ),
     );

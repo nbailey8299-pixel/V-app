@@ -4,11 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'profile_screen.dart';
-
-import 'post_engagement.dart';
+import '../v_links.dart';
 import '../widgets/v_bubble.dart';
 import '../widgets/v_voice.dart';
+import 'post_engagement.dart';
+import 'profile_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
@@ -631,6 +631,9 @@ class _ChatScreenState extends State<ChatScreen> {
         .toList();
     final Color fg = deleted ? _grey : Colors.white;
 
+    final rawBody = (m['body'] ?? '').toString();
+    final wholeLink = !deleted ? VLink.parse(rawBody) : null;
+
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: VHold(
@@ -677,19 +680,21 @@ class _ChatScreenState extends State<ChatScreen> {
                               postId: sharedPostId(
                                   (m['body'] ?? '').toString())!,
                               color: fg)
-                          : Text(
-                              deleted
-                                  ? 'This message was deleted'
-                                  : (m['body'] ?? '').toString(),
-                              style: TextStyle(
-                                color: fg,
-                                fontSize: 15.5,
-                                height: 1.3,
-                                fontStyle: deleted
-                                    ? FontStyle.italic
-                                    : FontStyle.normal,
-                              ),
-                            ),
+                          : wholeLink != null
+                              ? VLinkCard(link: wholeLink)
+                              : Text(
+                                  deleted
+                                      ? 'This message was deleted'
+                                      : rawBody,
+                                  style: TextStyle(
+                                    color: fg,
+                                    fontSize: 15.5,
+                                    height: 1.3,
+                                    fontStyle: deleted
+                                        ? FontStyle.italic
+                                        : FontStyle.normal,
+                                  ),
+                                ),
                 ),
                 const SizedBox(height: 3),
                 Text(

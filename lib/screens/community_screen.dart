@@ -1,10 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'package:shared_preferences/shared_preferences.dart';
-
+import '../v_links.dart';
 import '../widgets/v_bubble.dart';
 import '../widgets/v_voice.dart';
 import 'community_info_screen.dart';
@@ -506,13 +507,32 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   List<TextSpan> _spans(String t) {
     final out = <TextSpan>[];
+    final pattern = RegExp(
+        r'(@everyone|v://(?:post|profile|community|group|status)/[A-Za-z0-9_\-]+)');
     var i = 0;
-    for (final m in RegExp('@everyone').allMatches(t)) {
+    for (final m in pattern.allMatches(t)) {
       if (m.start > i) out.add(TextSpan(text: t.substring(i, m.start)));
-      out.add(const TextSpan(
-        text: '@everyone',
-        style: TextStyle(color: kCommAccent, fontWeight: FontWeight.w700),
-      ));
+      final token = m.group(0)!;
+      if (token == '@everyone') {
+        out.add(const TextSpan(
+          text: '@everyone',
+          style: TextStyle(color: kCommAccent, fontWeight: FontWeight.w700),
+        ));
+      } else {
+        final link = VLink.parse(token);
+        out.add(TextSpan(
+          text: token,
+          style: const TextStyle(
+            color: kCommAccent,
+            decoration: TextDecoration.underline,
+            decorationColor: kCommAccent,
+          ),
+          recognizer: TapGestureRecognizer()
+            ..onTap = () {
+              if (link != null) openVLink(context, link.scheme);
+            },
+        ));
+      }
       i = m.end;
     }
     if (i < t.length) out.add(TextSpan(text: t.substring(i)));
@@ -988,6 +1008,12 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ]),
               ),
         actions: [
+          IconButton(
+            tooltip: 'Copy community link',
+            onPressed: () =>
+                vCopyLink(context, vCommunityLink(widget.communityId)),
+            icon: const Icon(Icons.link, color: Colors.white),
+          ),
           IconButton(
             onPressed: _openInfo,
             icon: const Icon(Icons.info_outline, color: Colors.white),
