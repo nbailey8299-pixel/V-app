@@ -23,9 +23,9 @@ String _fmt(int n) {
 }
 
 /// The top of an Official account's profile: centred picture, name with the
-/// green badge, @handle, followers with a Follow button, bio, link and a
-/// single Posts tab. The profile screen shows this instead of the normal
-/// header when `account_type == 'official'`.
+/// green badge, @handle, followers with a Follow button, a Community button,
+/// bio, link and a single Posts tab. No Message button, no game tags, no
+/// reposts.
 class OfficialProfileHeader extends StatefulWidget {
   const OfficialProfileHeader({
     super.key,
@@ -33,12 +33,16 @@ class OfficialProfileHeader extends StatefulWidget {
     required this.profile,
     required this.isMe,
     this.onEdit,
+    this.onFollowers,
+    this.onCommunity,
   });
 
   final String userId;
   final Map<String, dynamic> profile;
   final bool isMe;
   final VoidCallback? onEdit;
+  final VoidCallback? onFollowers;
+  final VoidCallback? onCommunity;
 
   @override
   State<OfficialProfileHeader> createState() => _OfficialProfileHeaderState();
@@ -203,20 +207,63 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.people_alt_rounded, color: Colors.white, size: 20),
-            const SizedBox(width: 7),
-            Text(
-              '${_fmt(_followers)} ${_followers == 1 ? 'Follower' : 'Followers'}',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 15.5,
-                fontWeight: FontWeight.w600,
+            // tap the number to see who follows
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onFollowers,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.people_alt_rounded,
+                        color: Colors.white, size: 20),
+                    const SizedBox(width: 7),
+                    Text(
+                      '${_fmt(_followers)} ${_followers == 1 ? 'Follower' : 'Followers'}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(width: 14),
             _button(),
           ],
         ),
+        if (widget.onCommunity != null) ...[
+          const SizedBox(height: 10),
+          GestureDetector(
+            onTap: widget.onCommunity,
+            child: Container(
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 22),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0xFF3A3A3A)),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.groups_rounded, size: 19, color: Colors.white),
+                  SizedBox(width: 8),
+                  Text(
+                    'Community',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
         if (bio.isNotEmpty) ...[
           const SizedBox(height: 16),
           Padding(
