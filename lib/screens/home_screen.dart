@@ -13,6 +13,8 @@ import 'home_widgets.dart';
 import 'notifications_page.dart';
 import 'profile_screen.dart';
 import 'search_screen.dart';
+import 'verified_badge.dart';
+import 'verified_create_post_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 
@@ -89,9 +91,44 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// Official and paid verified accounts get the Create Post screen that
+  /// also allows video. Everyone else gets the normal one.
+  Future<bool> _isVerified() async {
+    final sb = Supabase.instance.client;
+    final uid = sb.auth.currentUser?.id;
+    if (uid == null) return false;
+
+    try {
+      final me = await sb
+          .from('profiles')
+          .select('account_type, is_verified, paid_verified_until')
+          .eq('id', uid)
+          .maybeSingle();
+      return verifiedBadgeFor(me) != null;
+    } catch (_) {
+      try {
+        final me = await sb
+            .from('profiles')
+            .select('account_type, is_verified')
+            .eq('id', uid)
+            .maybeSingle();
+        return verifiedBadgeFor(me) != null;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
   Future<void> _onPlus() async {
+    final verified = await _isVerified();
+    if (!mounted) return;
+
     final posted = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => const CreatePostScreen()),
+      MaterialPageRoute(
+        builder: (_) => verified
+            ? const VerifiedCreatePostScreen()
+            : const CreatePostScreen(),
+      ),
     );
 
     if (posted == true && mounted) {
@@ -723,7 +760,8 @@ class _HomeFeedState extends State<_HomeFeed> {
           .from('statuses')
           .select(
             'author_id, created_at, '
-            'profiles(username, display_name, avatar_url)',
+            'profiles(username, display_name, avatar_url, is_verified, '
+            'account_type, paid_verified_until)',
           )
           .order('created_at', ascending: false)
           .limit(30);

@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'chat_screen.dart' show ChatAvatar;
 import 'group_edit_screen.dart';
 import 'group_settings_screen.dart';
+import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _line = Color(0xFF1E1E1E);
@@ -560,15 +561,25 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  id == _me ? '$name (You)' : name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w600,
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        id == _me ? '$name (You)' : name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (m['is_verified'] == true) ...[
+                      const SizedBox(width: 5),
+                      const VerifiedBadge(size: 15),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 4),
                 subtitle,

@@ -112,6 +112,7 @@ class StatusRow extends StatelessWidget {
     String label,
     VoidCallback onTap, {
     double labelSize = 12,
+    Widget? badge,
   }) {
     return GestureDetector(
       onTap: onTap,
@@ -123,14 +124,25 @@ class StatusRow extends StatelessWidget {
             children: [
               circle,
               const SizedBox(height: 7),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: labelSize,
-                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: labelSize,
+                      ),
+                    ),
+                  ),
+                  if (badge != null) ...[
+                    const SizedBox(width: 3),
+                    badge,
+                  ],
+                ],
               ),
             ],
           ),
@@ -276,6 +288,7 @@ class StatusRow extends StatelessWidget {
         avatar: avatar,
         mine: false,
       ),
+      badge: verifiedBadgeFor(p, size: 11),
     );
   }
 }

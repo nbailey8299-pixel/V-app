@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'home_widgets.dart' show VAvatar;
 import 'post_view_screen.dart';
 import 'profile_screen.dart';
+import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _card = Color(0xFF111111);
@@ -97,7 +98,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
           .from('notifications')
           .select(
             'id, actor_id, type, post_id, read, created_at, '
-            'profiles!actor_id(username, display_name, avatar_url)',
+            'profiles!actor_id(username, display_name, avatar_url, '
+            'is_verified, account_type, paid_verified_until)',
           )
           .eq('user_id', uid)
           .order('created_at', ascending: false)
@@ -287,6 +289,23 @@ class _NotificationsPageState extends State<NotificationsPage> {
     return (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
   }
 
+  /// The verified badge, to sit right after a name inside a line of text.
+  /// Empty when the person is not verified.
+  List<InlineSpan> _badgeSpan(Map<String, dynamic> n, {double size = 15}) {
+    final b = verifiedBadgeFor(n['profiles'] as Map?, size: size);
+    if (b == null) return const [];
+
+    return [
+      WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 4),
+          child: b,
+        ),
+      ),
+    ];
+  }
+
   Map<String, dynamic>? _post(Map<String, dynamic> n) =>
       n['post_id'] == null ? null : _posts[n['post_id'].toString()];
 
@@ -458,6 +477,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                       text: _name(n),
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
+                    ..._badgeSpan(n),
                     TextSpan(text: action),
                     if (sub == null) timeSpan,
                   ]),
@@ -551,6 +571,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                           text: _name(first),
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
+                        ..._badgeSpan(first),
                         TextSpan(text: ' liked ${g.length} of your posts'),
                       ]),
                       style: const TextStyle(

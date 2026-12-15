@@ -5,9 +5,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'home_widgets.dart';
 import 'photo_viewer_screen.dart';
+import 'profile_gate.dart';
 import 'profile_parts.dart';
 import 'profile_setup_screen.dart';
 import 'settings_screen.dart';
+import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
@@ -19,17 +21,33 @@ class _MenuItem {
   final VoidCallback onTap;
 }
 
-/// Pass a userId to show someone else. Leave it empty for your own profile.
-class ProfileScreen extends StatefulWidget {
+/// The profile screen the whole app opens. It checks the account type:
+/// Official accounts get their own profile screen, everyone else gets the
+/// normal one below. Pass a userId to show someone else, or leave it empty
+/// for your own profile.
+class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, this.userId});
 
   final String? userId;
 
   @override
-  State<ProfileScreen> createState() => _ProfileScreenState();
+  Widget build(BuildContext context) => ProfileGate(
+        userId: userId,
+        normal: (_) => NormalProfileScreen(userId: userId),
+      );
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+/// The normal (non-Official) profile.
+class NormalProfileScreen extends StatefulWidget {
+  const NormalProfileScreen({super.key, this.userId});
+
+  final String? userId;
+
+  @override
+  State<NormalProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<NormalProfileScreen> {
   final _sb = Supabase.instance.client;
   late final String _uid = widget.userId ?? _sb.auth.currentUser!.id;
   late final bool _mine = _uid == _sb.auth.currentUser?.id;
@@ -142,7 +160,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return await _sb
         .from('profiles')
         .select(
-            'username, display_name, avatar_url, banner_url, bio, game_tags, is_verified, game_uid, game_uid_game, links')
+            'username, display_name, avatar_url, banner_url, bio, game_tags, is_verified, account_type, paid_verified_until, game_uid, game_uid_game, links')
         .eq('id', _uid)
         .maybeSingle();
   }
@@ -338,7 +356,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ? shown
         : (username.isNotEmpty ? username : 'V user');
     final bio = visibleText(p['bio']);
-    final verified = p['is_verified'] == true;
+    final badge = verifiedBadgeFor(p, size: 18);
     final banner = (p['banner_url'] ?? '').toString();
     final avatar = (p['avatar_url'] ?? '').toString();
     final uid = (p['game_uid'] ?? '').toString();
@@ -452,9 +470,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       fontSize: 20,
                       fontWeight: FontWeight.w700)),
             ),
-            if (verified) ...[
+            if (badge != null) ...[
               const SizedBox(width: 6),
-              const Icon(Icons.verified, size: 17, color: Color(0xFF1D9BF0)),
+              badge,
             ],
           ]),
           if (username.isNotEmpty)

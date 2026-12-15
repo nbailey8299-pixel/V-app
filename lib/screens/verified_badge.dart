@@ -1,26 +1,22 @@
 import 'package:flutter/material.dart';
 
-/// Two kinds of verification, two colours, one clean round badge:
-///  - Official (free, approved by V admins, permanent): GREEN
-///  - Verified (paid, for normal accounts): BLUE
-const vVerifiedGreen = Color(0xFF1FB655);
-const vVerifiedBlue = Color(0xFF3B9CFF);
+/// ONE badge for every verified account (Official or paid): the same clean
+/// blue circle with a white check, on every page. Change the colour here and
+/// it changes everywhere.
+const vVerifiedBlue = Color(0xFF3B82F6);
 
 class VerifiedBadge extends StatelessWidget {
-  const VerifiedBadge({super.key, this.size = 16, this.paid = false});
+  const VerifiedBadge({super.key, this.size = 16});
 
   final double size;
-
-  /// true = the blue badge of a paid, verified normal account.
-  final bool paid;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        color: paid ? vVerifiedBlue : vVerifiedGreen,
+      decoration: const BoxDecoration(
+        color: vVerifiedBlue,
         shape: BoxShape.circle,
       ),
       child: Center(
@@ -34,9 +30,8 @@ class VerifiedBadge extends StatelessWidget {
   }
 }
 
-/// The right badge for a profile row, or null when the person has none.
-/// Use it everywhere a name is shown, so the badge looks the same on every
-/// page:
+/// The badge for a profile row, or null when the person is not verified.
+/// Official accounts and paid verified accounts both get it.
 ///   final badge = verifiedBadgeFor(profile, size: 15);
 ///   if (badge != null) ...[SizedBox(width: 5), badge]
 Widget? verifiedBadgeFor(Map? profile, {double size = 16}) {
@@ -48,7 +43,7 @@ Widget? verifiedBadgeFor(Map? profile, {double size = 16}) {
 
   final until = DateTime.tryParse('${profile['paid_verified_until']}');
   if (until != null && until.isAfter(DateTime.now())) {
-    return VerifiedBadge(size: size, paid: true);
+    return VerifiedBadge(size: size);
   }
 
   return null;

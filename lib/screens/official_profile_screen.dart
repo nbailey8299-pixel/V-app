@@ -12,8 +12,8 @@ import 'settings_screen.dart';
 const _grey = Color(0xFF8A8A8A);
 
 /// The profile of an Official account. A separate screen from the normal
-/// profile: one Posts tab, followers, a Community button. No Message, no game
-/// tags, no Reposts.
+/// profile: banner, one Posts tab, followers. No Message (unless unlocked),
+/// no game tags, no Reposts.
 class OfficialProfileScreen extends StatefulWidget {
   const OfficialProfileScreen({super.key, required this.userId});
 
@@ -122,60 +122,80 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
     }
   }
 
+  // a small dark circle behind the buttons so they show on any banner
+  Widget _round(Widget child) {
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: const BoxDecoration(
+        color: Color(0x66000000),
+        shape: BoxShape.circle,
+      ),
+      child: Center(child: child),
+    );
+  }
+
   Widget _topBar() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
       child: Row(
         children: [
-          IconButton(
-            onPressed: () => Navigator.of(context).maybePop(),
-            icon: const Icon(
-              Icons.arrow_back_ios_new_rounded,
-              color: Colors.white,
-              size: 21,
+          _round(
+            IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              onPressed: () => Navigator.of(context).maybePop(),
+              icon: const Icon(
+                Icons.arrow_back_ios_new_rounded,
+                color: Colors.white,
+                size: 19,
+              ),
             ),
           ),
           const Spacer(),
-          PopupMenuButton<String>(
-            color: const Color(0xFF1A1A1A),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+          _round(
+            PopupMenuButton<String>(
+              padding: EdgeInsets.zero,
+              color: const Color(0xFF1A1A1A),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              icon: const Icon(Icons.more_horiz, color: Colors.white, size: 22),
+              onSelected: (v) {
+                if (v == 'edit') _edit();
+                if (v == 'settings') {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                  );
+                }
+                if (v == 'report') vToast(context, 'Reporting is coming soon');
+              },
+              itemBuilder: (_) => [
+                if (_isMe) ...const [
+                  PopupMenuItem(
+                    value: 'edit',
+                    child: Text(
+                      'Edit profile',
+                      style: TextStyle(color: Colors.white),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'settings',
+                    child: Text(
+                      'Settings',
+                      style: TextStyle(color: Colors.white),
+                    ),
+                  ),
+                ] else
+                  const PopupMenuItem(
+                    value: 'report',
+                    child: Text(
+                      'Report',
+                      style: TextStyle(color: Colors.white),
+                    ),
+                  ),
+              ],
             ),
-            icon: const Icon(Icons.more_horiz, color: Colors.white),
-            onSelected: (v) {
-              if (v == 'edit') _edit();
-              if (v == 'settings') {
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const SettingsScreen()),
-                );
-              }
-              if (v == 'report') vToast(context, 'Reporting is coming soon');
-            },
-            itemBuilder: (_) => [
-              if (_isMe) ...const [
-                PopupMenuItem(
-                  value: 'edit',
-                  child: Text(
-                    'Edit profile',
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'settings',
-                  child: Text(
-                    'Settings',
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ),
-              ] else
-                const PopupMenuItem(
-                  value: 'report',
-                  child: Text(
-                    'Report',
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ),
-            ],
           ),
         ],
       ),
@@ -229,10 +249,9 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
             onMessage:
                 (!_isMe && p['allow_messages'] == true) ? _message : null,
           ),
-          const SizedBox(height: 16),
           if (_posts.isEmpty)
             const Padding(
-              padding: EdgeInsets.symmetric(vertical: 60),
+              padding: EdgeInsets.symmetric(vertical: 80),
               child: Center(
                 child: Text(
                   'No posts yet.',
@@ -240,7 +259,8 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
                 ),
               ),
             )
-          else
+          else ...[
+            const SizedBox(height: 16),
             for (final post in _posts)
               PostCard(
                 key: ValueKey(post['id']),
@@ -248,6 +268,7 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
                 mine: post['author_id'] == _sb.auth.currentUser?.id,
                 onChanged: _load,
               ),
+          ],
           const SizedBox(height: 30),
         ],
       ),
@@ -257,14 +278,17 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF08090D),
-      body: SafeArea(
-        child: Column(
-          children: [
-            _topBar(),
-            Expanded(child: _body()),
-          ],
-        ),
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          Positioned.fill(child: _body()),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(bottom: false, child: _topBar()),
+          ),
+        ],
       ),
     );
   }
