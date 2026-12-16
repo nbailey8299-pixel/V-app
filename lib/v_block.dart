@@ -40,6 +40,14 @@ Future<bool> vIsBlocked(String otherId) async {
   }
 }
 
+String _errText(Object e) {
+  if (e is PostgrestException) {
+    final code = e.code != null ? ' (${e.code})' : '';
+    return '${e.message}$code';
+  }
+  return e.toString();
+}
+
 /// Prompts, then blocks or unblocks [otherId].
 /// Returns true if the user is now blocked.
 Future<bool> vToggleBlock(
@@ -49,7 +57,19 @@ Future<bool> vToggleBlock(
 }) async {
   final sb = Supabase.instance.client;
   final me = sb.auth.currentUser?.id;
-  if (me == null || me == otherId) return false;
+  if (me == null) return false;
+
+  if (me == otherId) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+          content: Text('You cannot block yourself.'),
+          backgroundColor: Color(0xFF1A1A1A),
+        ));
+    }
+    return false;
+  }
 
   final blocked = await vIsBlocked(otherId);
   if (!context.mounted) return blocked;
@@ -107,13 +127,15 @@ Future<bool> vToggleBlock(
         'blocker_id': me,
         'blocked_id': otherId,
       });
-      // remove connection if exists
+
+      // remove connection if exists (ignore errors here)
       try {
         await sb
             .from('connections')
             .delete()
             .or('and(requester.eq.$me,addressee.eq.$otherId),and(requester.eq.$otherId,addressee.eq.$me)');
       } catch (_) {}
+
       if (context.mounted) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
@@ -125,13 +147,14 @@ Future<bool> vToggleBlock(
       onChanged?.call();
       return true;
     }
-  } catch (_) {
+  } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(
-          content: Text('Could not update block. Try again.'),
-          backgroundColor: Color(0xFF1A1A1A),
+        ..showSnackBar(SnackBar(
+          content: Text('Block failed: ${_errText(e)}'),
+          backgroundColor: const Color(0xFF1A1A1A),
+          duration: const Duration(seconds: 5),
         ));
     }
     return blocked;
