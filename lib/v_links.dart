@@ -96,14 +96,12 @@ Future<void> vShareLink(BuildContext context, String link,
     {String? subject}) async {
   try {
     final box = context.findRenderObject() as RenderBox?;
-    await SharePlus.instance.share(
-      ShareParams(
-        text: link,
-        subject: subject,
-        sharePositionOrigin: box == null
-            ? null
-            : box.localToGlobal(Offset.zero) & box.size,
-      ),
+    await Share.share(
+      link,
+      subject: subject,
+      sharePositionOrigin: box == null
+          ? null
+          : box.localToGlobal(Offset.zero) & box.size,
     );
   } catch (_) {
     await Clipboard.setData(ClipboardData(text: link));
