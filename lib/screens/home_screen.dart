@@ -61,15 +61,12 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  /// Tells the server you are online (used for the community Online count).
   Future<void> _beat() async {
     try {
       await Supabase.instance.client.rpc('touch_presence');
     } catch (_) {}
   }
 
-  /// Listens live: the red dot shows as soon as a new notification arrives
-  /// and goes away once they are all read.
   void _watchNotifications() {
     final uid = Supabase.instance.client.auth.currentUser?.id;
     if (uid == null) return;
@@ -91,8 +88,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// Official and paid verified accounts get the Create Post screen that
-  /// also allows video. Everyone else gets the normal one.
   Future<bool> _isVerified() async {
     final sb = Supabase.instance.client;
     final uid = sb.auth.currentUser?.id;
@@ -139,13 +134,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // Every icon below is sized so it looks the same size on screen
-  // (about 20 dp of visible shape). The icons themselves are unchanged.
-  //
-  // Idle icons are a soft grey. The page you are on gets its icon filled
-  // white, then painted with a cyan to violet light, a short bar on top of
-  // its slot and a soft glow that only spills a little way down from that
-  // bar (it never reaches the icon). Only the active tab has any colour.
   Widget _nav(
     IconData icon,
     IconData activeIcon,
@@ -197,8 +185,6 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              // soft light that only spills a little way down from the
-              // top bar, fading out sideways and downwards
               Positioned(
                 top: 0,
                 child: IgnorePointer(
@@ -215,8 +201,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                         stops: [0.0, 0.5, 1.0],
                       ).createShader(rect),
-                      // Only 10 tall: the icon starts about 11 below the top
-                      // line, so this light fades out before it touches it.
                       child: Container(
                         width: 84,
                         height: 10,
@@ -237,7 +221,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
-              // the short bar on top of the active slot
               Positioned(
                 top: 0,
                 child: IgnorePointer(
@@ -259,9 +242,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
-              // The icon is centred inside the full slot. Before, the stack
-              // was only as tall as the icon, so the bar and glow (top: 0)
-              // sat on the head of the icon instead of the top line.
               Positioned.fill(
                 child: Center(child: glyph),
               ),
@@ -299,7 +279,6 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
           color: _navBar,
-          // faint line that separates the posts from the bottom bar
           border: Border(top: BorderSide(color: _navLine)),
         ),
         child: SafeArea(
@@ -423,7 +402,6 @@ class _PullLogoState extends State<_PullLogo>
 
         return ColorFiltered(
           colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-          // was 36: a little smaller now
           child: const VMark(width: 30),
         );
       },
@@ -431,8 +409,6 @@ class _PullLogoState extends State<_PullLogo>
   }
 }
 
-/// Search icon: large circular lens with a short, compact handle.
-/// The line weight grows and shrinks with [size].
 class _BigCircleSearchIcon extends StatelessWidget {
   const _BigCircleSearchIcon({
     this.size = 30,
@@ -464,7 +440,6 @@ class _BigCircleSearchPainter extends CustomPainter {
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      // thin ink (was 0.1)
       ..strokeWidth = size.width * 0.065
       ..strokeCap = StrokeCap.round
       ..isAntiAlias = true;
@@ -475,7 +450,6 @@ class _BigCircleSearchPainter extends CustomPainter {
       paint,
     );
 
-    // Shorter handle than before.
     final handle = Path()
       ..moveTo(size.width * 0.66, size.height * 0.65)
       ..lineTo(size.width * 0.79, size.height * 0.78);
@@ -488,7 +462,6 @@ class _BigCircleSearchPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// Thin line storefront icon (same line weight as the search icon).
 class _ThinStoreIcon extends StatelessWidget {
   const _ThinStoreIcon({this.size = 25, this.color = Colors.white});
 
@@ -522,7 +495,6 @@ class _ThinStorePainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
 
-    // awning with three scallops
     final r = Radius.circular(s * 0.14);
     final awning = Path()
       ..moveTo(s * 0.20, s * 0.16)
@@ -533,7 +505,6 @@ class _ThinStorePainter extends CustomPainter {
       ..arcToPoint(Offset(s * 0.08, s * 0.42), radius: r, clockwise: true)
       ..close();
 
-    // walls and door
     final body = Path()
       ..moveTo(s * 0.14, s * 0.47)
       ..lineTo(s * 0.14, s * 0.86)
@@ -553,8 +524,6 @@ class _ThinStorePainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// Thin line bell for the top bar: a little fuller than a normal bell, with
-/// the same line weight as the search and Trade icons in the bottom bar.
 class _ThinBellIcon extends StatelessWidget {
   const _ThinBellIcon({this.size = 29, this.color = Colors.white});
 
@@ -588,7 +557,6 @@ class _ThinBellPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
 
-    // the bell: round dome, flared rim
     final bell = Path()
       ..moveTo(s * 0.14, s * 0.75)
       ..cubicTo(s * 0.24, s * 0.67, s * 0.25, s * 0.55, s * 0.25, s * 0.43)
@@ -597,7 +565,6 @@ class _ThinBellPainter extends CustomPainter {
       ..cubicTo(s * 0.75, s * 0.55, s * 0.76, s * 0.67, s * 0.86, s * 0.75)
       ..close();
 
-    // the little top knob and the clapper underneath
     final extras = Path()
       ..moveTo(s * 0.50, s * 0.20)
       ..lineTo(s * 0.50, s * 0.12)
@@ -617,7 +584,6 @@ class _ThinBellPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// A small line shown above the posts while they are a saved copy.
 class _OfflineNotice extends StatelessWidget {
   const _OfflineNotice();
 
@@ -662,7 +628,6 @@ class _HomeFeedState extends State<_HomeFeed> {
   final _refreshing = ValueNotifier<bool>(false);
   bool _armed = false;
 
-  // true while the posts on screen are a saved copy, because there is no data
   bool _offline = false;
 
   @override
@@ -672,8 +637,6 @@ class _HomeFeedState extends State<_HomeFeed> {
     super.dispose();
   }
 
-  // Online: load from Supabase and save a copy on the phone.
-  // No data: show the saved copy instead.
   Future<List<Map<String, dynamic>>> _loadPosts() async {
     try {
       final posts = await _fetchPosts();
@@ -693,28 +656,82 @@ class _HomeFeedState extends State<_HomeFeed> {
   }
 
   Future<List<Map<String, dynamic>>> _fetchPosts() async {
-    final rows = await _sb
-        .from('posts')
-        .select(
-          'id, author_id, community_id, body, image_urls, image_ratios, '
-          'video_url, created_at, '
-          'profiles!author_id(username, display_name, avatar_url, is_verified, '
-          'account_type, paid_verified_until), '
-          'communities!community_id(name, avatar_url, is_verified)',
-        )
-        .order('created_at', ascending: false)
-        .limit(30);
+    List<Map<String, dynamic>> posts;
 
-    final posts = [
-      for (final r in rows) Map<String, dynamic>.from(r as Map),
-    ];
+    try {
+      // Ranked For You feed (V algorithm)
+      final raw = await _sb.rpc(
+        'get_v_feed',
+        params: {'p_limit': 30, 'p_offset': 0},
+      );
+      posts = [
+        for (final r in (raw as List)) Map<String, dynamic>.from(r as Map),
+      ];
+    } catch (_) {
+      // Fallback: chronological feed if the RPC is missing/erroring
+      final rows = await _sb
+          .from('posts')
+          .select(
+            'id, author_id, community_id, body, image_urls, image_ratios, '
+            'video_url, created_at',
+          )
+          .order('created_at', ascending: false)
+          .limit(30);
+      posts = [
+        for (final r in rows) Map<String, dynamic>.from(r as Map),
+      ];
+    }
 
     if (posts.isEmpty) return posts;
 
     final ids = [for (final p in posts) p['id'].toString()];
 
-    var mine = <String>{};
+    final authorIds = {
+      for (final p in posts)
+        if (p['author_id'] != null) p['author_id'].toString()
+    }.toList();
 
+    if (authorIds.isNotEmpty) {
+      try {
+        final profs = await _sb
+            .from('profiles')
+            .select(
+              'id, username, display_name, avatar_url, is_verified, '
+              'account_type, paid_verified_until',
+            )
+            .inFilter('id', authorIds);
+        final map = {
+          for (final p in profs) p['id'].toString(): p,
+        };
+        for (final post in posts) {
+          post['profiles'] = map[post['author_id'].toString()];
+        }
+      } catch (_) {}
+    }
+
+    final commIds = {
+      for (final p in posts)
+        if (p['community_id'] != null) p['community_id'].toString()
+    }.toList();
+
+    if (commIds.isNotEmpty) {
+      try {
+        final comms = await _sb
+            .from('communities')
+            .select('id, name, avatar_url, is_verified')
+            .inFilter('id', commIds);
+        final map = {
+          for (final c in comms) c['id'].toString(): c,
+        };
+        for (final post in posts) {
+          if (post['community_id'] != null) {
+            post['communities'] = map[post['community_id'].toString()];
+          }
+        }
+      } catch (_) {}
+    }
+
+    var mine = <String>{};
     try {
       final me = _sb.auth.currentUser?.id;
       if (me != null) {
@@ -723,19 +740,16 @@ class _HomeFeedState extends State<_HomeFeed> {
             .select('post_id')
             .eq('user_id', me)
             .inFilter('post_id', ids);
-
         mine = {for (final l in likes) l['post_id'].toString()};
       }
     } catch (_) {}
 
     var stats = <String, Map<String, dynamic>>{};
-
     try {
       final rowsStats = await _sb
           .from('post_stats')
           .select('post_id, like_count, comment_count')
           .inFilter('post_id', ids);
-
       stats = {
         for (final s in rowsStats)
           s['post_id'].toString(): Map<String, dynamic>.from(s as Map),
@@ -745,7 +759,6 @@ class _HomeFeedState extends State<_HomeFeed> {
     for (final p in posts) {
       final id = p['id'].toString();
       final s = stats[id];
-
       p['liked'] = mine.contains(id);
       p['like_count'] = (s?['like_count'] as num?)?.toInt() ?? 0;
       p['comment_count'] = (s?['comment_count'] as num?)?.toInt() ?? 0;
@@ -780,7 +793,6 @@ class _HomeFeedState extends State<_HomeFeed> {
     } catch (_) {
       final saved = await OfflineCache.load('home_statuses');
       if (saved is List) {
-        // a status only lives 24 hours, so a saved one may have expired
         final since = DateTime.now().subtract(const Duration(hours: 24));
         return [
           for (final s in saved)
@@ -876,9 +888,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                     child: Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        // thin line bell, same colour as the bottom bar icons
                         const _ThinBellIcon(size: 29, color: _navIdle),
-                        // red dot, only when there is something unread
                         if (widget.hasUnread)
                           Positioned(
                             right: 2,
@@ -927,7 +937,6 @@ class _HomeFeedState extends State<_HomeFeed> {
     return FutureBuilder<List<Map<String, dynamic>>>(
       future: _posts,
       builder: (context, snap) {
-        // No second V logo or replacement loading animation.
         if (snap.connectionState != ConnectionState.done) {
           return const SizedBox.shrink();
         }
@@ -983,10 +992,8 @@ class _HomeFeedState extends State<_HomeFeed> {
       bottom: false,
       child: Column(
         children: [
-          // fixed top bar: stays in place while the feed scrolls
           _header(),
           const SizedBox(height: 8),
-          // faint line between the top bar and the statuses, edge to edge
           Container(height: 1, color: _navLine),
           Expanded(
             child: NotificationListener<ScrollNotification>(
