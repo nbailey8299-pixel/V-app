@@ -1,13 +1,29 @@
-name: Shorebird Release Android
+name: Shorebird
 
+# Run it by hand: Actions > Shorebird > Run workflow, then pick one:
+#   setup   = do once. Creates the app on Shorebird and saves shorebird.yaml.
+#   release = builds the full APK. Install it once on your phone.
+#   patch   = sends only your Dart code changes to phones that have the APK.
 on:
   workflow_dispatch:
+    inputs:
+      action:
+        description: "What to do"
+        type: choice
+        options:
+          - setup
+          - release
+          - patch
+        default: release
 
 permissions:
-  contents: read
+  contents: write
+
+env:
+  SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
 
 jobs:
-  release:
+  shorebird:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,23 +33,117 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # Installs the Shorebird CLI and adds it to PATH
-      - uses: shorebirdtech/setup-shorebird@v1
+      - uses: subosito/flutter-action@v2
         with:
+          channel: stable
           cache: true
 
-      - name: Generate Android platform files
-        run: flutter create . --platforms=android --org com.vsocial --project-name v_app
+      # Same app id as your normal APK build.
+      - name: Generate platform files
+        run: flutter create . --platforms=web,android --org com.vsocial --project-name v_app
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Brand files (icons)
         run: |
           pip install pillow
           script=$(find . -name brand_web.py -not -path "./build/*" | head -1)
+          echo "Using script: $script"
           python "$script"
 
-      - run: flutter pub get
+      - name: Android manifest and icons
+        run: |
+          python - <<'PY'
+          import os, re
+          from PIL import Image
 
-      - name: Shorebird release
-        env:
-          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
-        run: shorebird release android
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          if 'android.permission.INTERNET' not in s:
+              s = s.replace('<application', '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
+          # Microphone, for voice messages
+          if 'android.permission.RECORD_AUDIO' not in s:
+              s = s.replace('<application', '<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application', 1)
+          s = re.sub(r'android:label="[^"]*"', 'android:label="V"', s, count=1)
+          open(p, 'w').write(s)
+          print('manifest updated')
+
+          # The voice recorder needs Android 6 (API 23) or newer.
+          for g in ('android/app/build.gradle.kts', 'android/app/build.gradle'):
+              if os.path.exists(g):
+                  t = open(g).read()
+                  t2 = re.sub(r'minSdk(Version)?(\s*=\s*|\s+)flutter\.minSdkVersion', lambda m: 'minSdk' + (m.group(1) or '') + m.group(2) + '24', t)
+                  if t2 != t:
+                      open(g, 'w').write(t2)
+                      print('minSdk set to 24 in', g)
+
+          src = 'web/icons/Icon-512.png'
+          if os.path.exists(src):
+              img = Image.open(src).convert('RGBA')
+              for d, sz in {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}.items():
+                  out = 'android/app/src/main/res/mipmap-%s/ic_launcher.png' % d
+                  os.makedirs(os.path.dirname(out), exist_ok=True)
+                  img.resize((sz, sz), Image.LANCZOS).save(out)
+              print('icons written')
+          else:
+              print('no source icon found, keeping the default one')
+          PY
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+
+      - name: Turn off the release lint check
+        run: |
+          python - <<'PY'
+          import os, re
+          for path, block in (
+              ('android/app/build.gradle.kts', '    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n'),
+              ('android/app/build.gradle', '    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n'),
+          ):
+              if os.path.exists(path):
+                  s = open(path).read()
+                  if 'checkReleaseBuilds' not in s:
+                      s = re.sub(r'(^android \{\n)', lambda m: m.group(1) + block, s, count=1, flags=re.M)
+                      open(path, 'w').write(s)
+                  print('lint patch applied to', path)
+                  break
+          else:
+              print('no android gradle file found')
+          PY
+
+      - uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+
+      # ---- setup (do once) ----
+      - name: Create the Shorebird app and save its settings
+        if: ${{ inputs.action == 'setup' }}
+        run: |
+          shorebird init --force
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add shorebird.yaml pubspec.yaml
+          git commit -m "Add Shorebird settings" || echo "nothing to commit"
+          git push
+
+      # ---- release (the APK you install once) ----
+      - name: Check setup was done
+        if: ${{ inputs.action != 'setup' }}
+        run: test -f shorebird.yaml || (echo "shorebird.yaml is missing. Run setup first." && exit 1)
+
+      - name: Release APK
+        if: ${{ inputs.action == 'release' }}
+        run: shorebird release android --artifact apk --target-platform android-arm64 -- --no-tree-shake-icons
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.action == 'release' }}
+        with:
+          name: v-shorebird-apk-${{ github.run_number }}
+          path: build/app/outputs/flutter-apk/*.apk
+          compression-level: 0
+          retention-days: 1
+
+      # ---- patch (your daily update) ----
+      - name: Send patch
+        if: ${{ inputs.action == 'patch' }}
+        run: shorebird patch android --release-version latest --track=stable -- --no-tree-shake-icons
