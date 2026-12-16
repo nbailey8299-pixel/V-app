@@ -1,8 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
-/// ONE badge for every verified account (Official or paid): X-style smooth
-/// scalloped blue seal with a crisp white check.
 const vVerifiedBlue = Color(0xFF1D9BF0);
 
 class VerifiedBadge extends StatelessWidget {
@@ -21,61 +19,72 @@ class VerifiedBadge extends StatelessWidget {
       width: size,
       height: size,
       child: CustomPaint(
-        painter: _XSealPainter(color: color),
-        child: Center(
-          child: Icon(
-            Icons.check_rounded,
-            size: size * 0.60,
-            color: Colors.white,
-          ),
-        ),
+        painter: _XBadgePainter(color: color),
       ),
     );
   }
 }
 
-class _XSealPainter extends CustomPainter {
-  const _XSealPainter({required this.color});
+class _XBadgePainter extends CustomPainter {
+  const _XBadgePainter({required this.color});
 
   final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
+    final s = size.width;
+    final center = Offset(s / 2, s / 2);
+    final outer = s / 2;
+
+    // Smooth 8-scallop seal like X / Instagram / Meta
+    final inner = outer * 0.875;
+    const lobes = 8;
+    const steps = 360;
+
+    final seal = Path();
+    for (int i = 0; i <= steps; i++) {
+      final t = (i / steps) * 2 * math.pi;
+      // Smooth cosine wave = soft rounded bumps, no sharp zigzag
+      final wave = 0.5 + 0.5 * math.cos(lobes * t);
+      final r = inner + (outer - inner) * wave;
+      final x = center.dx + r * math.cos(t);
+      final y = center.dy + r * math.sin(t);
+      if (i == 0) {
+        seal.moveTo(x, y);
+      } else {
+        seal.lineTo(x, y);
+      }
+    }
+    seal.close();
+
+    final fill = Paint()
       ..color = color
       ..style = PaintingStyle.fill
       ..isAntiAlias = true;
+    canvas.drawPath(seal, fill);
 
-    final cx = size.width / 2;
-    final cy = size.height / 2;
-    final baseR = size.width * 0.44;
-    final amp = size.width * 0.065;
-    const lobes = 12;
-    const steps = 180;
+    // Bold X-style checkmark
+    final check = Path()
+      ..moveTo(s * 0.30, s * 0.52)
+      ..lineTo(s * 0.43, s * 0.65)
+      ..lineTo(s * 0.72, s * 0.34);
 
-    final path = Path();
-    for (int i = 0; i <= steps; i++) {
-      final t = (i / steps) * 2 * math.pi;
-      final wave = math.cos(lobes * t);
-      final r = baseR + amp * wave;
-      final x = cx + r * math.cos(t);
-      final y = cy + r * math.sin(t);
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
-    }
-    path.close();
-    canvas.drawPath(path, paint);
+    final checkPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = s * 0.145
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..isAntiAlias = true;
+
+    canvas.drawPath(check, checkPaint);
   }
 
   @override
-  bool shouldRepaint(covariant _XSealPainter oldDelegate) =>
+  bool shouldRepaint(covariant _XBadgePainter oldDelegate) =>
       oldDelegate.color != color;
 }
 
-/// The badge for a profile row, or null when the person is not verified.
 Widget? verifiedBadgeFor(
   Map? profile, {
   double size = 15,
@@ -84,7 +93,9 @@ Widget? verifiedBadgeFor(
   if (profile == null) return null;
 
   final isOfficial = profile['account_type'] == 'official';
-  if (isOfficial) return VerifiedBadge(size: size);
+  if (isOfficial) {
+    return VerifiedBadge(size: size);
+  }
 
   if (officialOnly) return null;
 
