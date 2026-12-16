@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../offline_cache.dart';
@@ -20,6 +19,7 @@ import 'verified_create_post_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 
+// Bottom bar colours
 const _navBar = Color(0xFF0F1014);
 const _navLine = Color(0xFF242529);
 const _navIdle = Color(0xFF9B9DA9);
@@ -134,6 +134,12 @@ class _HomeScreenState extends State<HomeScreen> {
         _refresh++;
       });
     }
+  }
+
+  void _switchTab(int i) {
+    if (_index == i) return;
+    HapticFeedback.selectionClick();
+    setState(() => _index = i);
   }
 
   Widget _nav(
@@ -255,7 +261,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _openNotifications() {
-    HapticFeedback.selectionClick();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => const NotificationsPage(),
@@ -294,10 +299,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Icons.home_outlined,
                   Icons.home_rounded,
                   'Home',
-                  () {
-                    HapticFeedback.selectionClick();
-                    setState(() => _index = 0);
-                  },
+                  () => _switchTab(0),
                   on: _index == 0,
                   size: 27,
                 ),
@@ -305,10 +307,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Icons.chat_bubble_outline_rounded,
                   Icons.chat_bubble_outline_rounded,
                   'Comms',
-                  () {
-                    HapticFeedback.selectionClick();
-                    setState(() => _index = 1);
-                  },
+                  () => _switchTab(1),
                   on: _index == 1,
                   builder: (color, on) => VCommsIcon(
                     size: 21,
@@ -326,10 +325,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Icons.search_rounded,
                   Icons.search_rounded,
                   'Search',
-                  () {
-                    HapticFeedback.selectionClick();
-                    setState(() => _index = 2);
-                  },
+                  () => _switchTab(2),
                   on: _index == 2,
                   builder: (color, on) =>
                       _BigCircleSearchIcon(size: 27, color: color),
@@ -350,83 +346,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ),
-    );
-  }
-}
-
-const _logoRest = Colors.white;
-const _logoActive = Color(0xFF4DA3FF);
-
-class _PullLogo extends StatefulWidget {
-  const _PullLogo({required this.pull, required this.refreshing});
-
-  final ValueNotifier<double> pull;
-  final ValueNotifier<bool> refreshing;
-
-  @override
-  State<_PullLogo> createState() => _PullLogoState();
-}
-
-class _PullLogoState extends State<_PullLogo>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1000),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    widget.refreshing.addListener(_sync);
-  }
-
-  void _sync() {
-    if (widget.refreshing.value) {
-      _c.repeat();
-    } else {
-      _c.stop();
-      _c.value = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.refreshing.removeListener(_sync);
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: Listenable.merge([widget.pull, widget.refreshing, _c]),
-      builder: (context, _) {
-        final refreshing = widget.refreshing.value;
-        final raw = (widget.pull.value / 90).clamp(0.0, 1.0);
-        final p = Curves.easeOut.transform(raw);
-        final Color color;
-
-        if (refreshing) {
-          final wave = (math.sin(_c.value * 2 * math.pi) + 1) / 2;
-          color = Color.lerp(_logoActive, _logoRest, wave)!;
-        } else {
-          color = Color.lerp(_logoRest, _logoActive, p)!;
-        }
-
-        final scale = refreshing ? 1.0 + 0.05 * math.sin(_c.value * 2 * math.pi) : 0.85 + 0.15 * p;
-        final angle = refreshing ? _c.value * 2 * math.pi : p * 0.35;
-
-        return Transform.rotate(
-          angle: angle,
-          child: Transform.scale(
-            scale: scale,
-            child: ColorFiltered(
-              colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-              child: const VMark(width: 30),
-            ),
-          ),
-        );
-      },
     );
   }
 }
@@ -546,8 +465,9 @@ class _ThinStorePainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
+/// Slimmer, cleaner bell for the top bar.
 class _ThinBellIcon extends StatelessWidget {
-  const _ThinBellIcon({this.size = 24, this.color = Colors.white});
+  const _ThinBellIcon({this.size = 25, this.color = Colors.white});
 
   final double size;
   final Color color;
@@ -574,25 +494,25 @@ class _ThinBellPainter extends CustomPainter {
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = s * 0.052
+      ..strokeWidth = s * 0.058
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
 
     final bell = Path()
-      ..moveTo(s * 0.16, s * 0.74)
-      ..cubicTo(s * 0.25, s * 0.67, s * 0.26, s * 0.55, s * 0.26, s * 0.44)
-      ..cubicTo(s * 0.26, s * 0.30, s * 0.37, s * 0.21, s * 0.50, s * 0.21)
-      ..cubicTo(s * 0.63, s * 0.21, s * 0.74, s * 0.30, s * 0.74, s * 0.44)
-      ..cubicTo(s * 0.74, s * 0.55, s * 0.75, s * 0.67, s * 0.84, s * 0.74)
+      ..moveTo(s * 0.17, s * 0.73)
+      ..cubicTo(s * 0.26, s * 0.65, s * 0.27, s * 0.54, s * 0.27, s * 0.43)
+      ..cubicTo(s * 0.27, s * 0.30, s * 0.37, s * 0.22, s * 0.50, s * 0.22)
+      ..cubicTo(s * 0.63, s * 0.22, s * 0.73, s * 0.30, s * 0.73, s * 0.43)
+      ..cubicTo(s * 0.73, s * 0.54, s * 0.74, s * 0.65, s * 0.83, s * 0.73)
       ..close();
 
     final extras = Path()
-      ..moveTo(s * 0.50, s * 0.21)
+      ..moveTo(s * 0.50, s * 0.22)
       ..lineTo(s * 0.50, s * 0.14)
-      ..moveTo(s * 0.41, s * 0.82)
+      ..moveTo(s * 0.41, s * 0.83)
       ..arcToPoint(
-        Offset(s * 0.59, s * 0.82),
+        Offset(s * 0.59, s * 0.83),
         radius: Radius.circular(s * 0.09),
         clockwise: false,
       );
@@ -625,6 +545,7 @@ class _OfflineNotice extends StatelessWidget {
   }
 }
 
+/// Dark skeleton placeholder while posts load.
 class _SkeletonPost extends StatefulWidget {
   const _SkeletonPost();
 
@@ -636,8 +557,8 @@ class _SkeletonPostState extends State<_SkeletonPost>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1300),
-  )..repeat();
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
 
   @override
   void dispose() {
@@ -645,80 +566,56 @@ class _SkeletonPostState extends State<_SkeletonPost>
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _box(double w, double h, {double radius = 6}) {
     return AnimatedBuilder(
       animation: _c,
       builder: (context, _) {
-        final t = _c.value;
-        final grad = LinearGradient(
-          begin: Alignment(-1.0 + 2 * t, -0.3),
-          end: Alignment(-0.2 + 2 * t, 0.3),
-          colors: const [
-            Color(0xFF111111),
-            Color(0xFF1D1D1D),
-            Color(0xFF111111),
-          ],
-        );
-        Widget box(double w, double h, {double r = 6}) => Container(
-              width: w,
-              height: h,
-              decoration: BoxDecoration(
-                gradient: grad,
-                borderRadius: BorderRadius.circular(r),
-              ),
-            );
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Row(children: [
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: grad,
-                    ),
-                  ),
-                  const SizedBox(width: 11),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      box(120, 12),
-                      const SizedBox(height: 6),
-                      box(70, 10),
-                    ],
-                  ),
-                ]),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                child: box(240, 12),
-              ),
-              AspectRatio(
-                aspectRatio: 4 / 5,
-                child: Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(gradient: grad),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-                child: Row(children: [
-                  box(28, 28, r: 14),
-                  const SizedBox(width: 12),
-                  box(28, 28, r: 14),
-                ]),
-              ),
-            ],
+        final v = Color.lerp(
+          const Color(0xFF121212),
+          const Color(0xFF1E1E1E),
+          _c.value,
+        )!;
+        return Container(
+          width: w,
+          height: h,
+          decoration: BoxDecoration(
+            color: v,
+            borderRadius: BorderRadius.circular(radius),
           ),
         );
       },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _box(40, 40, radius: 20),
+              const SizedBox(width: 11),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _box(120, 12),
+                  const SizedBox(height: 6),
+                  _box(70, 10),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _box(double.infinity, 12),
+          const SizedBox(height: 8),
+          _box(200, 12),
+          const SizedBox(height: 14),
+          _box(double.infinity, 260, radius: 10),
+        ],
+      ),
     );
   }
 }
@@ -739,113 +636,108 @@ class _HomeFeed extends StatefulWidget {
 
 class _HomeFeedState extends State<_HomeFeed> {
   final _sb = Supabase.instance.client;
-  static const int _pageSize = 30;
-
-  List<Map<String, dynamic>> _postsList = [];
-  bool _loading = true;
-  bool _loadingMore = false;
-  bool _hasMore = true;
-  bool _offline = false;
-  Set<String> _hiddenIds = {};
-  String? _errorMsg;
+  final _scroll = ScrollController();
 
   late Future<List<Map<String, dynamic>>> _statuses = _loadStatuses();
   late Future<Map<String, dynamic>?> _me = _loadMe();
 
-  final _pull = ValueNotifier<double>(0);
+  List<Map<String, dynamic>> _posts = [];
+  bool _initialLoading = true;
+  bool _loadingMore = false;
+  bool _hasMore = true;
+  String? _error;
+  bool _offline = false;
+
   final _refreshing = ValueNotifier<bool>(false);
   bool _armed = false;
 
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _loadInitial();
   }
 
   @override
   void dispose() {
-    _pull.dispose();
+    _scroll.dispose();
     _refreshing.dispose();
     super.dispose();
   }
 
-  Future<void> _loadHidden() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final list = prefs.getStringList('v_hidden_posts') ?? [];
-      _hiddenIds = list.toSet();
-    } catch (_) {}
+  void _onScroll() {
+    if (_loadingMore || !_hasMore || _initialLoading) return;
+    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 500) {
+      _loadMore();
+    }
   }
 
   Future<void> _loadInitial() async {
-    await _loadHidden();
     if (mounted) {
       setState(() {
-        _loading = true;
-        _errorMsg = null;
+        _initialLoading = true;
+        _error = null;
       });
     }
     try {
-      final posts = await _fetchPosts(offset: 0);
+      final posts = await _fetchPage(0);
       _offline = false;
-      _postsList = posts;
-      _hasMore = posts.length >= _pageSize;
       OfflineCache.save('home_posts', posts);
-      if (mounted) {
-        setState(() {
-          _loading = false;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _posts = posts;
+        _hasMore = posts.length >= 30;
+        _initialLoading = false;
+      });
     } catch (e) {
       final saved = await OfflineCache.load('home_posts');
+      if (!mounted) return;
       if (saved is List) {
         _offline = true;
-        _postsList = [
-          for (final p in saved) Map<String, dynamic>.from(p as Map),
-        ];
-        _hasMore = false;
-        if (mounted) {
-          setState(() {
-            _loading = false;
-          });
-        }
+        setState(() {
+          _posts = [
+            for (final p in saved) Map<String, dynamic>.from(p as Map),
+          ];
+          _initialLoading = false;
+          _hasMore = false;
+        });
       } else {
-        if (mounted) {
-          setState(() {
-            _loading = false;
-            _errorMsg =
-                'Could not load posts. Pull down to try again.\n\n$e';
-          });
-        }
+        setState(() {
+          _initialLoading = false;
+          _error = '$e';
+        });
       }
     }
   }
 
   Future<void> _loadMore() async {
-    if (_loadingMore || !_hasMore || _offline || _loading) return;
+    if (_loadingMore || !_hasMore) return;
     setState(() => _loadingMore = true);
     try {
-      final next = await _fetchPosts(offset: _postsList.length);
-      final existing = {for (final p in _postsList) p['id'].toString()};
-      for (final p in next) {
-        if (existing.add(p['id'].toString())) {
-          _postsList.add(p);
-        }
-      }
-      _hasMore = next.length >= _pageSize;
-      if (mounted) setState(() => _loadingMore = false);
+      final more = await _fetchPage(_posts.length);
+      if (!mounted) return;
+      final existing = {for (final p in _posts) p['id'].toString()};
+      final fresh = [
+        for (final p in more)
+          if (!existing.contains(p['id'].toString())) p
+      ];
+      setState(() {
+        _posts = [..._posts, ...fresh];
+        _hasMore = more.length >= 30;
+        _loadingMore = false;
+      });
     } catch (_) {
       if (mounted) setState(() => _loadingMore = false);
     }
   }
 
-  Future<List<Map<String, dynamic>>> _fetchPosts({int offset = 0}) async {
+  Future<List<Map<String, dynamic>>> _fetchPage(int offset) async {
     List<Map<String, dynamic>> posts;
 
     try {
       final raw = await _sb.rpc(
         'get_v_feed',
-        params: {'p_limit': _pageSize, 'p_offset': offset},
+        params: {'p_limit': 30, 'p_offset': offset},
       );
       posts = [
         for (final r in (raw as List)) Map<String, dynamic>.from(r as Map),
@@ -858,7 +750,7 @@ class _HomeFeedState extends State<_HomeFeed> {
             'video_url, created_at, game_tags',
           )
           .order('created_at', ascending: false)
-          .range(offset, offset + _pageSize - 1);
+          .range(offset, offset + 29);
       posts = [
         for (final r in rows) Map<String, dynamic>.from(r as Map),
       ];
@@ -1006,43 +898,37 @@ class _HomeFeedState extends State<_HomeFeed> {
   }
 
   Future<void> _reload() async {
-    setState(() {
-      _statuses = _loadStatuses();
-      _me = _loadMe();
-    });
+    HapticFeedback.lightImpact();
+    if (mounted) {
+      setState(() {
+        _statuses = _loadStatuses();
+        _me = _loadMe();
+      });
+    }
     await _loadInitial();
   }
 
   Future<void> _doRefresh() async {
     if (_refreshing.value) return;
-    HapticFeedback.mediumImpact();
     _refreshing.value = true;
     await _reload();
     await Future.delayed(const Duration(milliseconds: 350));
     if (mounted) _refreshing.value = false;
   }
 
-  bool _onScroll(ScrollNotification n) {
+  bool _onScrollNotification(ScrollNotification n) {
     if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
 
     final over = n.metrics.pixels < 0 ? -n.metrics.pixels : 0.0;
 
     if (n is ScrollUpdateNotification) {
-      _pull.value = over;
-
       if (n.dragDetails != null) {
         _armed = over >= 80;
       } else if (_armed) {
         _armed = false;
         _doRefresh();
       }
-
-      if (n.metrics.maxScrollExtent > 0 &&
-          n.metrics.pixels >= n.metrics.maxScrollExtent - 400) {
-        _loadMore();
-      }
     } else if (n is ScrollEndNotification) {
-      _pull.value = 0;
       _armed = false;
     }
 
@@ -1069,7 +955,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                     child: Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        const _ThinBellIcon(size: 24, color: _navIdle),
+                        const _ThinBellIcon(size: 25, color: _navIdle),
                         if (widget.hasUnread)
                           Positioned(
                             right: 1,
@@ -1092,7 +978,8 @@ class _HomeFeedState extends State<_HomeFeed> {
                   ),
                 ),
               ),
-              _PullLogo(pull: _pull, refreshing: _refreshing),
+              // Calm static V — no rolling/waving animation
+              const VMark(width: 28),
               Align(
                 alignment: Alignment.centerRight,
                 child: GestureDetector(
@@ -1103,7 +990,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                   ),
                   child: VAvatar(
                     url: snap.data?['avatar_url']?.toString(),
-                    size: 40,
+                    size: 38,
                   ),
                 ),
               ),
@@ -1114,8 +1001,8 @@ class _HomeFeedState extends State<_HomeFeed> {
     );
   }
 
-  Widget _postList() {
-    if (_loading) {
+  Widget _feedBody() {
+    if (_initialLoading) {
       return const Column(
         children: [
           _SkeletonPost(),
@@ -1125,12 +1012,12 @@ class _HomeFeedState extends State<_HomeFeed> {
       );
     }
 
-    if (_errorMsg != null && _postsList.isEmpty) {
+    if (_error != null) {
       return Padding(
         padding: const EdgeInsets.all(32),
         child: Center(
           child: Text(
-            _errorMsg!,
+            'Could not load posts. Pull down to try again.\n\n$_error',
             textAlign: TextAlign.center,
             style: const TextStyle(color: _grey, fontSize: 12),
           ),
@@ -1138,12 +1025,7 @@ class _HomeFeedState extends State<_HomeFeed> {
       );
     }
 
-    final visible = [
-      for (final p in _postsList)
-        if (!_hiddenIds.contains(p['id'].toString())) p,
-    ];
-
-    if (visible.isEmpty) {
+    if (_posts.isEmpty) {
       return const Padding(
         padding: EdgeInsets.all(32),
         child: Center(
@@ -1159,7 +1041,7 @@ class _HomeFeedState extends State<_HomeFeed> {
     return Column(
       children: [
         if (_offline) const _OfflineNotice(),
-        for (final p in visible)
+        for (final p in _posts)
           PostCard(
             key: ValueKey(p['id']),
             post: p,
@@ -1168,25 +1050,13 @@ class _HomeFeedState extends State<_HomeFeed> {
           ),
         if (_loadingMore)
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 16),
-            child: Center(
-              child: SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white54,
-                ),
-              ),
-            ),
-          ),
-        if (!_hasMore && visible.length > 5)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(0, 8, 0, 18),
-            child: Center(
-              child: Text(
-                "You're all caught up",
-                style: TextStyle(color: _grey, fontSize: 12.5),
+            padding: EdgeInsets.symmetric(vertical: 18),
+            child: SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white70,
               ),
             ),
           ),
@@ -1205,8 +1075,9 @@ class _HomeFeedState extends State<_HomeFeed> {
           Container(height: 1, color: _navLine),
           Expanded(
             child: NotificationListener<ScrollNotification>(
-              onNotification: _onScroll,
+              onNotification: _onScrollNotification,
               child: ListView(
+                controller: _scroll,
                 padding: EdgeInsets.zero,
                 physics: const BouncingScrollPhysics(
                   parent: AlwaysScrollableScrollPhysics(),
@@ -1222,7 +1093,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  _postList(),
+                  _feedBody(),
                   const SizedBox(height: 30),
                 ],
               ),
