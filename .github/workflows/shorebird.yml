@@ -10,7 +10,8 @@ on:
           - setup
           - release
           - patch
-        default: release
+          - getapk
+        default: getapk
 
 permissions:
   contents: write
@@ -129,3 +130,24 @@ jobs:
       - name: Send patch
         if: ${{ inputs.action == 'patch' }}
         run: shorebird patch android --release-version latest --track=stable -- --no-tree-shake-icons
+
+      - name: Download Shorebird APK 0.1.0+8
+        if: ${{ inputs.action == 'getapk' }}
+        run: |
+          mkdir -p out_apk
+          shorebird releases get-apks --release-version=0.1.0+8 --artifact=apk --output-dir=out_apk || \
+          shorebird releases get-apks --release-version=0.1.0+8 --artifact=apk
+          APK=$(find out_apk build . -maxdepth 4 -name "*.apk" | head -1)
+          echo "Found APK: $APK"
+          cp "$APK" out_apk/V-0.1.0-8.apk
+          ls -lh out_apk
+
+      - name: Publish APK to GitHub Releases
+        if: ${{ inputs.action == 'getapk' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete v0.1.0-8 --yes || true
+          gh release create v0.1.0-8 out_apk/V-0.1.0-8.apk \
+            --title "V 0.1.0+8 APK" \
+            --notes "Shorebird APK for v0.1.0+8 (supports OTA patches)"
