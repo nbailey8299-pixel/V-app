@@ -12,6 +12,7 @@ import 'profile_gate.dart';
 import 'profile_parts.dart';
 import 'profile_setup_screen.dart';
 import 'settings_screen.dart';
+import 'status_viewer_screen.dart';
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -52,9 +53,6 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
   late Future<Map<String, dynamic>?> _profile = _loadProfile();
   late Future<List<Map<String, dynamic>>> _posts = loadProfilePosts(_uid);
   late Future<bool> _hasStatus = loadHasStatus(_uid);
-  late Future<List<Map<String, dynamic>>> _reposts = loadReposts(_uid);
-
-  int _tab = 0;
 
   String get _me => _sb.auth.currentUser!.id;
 
@@ -196,7 +194,6 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
       _profile = _loadProfile();
       _posts = loadProfilePosts(_uid);
       _hasStatus = loadHasStatus(_uid);
-      _reposts = loadReposts(_uid);
     });
     _loadConn();
     _loadBlock();
@@ -235,6 +232,8 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     final items = _mine
         ? [
             _MenuItem('Edit profile', Icons.edit_outlined, _edit),
+            _MenuItem('Subscription', Icons.workspace_premium_outlined,
+                () => soon('Subscription')),
             _MenuItem(
               'Share profile',
               Icons.share_outlined,
@@ -244,12 +243,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
                 subject: 'Check this V profile',
               ),
             ),
-            _MenuItem('About', Icons.info_outline, () => soon('About')),
-            _MenuItem('Subscription', Icons.workspace_premium_outlined,
-                () => soon('Subscription')),
             _MenuItem('Settings', Icons.settings_outlined, _openSettings),
-            _MenuItem('Support', Icons.support_agent_outlined,
-                () => soon('Support')),
             _MenuItem('Verification', Icons.verified_outlined,
                 () => soon('Verification')),
           ]
@@ -279,14 +273,27 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF111111),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (sheet) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
+          Container(
+            width: 36,
+            height: 4,
+            decoration: BoxDecoration(
+              color: const Color(0xFF3A3A3A),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(height: 6),
           for (final it in items)
             ListTile(
-              leading: Icon(it.icon, color: Colors.white),
+              dense: true,
+              leading: Icon(it.icon, color: Colors.white, size: 21),
               title: Text(it.label,
-                  style: const TextStyle(color: Colors.white, fontSize: 16)),
+                  style: const TextStyle(color: Colors.white, fontSize: 15.5)),
               onTap: () {
                 Navigator.of(sheet).pop();
                 it.onTap();
@@ -296,6 +303,58 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
         ]),
       ),
     );
+  }
+
+  Future<void> _onAvatarTap(String avatarUrl, Map<String, dynamic> p) async {
+    final live = await _hasStatus;
+    if (!mounted) return;
+
+    if (live && avatarUrl.isNotEmpty) {
+      final pick = await showModalBottomSheet<String>(
+        context: context,
+        backgroundColor: const Color(0xFF111111),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        builder: (sheet) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.circle, color: Color(0xFF4F8FE8), size: 18),
+              title: const Text('View status',
+                  style: TextStyle(color: Colors.white, fontSize: 16)),
+              onTap: () => Navigator.of(sheet).pop('status'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.person_outline, color: Colors.white, size: 20),
+              title: const Text('View profile picture',
+                  style: TextStyle(color: Colors.white, fontSize: 16)),
+              onTap: () => Navigator.of(sheet).pop('photo'),
+            ),
+            const SizedBox(height: 8),
+          ]),
+        ),
+      );
+      if (!mounted || pick == null) return;
+      if (pick == 'status') {
+        final name = visibleText(p['display_name']).isNotEmpty
+            ? visibleText(p['display_name'])
+            : (p['username']?.toString() ?? 'V user');
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => StatusViewerScreen(
+            authorId: _uid,
+            name: name,
+            avatarUrl: avatarUrl,
+            mine: _mine,
+          ),
+        ));
+        if (_mine) _reload();
+      } else {
+        await _previewAvatar(avatarUrl);
+      }
+      return;
+    }
+    await _previewAvatar(avatarUrl);
   }
 
   Future<void> _previewAvatar(String url) async {
@@ -355,13 +414,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
               future: _profile,
               builder: (context, snap) {
                 if (snap.connectionState != ConnectionState.done) {
-                  return const SizedBox(
-                    height: 300,
-                    child: Center(
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white),
-                    ),
-                  );
+                  return const _ProfileHeaderSkeleton();
                 }
                 if (snap.hasError || snap.data == null) {
                   return _notFound(context);
@@ -369,11 +422,9 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
                 return _header(context, snap.data!);
               },
             ),
-            _tabs(),
-            if (_tab == 0)
-              _body(_posts, 'No posts yet.')
-            else
-              _body(_reposts, 'No reposts yet.'),
+            _singlePostsTab(),
+            const SizedBox(height: 14),
+            _body(_posts),
             const SizedBox(height: 30),
           ],
         ),
@@ -419,12 +470,12 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
       for (final l in (p['links'] as List? ?? const [])) l.toString(),
     ].where((l) => linkUri(l) != null).take(3).toList();
     final top = MediaQuery.of(context).padding.top;
-    final bannerH = top + 140;
+    final bannerH = top + 132;
     final hasUid = uid.isNotEmpty && uidGame.isNotEmpty;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(
-        height: bannerH + ((!_mine && hasUid) ? 88 : 70),
+        height: bannerH + ((!_mine && hasUid) ? 104 : 82),
         width: double.infinity,
         child: Stack(children: [
           Positioned(
@@ -441,17 +492,18 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
                   fit: BoxFit.cover,
                   errorBuilder: (c, e, s) => const ColoredBox(color: _dark),
                 ),
+              // Blended bottom into black
               const DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      Color(0x66000000),
+                      Color(0x55000000),
                       Color(0x00000000),
                       Color(0xFF000000),
                     ],
-                    stops: [0.0, 0.5, 1.0],
+                    stops: [0.0, 0.52, 1.0],
                   ),
                 ),
               ),
@@ -481,14 +533,14 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
               builder: (context, snap) => PAvatar(
                 url: avatar,
                 live: snap.data == true,
-                onTap: () => _previewAvatar(avatar),
+                onTap: () => _onAvatarTap(avatar, p),
               ),
             ),
           ),
           if (hasUid || !_mine)
             Positioned(
               right: 16,
-              top: bannerH + 4,
+              top: bannerH + 12,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -503,11 +555,12 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
                     ),
                   if (!_mine && _blocked)
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 7),
+                      height: 36,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: const Color(0xFF1C1C1E),
-                        borderRadius: BorderRadius.circular(20),
+                        borderRadius: BorderRadius.circular(18),
                         border: Border.all(color: const Color(0xFF333333)),
                       ),
                       child: const Text(
@@ -521,7 +574,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
         ]),
       ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(19, 0, 19, 0),
+        padding: const EdgeInsets.fromLTRB(19, 2, 19, 0),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
@@ -576,40 +629,37 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     ]);
   }
 
-  Widget _tabs() {
-    Widget tab(int i, String label) => Expanded(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => setState(() => _tab = i),
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    color: _tab == i ? Colors.white : const Color(0xFF2A2A2A),
-                    width: 1.5,
-                  ),
-                ),
-              ),
-              child: Text(label,
-                  style: TextStyle(
-                      color: _tab == i ? Colors.white : _grey,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600)),
+  /// Only Posts, centered, no box/circle and no Reposts.
+  Widget _singlePostsTab() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(19, 18, 19, 0),
+      child: Column(
+        children: [
+          const Text(
+            'Posts',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
             ),
           ),
-        );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(19, 10, 19, 18),
-      child: Row(children: [
-        tab(0, 'Posts'),
-        tab(1, 'Reposts'),
-      ]),
+          const SizedBox(height: 9),
+          Container(
+            width: 44,
+            height: 2,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Container(height: 1, color: const Color(0xFF222222)),
+        ],
+      ),
     );
   }
 
-  Widget _body(Future<List<Map<String, dynamic>>> list, String empty) {
+  Widget _body(Future<List<Map<String, dynamic>>> list) {
     if (_blocked) {
       return const Padding(
         padding: EdgeInsets.all(40),
@@ -625,13 +675,10 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
       future: list,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
-          return const Padding(
-            padding: EdgeInsets.all(40),
-            child: Center(
-              child: CircularProgressIndicator(
-                  strokeWidth: 2, color: Colors.white),
-            ),
-          );
+          return const Column(children: [
+            _PostSkeleton(),
+            _PostSkeleton(),
+          ]);
         }
         if (snap.hasError) {
           return Padding(
@@ -646,10 +693,10 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
         }
         final posts = snap.data ?? [];
         if (posts.isEmpty) {
-          return Padding(
-            padding: const EdgeInsets.all(40),
+          return const Padding(
+            padding: EdgeInsets.all(44),
             child: Center(
-              child: Text(empty, style: const TextStyle(color: _grey)),
+              child: Text('No posts yet.', style: TextStyle(color: _grey)),
             ),
           );
         }
@@ -664,13 +711,144 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
               )
             else
               PostCard(
-              key: ValueKey(p['id']),
-              post: p,
-              mine: p['author_id'] == _me,
-              onChanged: _reload,
-            ),
+                key: ValueKey(p['id']),
+                post: p,
+                mine: p['author_id'] == _me,
+                onChanged: _reload,
+              ),
         ]);
       },
+    );
+  }
+}
+
+class _ProfileHeaderSkeleton extends StatefulWidget {
+  const _ProfileHeaderSkeleton();
+
+  @override
+  State<_ProfileHeaderSkeleton> createState() => _ProfileHeaderSkeletonState();
+}
+
+class _ProfileHeaderSkeletonState extends State<_ProfileHeaderSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  Widget _box(double w, double h, {double r = 6}) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, __) => Container(
+        width: w,
+        height: h,
+        decoration: BoxDecoration(
+          color: Color.lerp(const Color(0xFF121212), const Color(0xFF1F1F1F), _c.value),
+          borderRadius: BorderRadius.circular(r),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final top = MediaQuery.of(context).padding.top;
+    final h = top + 132;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            _box(double.infinity, h, r: 0),
+            Positioned(
+              left: 19,
+              top: h - 49,
+              child: _box(90, 90, r: 45),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 19),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _box(140, 18),
+              const SizedBox(height: 8),
+              _box(90, 13),
+              const SizedBox(height: 14),
+              Row(children: [_box(66, 28, r: 16), const SizedBox(width: 8), _box(110, 28, r: 16)]),
+              const SizedBox(height: 12),
+              _box(200, 12),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PostSkeleton extends StatefulWidget {
+  const _PostSkeleton();
+
+  @override
+  State<_PostSkeleton> createState() => _PostSkeletonState();
+}
+
+class _PostSkeletonState extends State<_PostSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  Widget _box(double w, double h, {double r = 6}) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, __) => Container(
+        width: w,
+        height: h,
+        decoration: BoxDecoration(
+          color: Color.lerp(const Color(0xFF121212), const Color(0xFF1E1E1E), _c.value),
+          borderRadius: BorderRadius.circular(r),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            _box(38, 38, r: 19),
+            const SizedBox(width: 10),
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _box(100, 11),
+              const SizedBox(height: 5),
+              _box(60, 9),
+            ]),
+          ]),
+          const SizedBox(height: 12),
+          _box(double.infinity, 220, r: 8),
+        ],
+      ),
     );
   }
 }

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../v_block.dart';
+import '../v_links.dart';
 import 'chat_screen.dart' show ChatScreen;
 import 'home_widgets.dart' show PostCard, vToast;
 import 'official_edit_screen.dart';
@@ -11,9 +13,6 @@ import 'settings_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 
-/// The profile of an Official account. A separate screen from the normal
-/// profile: banner, one Posts tab, followers. No Message (unless unlocked),
-/// no game tags, no Reposts.
 class OfficialProfileScreen extends StatefulWidget {
   const OfficialProfileScreen({super.key, required this.userId});
 
@@ -30,8 +29,8 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
   List<Map<String, dynamic>> _posts = [];
   bool _loading = true;
   String? _error;
+  bool _blocked = false;
 
-  // Turn this on once the Community button is connected to your communities.
   static const bool _hasCommunity = false;
 
   bool get _isMe => _sb.auth.currentUser?.id == widget.userId;
@@ -40,6 +39,13 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
   void initState() {
     super.initState();
     _load();
+    _checkBlock();
+  }
+
+  Future<void> _checkBlock() async {
+    if (_isMe) return;
+    final b = await vIsBlocked(widget.userId);
+    if (mounted) setState(() => _blocked = b);
   }
 
   Future<void> _load() async {
@@ -92,10 +98,9 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
     vToast(context, 'Community is coming soon');
   }
 
-  // Only reachable when this account unlocked messages.
   Future<void> _message() async {
     final p = _profile;
-    if (p == null) return;
+    if (p == null || _blocked) return;
 
     try {
       final cid = await _sb.rpc(
@@ -122,11 +127,92 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
     }
   }
 
-  // a small dark circle behind the buttons so they show on any banner
+  Future<void> _menu() async {
+    void soon(String what) => vToast(context, '$what is coming soon');
+    final items = <List<dynamic>>[
+      if (_isMe) ...[
+        ['Edit profile', Icons.edit_outlined, _edit],
+        ['Subscription', Icons.workspace_premium_outlined, () => soon('Subscription')],
+        [
+          'Share profile',
+          Icons.share_outlined,
+          () => vShareLink(
+                context,
+                vProfileLink(widget.userId),
+                subject: 'Check this V profile',
+              )
+        ],
+        [
+          'Settings',
+          Icons.settings_outlined,
+          () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SettingsScreen()),
+              )
+        ],
+        ['Verification', Icons.verified_outlined, () => soon('Verification')],
+      ] else ...[
+        [
+          _blocked ? 'Unblock' : 'Block',
+          _blocked ? Icons.lock_open_rounded : Icons.block,
+          () async {
+            await vToggleBlock(context, widget.userId, onChanged: () {
+              _checkBlock();
+              _load();
+            });
+          }
+        ],
+        ['Report', Icons.flag_outlined, () => soon('Report')],
+        [
+          'Share profile',
+          Icons.share_outlined,
+          () => vShareLink(
+                context,
+                vProfileLink(widget.userId),
+                subject: 'Check this V profile',
+              )
+        ],
+      ]
+    ];
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(height: 10),
+          Container(
+            width: 36,
+            height: 4,
+            decoration: BoxDecoration(
+              color: const Color(0xFF3A3A3A),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(height: 6),
+          for (final it in items)
+            ListTile(
+              dense: true,
+              leading: Icon(it[1] as IconData, color: Colors.white, size: 21),
+              title: Text(it[0] as String,
+                  style: const TextStyle(color: Colors.white, fontSize: 15.5)),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                (it[2] as VoidCallback)();
+              },
+            ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+  }
+
   Widget _round(Widget child) {
     return Container(
-      width: 40,
-      height: 40,
+      width: 38,
+      height: 38,
       decoration: const BoxDecoration(
         color: Color(0x66000000),
         shape: BoxShape.circle,
@@ -148,53 +234,18 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
               icon: const Icon(
                 Icons.arrow_back_ios_new_rounded,
                 color: Colors.white,
-                size: 19,
+                size: 18,
               ),
             ),
           ),
           const Spacer(),
           _round(
-            PopupMenuButton<String>(
+            IconButton(
               padding: EdgeInsets.zero,
-              color: const Color(0xFF1A1A1A),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-              icon: const Icon(Icons.more_horiz, color: Colors.white, size: 22),
-              onSelected: (v) {
-                if (v == 'edit') _edit();
-                if (v == 'settings') {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const SettingsScreen()),
-                  );
-                }
-                if (v == 'report') vToast(context, 'Reporting is coming soon');
-              },
-              itemBuilder: (_) => [
-                if (_isMe) ...const [
-                  PopupMenuItem(
-                    value: 'edit',
-                    child: Text(
-                      'Edit profile',
-                      style: TextStyle(color: Colors.white),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'settings',
-                    child: Text(
-                      'Settings',
-                      style: TextStyle(color: Colors.white),
-                    ),
-                  ),
-                ] else
-                  const PopupMenuItem(
-                    value: 'report',
-                    child: Text(
-                      'Report',
-                      style: TextStyle(color: Colors.white),
-                    ),
-                  ),
-              ],
+              constraints: const BoxConstraints(),
+              onPressed: _menu,
+              icon: const Icon(Icons.more_horiz,
+                  color: Colors.white, size: 20),
             ),
           ),
         ],
@@ -242,25 +293,33 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
             userId: widget.userId,
             profile: p,
             isMe: _isMe,
-            onEdit: _edit,
             onFollowers: _openFollowers,
             onCommunity: _hasCommunity ? _openCommunity : null,
-            // the Message button only exists once the account unlocks it
             onMessage:
-                (!_isMe && p['allow_messages'] == true) ? _message : null,
+                (!_isMe && !_blocked && p['allow_messages'] == true)
+                    ? _message
+                    : null,
           ),
-          if (_posts.isEmpty)
+          if (_blocked)
             const Padding(
-              padding: EdgeInsets.symmetric(vertical: 80),
+              padding: EdgeInsets.symmetric(vertical: 60),
+              child: Center(
+                child: Text('You blocked this user.',
+                    style: TextStyle(color: _grey, fontSize: 14)),
+              ),
+            )
+          else if (_posts.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 70),
               child: Center(
                 child: Text(
                   'No posts yet.',
-                  style: TextStyle(color: _grey, fontSize: 15),
+                  style: TextStyle(color: _grey, fontSize: 14),
                 ),
               ),
             )
           else ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             for (final post in _posts)
               PostCard(
                 key: ValueKey(post['id']),

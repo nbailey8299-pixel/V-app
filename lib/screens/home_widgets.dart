@@ -376,6 +376,7 @@ class PostCard extends StatelessWidget {
     final gameTags = [
       for (final t in (post['game_tags'] as List? ?? const [])) t.toString()
     ];
+    final timeAgo = _timeAgo((post['created_at'] ?? '').toString());
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
@@ -421,20 +422,24 @@ class PostCard extends StatelessWidget {
                           ],
                         ],
                       ),
-                      Text(
-                        community != null
-                            ? '$name \u2022 ${_timeAgo((post['created_at'] ?? '').toString())}'
-                            : _timeAgo((post['created_at'] ?? '').toString()),
-                        style: const TextStyle(color: _grey, fontSize: 12),
-                      ),
+                      if (community != null)
+                        Text(
+                          name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: _grey, fontSize: 12),
+                        ),
                     ],
                   ),
                 ),
+                Text(
+                  timeAgo,
+                  style: const TextStyle(color: _grey, fontSize: 12),
+                ),
                 IconButton(
                   onPressed: () => _menu(context),
-                  constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                   icon: const Icon(Icons.more_vert,
-                      color: Colors.white70, size: 21),
+                      color: Colors.white70, size: 20),
                 ),
               ],
             ),
@@ -515,7 +520,7 @@ class _PostMedia extends StatelessWidget {
 
   static const double _ratio = 4 / 5;
 
-  // Back to the original hash ratios
+  // Exact old hash ratios
   static const _heights = [
     4 / 5,
     4 / 3,

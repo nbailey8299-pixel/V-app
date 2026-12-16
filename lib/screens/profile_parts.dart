@@ -12,15 +12,12 @@ const _dark = Color(0xFF111111);
 const _blue = Color(0xFF4DA3FF);
 const _green = Color(0xFF3DDC84);
 
-/// Invisible characters and odd spaces. They are never shown in names.
 final invisibleChars = RegExp(
     r'[\u00A0\u00AD\u034F\u115F\u1160\u1680\u17B4\u17B5\u180B-\u180E\u2000-\u200F\u2028-\u202F\u205F-\u206F\u2800\u3000\u3164\uFEFF\uFFA0]');
 
-/// Text with invisible characters removed and trimmed.
 String visibleText(Object? s) =>
     (s ?? '').toString().replaceAll(invisibleChars, '').trim();
 
-/// Short names for the game ID line. Add more games here if you like.
 const _shortNames = {
   'call of duty mobile': 'CODM',
   'call of duty: mobile': 'CODM',
@@ -30,8 +27,6 @@ const _shortNames = {
 String shortGame(String game) =>
     _shortNames[game.toLowerCase().trim()] ?? game;
 
-/// A person's posts with the same extras as the Home feed:
-/// the author, like and comment counts, and whether I liked each one.
 Future<List<Map<String, dynamic>>> loadProfilePosts(String uid) async {
   final sb = Supabase.instance.client;
   final rows = await sb
@@ -50,7 +45,6 @@ Future<List<Map<String, dynamic>>> loadProfilePosts(String uid) async {
   ]);
 }
 
-/// The posts this person reposted, newest repost first.
 Future<List<Map<String, dynamic>>> loadReposts(String uid) async {
   final rows = await Supabase.instance.client
       .from('reposts')
@@ -70,7 +64,6 @@ Future<List<Map<String, dynamic>>> loadReposts(String uid) async {
   ]);
 }
 
-/// Adds like and comment counts, and whether I liked each post.
 Future<List<Map<String, dynamic>>> _withExtras(
     List<Map<String, dynamic>> posts) async {
   final sb = Supabase.instance.client;
@@ -113,7 +106,6 @@ Future<List<Map<String, dynamic>>> _withExtras(
   return posts;
 }
 
-/// Does this person have a status that is still live?
 Future<bool> loadHasStatus(String uid) async {
   try {
     final rows = await Supabase.instance.client
@@ -128,7 +120,6 @@ Future<bool> loadHasStatus(String uid) async {
   }
 }
 
-/// A link with https:// added, or null if it is not a web link.
 Uri? linkUri(String raw) {
   final t = raw.trim();
   if (t.isEmpty || t.contains(' ')) return null;
@@ -137,7 +128,6 @@ Uri? linkUri(String raw) {
   return u.host.contains('.') ? u : null;
 }
 
-/// The icon for a link. Only the icon is shown, never text.
 Widget linkIcon(String url, {Color color = _grey}) {
   final host = linkUri(url)?.host.toLowerCase() ?? '';
   bool on(String d) => host == d || host.endsWith('.$d');
@@ -162,8 +152,6 @@ Widget linkIcon(String url, {Color color = _grey}) {
   return Icon(Icons.link, size: 24, color: color);
 }
 
-/// The profile picture in a thin ring, with no glow.
-/// The ring turns white while the person has a live status.
 class PAvatar extends StatelessWidget {
   const PAvatar({
     super.key,
@@ -210,7 +198,7 @@ class PAvatar extends StatelessWidget {
   }
 }
 
-/// A game tag, as plain words.
+/// Untouched game tag chip (same spacing/size)
 class PChip extends StatelessWidget {
   const PChip(this.label, {super.key});
   final String label;
@@ -233,7 +221,7 @@ class PChip extends StatelessWidget {
   }
 }
 
-/// The game ID line, like "CODM: 7693574494682" with a copy icon.
+/// Same colours as before, slightly smaller and more compact.
 class PUidLine extends StatelessWidget {
   const PUidLine({
     super.key,
@@ -252,18 +240,17 @@ class PUidLine extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onCopy,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
           color: const Color(0xFF0E0E10),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(9),
           border: Border.all(color: const Color(0xFF2E2E33)),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Text.rich(
             TextSpan(
-              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+              style: const TextStyle(fontSize: 12.2, fontWeight: FontWeight.w500),
               children: [
-                // the game name and the ID number
                 TextSpan(
                   text: '${shortGame(game)} UID  |  ',
                   style: const TextStyle(color: _grey),
@@ -275,15 +262,15 @@ class PUidLine extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          const Icon(Icons.copy_rounded, size: 16, color: _grey),
+          const SizedBox(width: 6),
+          const Icon(Icons.copy_rounded, size: 14, color: _grey),
         ]),
       ),
     );
   }
 }
 
-/// The Message button on someone else's profile.
+/// Clean, aligned Message button.
 class PMessageButton extends StatelessWidget {
   const PMessageButton({super.key, required this.onTap, this.busy = false});
 
@@ -296,34 +283,44 @@ class PMessageButton extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: busy ? null : onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
         decoration: BoxDecoration(
           color: const Color(0xFF0E0E10),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: const Color(0xFF3A3A40)),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFF34343A)),
         ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          busy
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2, color: Colors.white))
-              : const Icon(Icons.chat_bubble_outline_rounded,
-                  size: 18, color: Colors.white),
-          const SizedBox(width: 8),
-          const Text('Message',
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            if (busy)
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: Colors.white),
+              )
+            else
+              const Icon(Icons.chat_bubble_outline_rounded,
+                  size: 15, color: Colors.white),
+            const SizedBox(width: 7),
+            const Text(
+              'Message',
               style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w500)),
-        ]),
+                color: Colors.white,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+                height: 1.1,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// The Connect button: Connect, Requested, Accept or Connected.
 class PConnectButton extends StatefulWidget {
   const PConnectButton({super.key, required this.userId});
   final String userId;
@@ -449,7 +446,6 @@ class _PConnectButtonState extends State<PConnectButton> {
                 ? const Color(0xFF0F2A1C)
                 : const Color(0xFF1C1C1C),
             borderRadius: BorderRadius.circular(18),
-            // soft blue outline on the actions, none once it is just a status
             border:
                 blue
                     ? Border.all(color: _blue.withAlpha(120), width: 1.2)
@@ -472,8 +468,7 @@ class _PConnectButtonState extends State<PConnectButton> {
   }
 }
 
-/// A photo post on the profile: the name sits inside the picture.
-/// Long press the picture to delete or report.
+/// Untouched profile photo post (keeps its own overlay + ratio).
 class ProfilePhotoPost extends StatelessWidget {
   const ProfilePhotoPost({
     super.key,
@@ -553,7 +548,6 @@ class ProfilePhotoPost extends StatelessWidget {
     final urls = List<String>.from(post['image_urls'] ?? const []);
     final videoUrl = (post['video_url'] ?? '').toString();
 
-    // same photo layout as Home
     Widget media(TileWrap wrap) {
       Widget img(int i, [double ratio = 4 / 5]) => wrap(
             i,
@@ -588,7 +582,6 @@ class ProfilePhotoPost extends StatelessWidget {
                 style: const TextStyle(
                     color: Colors.white, fontSize: 15, height: 1.35)),
           ),
-        // a video (official accounts only), full width above the actions
         if (videoUrl.isNotEmpty) VideoPostPlayer(url: videoUrl),
         PostEngagement(
           postId: post['id'].toString(),
