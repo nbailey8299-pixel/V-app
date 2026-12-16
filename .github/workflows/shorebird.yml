@@ -135,9 +135,8 @@ jobs:
         if: ${{ inputs.action == 'getapk' }}
         run: |
           mkdir -p out_apk
-          shorebird releases get-apks --release-version=0.1.0+8 --artifact=apk --output-dir=out_apk || \
-          shorebird releases get-apks --release-version=0.1.0+8 --artifact=apk
-          APK=$(find out_apk build . -maxdepth 4 -name "*.apk" | head -1)
+          shorebird releases get-apks --release-version=0.1.0+8 --out=out_apk
+          APK=$(find out_apk -name "*.apk" | head -1)
           echo "Found APK: $APK"
           cp "$APK" out_apk/V-0.1.0-8.apk
           ls -lh out_apk
