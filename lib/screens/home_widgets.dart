@@ -520,7 +520,6 @@ class _PostMedia extends StatelessWidget {
 
   static const double _ratio = 4 / 5;
 
-  // Exact old hash ratios
   static const _heights = [
     4 / 5,
     4 / 3,

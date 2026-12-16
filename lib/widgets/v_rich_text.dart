@@ -5,18 +5,16 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../screens/profile_screen.dart';
 import '../screens/search_screen.dart';
 
-const _linkBlue = Color(0xFF3FA9F5);
+const _mentionColor = Color(0xFF4DA3FF);
+const _hashtagColor = Color(0xFF3DDC84);
 
-final _tagPattern = RegExp(r'(@[A-Za-z0-9_.]+|#[A-Za-z0-9_]+)');
-
-/// Text with tappable @username and #tag spans.
-class VRichText extends StatelessWidget {
-  const VRichText({
+class VRichText extends StatefulWidget {
+  const VRichText(
+    this.text, {
     super.key,
-    required this.text,
     this.style,
     this.maxLines,
-    this.overflow = TextOverflow.clip,
+    this.overflow = TextOverflow.ellipsis,
     this.textAlign = TextAlign.start,
     this.linkStyle,
   });
@@ -28,133 +26,196 @@ class VRichText extends StatelessWidget {
   final TextAlign textAlign;
   final TextStyle? linkStyle;
 
-  Future<void> _openMention(BuildContext context, String username) async {
-    final sb = Supabase.instance.client;
+  @override
+  State<VRichText> createState() => _VRichTextState();
+}
+
+class _VRichTextState extends State<VRichText> {
+  final List<TapGestureRecognizer> _recognizers = [];
+
+  @override
+  void dispose() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _openMention(String username) async {
     try {
-      final row = await sb
+      final row = await Supabase.instance.client
           .from('profiles')
           .select('id')
           .ilike('username', username)
           .maybeSingle();
-      if (row == null) return;
-      if (!context.mounted) return;
+      if (!mounted) return;
+      if (row == null) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+            content: Text('@$username not found'),
+            backgroundColor: const Color(0xFF1A1A1A),
+          ));
+        return;
+      }
       Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => ProfileScreen(userId: row['id'].toString()),
       ));
     } catch (_) {}
   }
 
-  void _openTag(BuildContext context, String tag) {
+  void _openHashtag(String tag) {
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => SearchScreen(initialQuery: tag),
+      builder: (_) => SearchScreen(initialQuery: '#$tag'),
     ));
+  }
+
+  List<InlineSpan> _spans() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+
+    final text = widget.text;
+    final base =
+        widget.style ?? const TextStyle(color: Colors.white, fontSize: 15);
+    final linkStyle = widget.linkStyle ??
+        base.copyWith(
+          color: _mentionColor,
+          fontWeight: FontWeight.w600,
+        );
+
+    final pattern = RegExp(r'(@[A-Za-z0-9_.]+|#[A-Za-z0-9_]+)');
+    final spans = <InlineSpan>[];
+    var start = 0;
+
+    for (final m in pattern.allMatches(text)) {
+      if (m.start > start) {
+        spans.add(TextSpan(text: text.substring(start, m.start)));
+      }
+      final token = m.group(0)!;
+      final isMention = token.startsWith('@');
+      final rec = TapGestureRecognizer()
+        ..onTap = () {
+          if (isMention) {
+            _openMention(token.substring(1));
+          } else {
+            _openHashtag(token.substring(1));
+          }
+        };
+      _recognizers.add(rec);
+      spans.add(TextSpan(
+        text: token,
+        style: isMention
+            ? linkStyle
+            : base.copyWith(
+                color: _hashtagColor,
+                fontWeight: FontWeight.w600,
+              ),
+        recognizer: rec,
+      ));
+      start = m.end;
+    }
+    if (start < text.length) {
+      spans.add(TextSpan(text: text.substring(start)));
+    }
+    return spans;
   }
 
   @override
   Widget build(BuildContext context) {
-    final base = style ?? const TextStyle(color: Colors.white, fontSize: 15);
-    final ls = linkStyle ??
-        base.copyWith(
-          color: _linkBlue,
-          fontWeight: FontWeight.w500,
-        );
-
-    final spans = <InlineSpan>[];
-    var i = 0;
-    for (final m in _tagPattern.allMatches(text)) {
-      if (m.start > i) spans.add(TextSpan(text: text.substring(i, m.start)));
-      final token = m.group(0)!;
-      if (token.startsWith('@')) {
-        final username = token.substring(1);
-        spans.add(TextSpan(
-          text: token,
-          style: ls,
-          recognizer: TapGestureRecognizer()
-            ..onTap = () => _openMention(context, username),
-        ));
-      } else {
-        final tag = token.substring(1);
-        spans.add(TextSpan(
-          text: token,
-          style: ls,
-          recognizer: TapGestureRecognizer()..onTap = () => _openTag(context, tag),
-        ));
-      }
-      i = m.end;
-    }
-    if (i < text.length) spans.add(TextSpan(text: text.substring(i)));
-
     return Text.rich(
-      TextSpan(style: base, children: spans),
-      maxLines: maxLines,
-      overflow: overflow,
-      textAlign: textAlign,
+      TextSpan(style: widget.style, children: _spans()),
+      maxLines: widget.maxLines,
+      overflow: widget.overflow,
+      textAlign: widget.textAlign,
     );
   }
 }
 
-/// Collapses long text to [maxLines] with a "Read more" toggle below it.
-class VExpandableRichText extends StatefulWidget {
-  const VExpandableRichText({
+/// Collapses long text after [trimLines] with a "Read more" toggle.
+class VExpandableText extends StatefulWidget {
+  const VExpandableText(
+    this.text, {
     super.key,
-    required this.text,
     this.style,
-    this.maxLines = 2,
+    this.trimLines = 2,
     this.readMoreLabel = 'Read more',
     this.showLessLabel = 'Show less',
   });
 
   final String text;
   final TextStyle? style;
-  final int maxLines;
+  final int trimLines;
   final String readMoreLabel;
   final String showLessLabel;
 
   @override
-  State<VExpandableRichText> createState() => _VExpandableRichTextState();
+  State<VExpandableText> createState() => _VExpandableTextState();
 }
 
-class _VExpandableRichTextState extends State<VExpandableRichText> {
+class _VExpandableTextState extends State<VExpandableText> {
   bool _expanded = false;
+
+  bool _exceeds(String text, TextStyle style, double maxWidth) {
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: style),
+      maxLines: widget.trimLines,
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: maxWidth);
+    return tp.didExceedMaxLines;
+  }
 
   @override
   Widget build(BuildContext context) {
     final style = widget.style ??
         const TextStyle(color: Colors.white, fontSize: 15, height: 1.35);
-    final tp = TextPainter(
-      text: TextSpan(text: widget.text, style: style),
-      maxLines: widget.maxLines,
-      textDirection: TextDirection.ltr,
-    )..layout(maxWidth: MediaQuery.of(context).size.width - 32);
-
-    final overflows = tp.didExceedMaxLines;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        VRichText(
-          text: widget.text,
-          style: style,
-          maxLines: _expanded ? null : widget.maxLines,
-          overflow: _expanded ? TextOverflow.visible : TextOverflow.ellipsis,
-        ),
-        if (overflows)
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => setState(() => _expanded = !_expanded),
-            child: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                _expanded ? widget.showLessLabel : widget.readMoreLabel,
-                style: const TextStyle(
-                  color: Color(0xFF8A8A8A),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final over = _exceeds(widget.text, style, constraints.maxWidth);
+        if (!over) {
+          return VRichText(widget.text, style: style);
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            VRichText(
+              widget.text,
+              style: style,
+              maxLines: _expanded ? null : widget.trimLines,
+              overflow:
+                  _expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+            ),
+            GestureDetector(
+              onTap: () => setState(() => _expanded = !_expanded),
+              behavior: HitTestBehavior.opaque,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 2),
+                child: Text(
+                  _expanded ? widget.showLessLabel : widget.readMoreLabel,
+                  style: const TextStyle(
+                    color: Color(0xFF8A8A8A),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
             ),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
+}
+
+/// Kept as alias so any old code calling VExpandableRichText still compiles.
+class VExpandableRichText extends VExpandableText {
+  const VExpandableRichText({
+    super.key,
+    required String text,
+    super.style,
+    super.trimLines = 2,
+    super.readMoreLabel,
+    super.showLessLabel,
+  }) : super(text);
 }
