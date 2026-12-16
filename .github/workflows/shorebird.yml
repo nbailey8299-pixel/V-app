@@ -11,7 +11,7 @@ on:
           - release
           - patch
           - getapk
-        default: getapk
+        default: release # Changed default to 'release' for convenience
 
 permissions:
   contents: write
@@ -125,6 +125,7 @@ jobs:
 
       - name: Release APK
         if: ${{ inputs.action == 'release' }}
+        # Added --artifact apk to build a standalone APK
         run: shorebird release android --artifact apk --target-platform android-arm64 -- --no-tree-shake-icons
 
       - name: Send patch
