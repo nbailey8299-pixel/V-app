@@ -4,12 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'profile_screen.dart';
+import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 
-// Suggestions (accounts, games, trending) stay hidden. Flip to true to bring
-// them back when the search bar is tapped.
 const _showSuggestions = false;
 
 class _Game {
@@ -18,11 +17,10 @@ class _Game {
   final int players;
 }
 
-/// Search tab: find people and games. The screen stays clean until the
-/// search bar is focused; then it shows suggested accounts, popular games
-/// and popular tags (all from real data).
 class SearchScreen extends StatefulWidget {
-  const SearchScreen({super.key});
+  const SearchScreen({super.key, this.initialQuery});
+
+  final String? initialQuery;
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -42,7 +40,7 @@ class _SearchScreenState extends State<SearchScreen> {
   bool _loading = false;
   List<Map<String, dynamic>> _people = [];
   List<String> _gamesFound = [];
-  String? _exploring; // a game being explored
+  String? _exploring;
 
   @override
   void initState() {
@@ -51,6 +49,13 @@ class _SearchScreenState extends State<SearchScreen> {
       if (mounted) setState(() {});
     });
     _loadHome();
+    final init = widget.initialQuery?.trim();
+    if (init != null && init.isNotEmpty) {
+      _q.text = init;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _run(init);
+      });
+    }
   }
 
   @override
@@ -78,7 +83,8 @@ class _SearchScreenState extends State<SearchScreen> {
       final me = _sb.auth.currentUser?.id;
       final people = await _sb
           .from('profiles')
-          .select('id, username, display_name, avatar_url, is_verified, game_tags')
+          .select(
+              'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until, game_tags')
           .limit(300);
       final all = List<Map<String, dynamic>>.from(people)
           .where((p) =>
@@ -132,7 +138,10 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _run(String raw) async {
-    final q = _clean(raw);
+    final rawClean = _clean(raw);
+    final q = rawClean.startsWith('#')
+        ? rawClean.substring(1).trim()
+        : rawClean;
     if (q.isEmpty) {
       if (mounted) {
         setState(() {
@@ -147,12 +156,13 @@ class _SearchScreenState extends State<SearchScreen> {
     try {
       final people = await _sb
           .from('profiles')
-          .select('id, username, display_name, avatar_url, is_verified')
-          .or('username.ilike.%$q%,display_name.ilike.%$q%')
+          .select(
+              'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until, game_tags')
+          .or('username.ilike.%$q%,display_name.ilike.%$q%,game_tags.cs.{${q.replaceAll('{', '').replaceAll('}', '')}}')
           .limit(20);
       final games =
           await _sb.from('games').select('name').ilike('name', '%$q%').limit(6);
-      if (!mounted || q != _clean(_q.text)) return;
+      if (!mounted || q != _clean(_q.text).replaceAll('#', '')) return;
       setState(() {
         _people = List<Map<String, dynamic>>.from(people);
         _gamesFound = [for (final g in games) g['name'].toString()];
@@ -176,7 +186,8 @@ class _SearchScreenState extends State<SearchScreen> {
     try {
       final people = await _sb
           .from('profiles')
-          .select('id, username, display_name, avatar_url, is_verified')
+          .select(
+              'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until')
           .contains('game_tags', [game])
           .limit(40);
       if (!mounted) return;
@@ -198,7 +209,6 @@ class _SearchScreenState extends State<SearchScreen> {
     ));
   }
 
-  // ---- small pieces ----
   Widget _avatar(String? url, double size) {
     final has = url != null && url.isNotEmpty;
     return ClipOval(
@@ -240,6 +250,7 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _personTile(Map<String, dynamic> p, {String? trailing}) {
     final name = (p['display_name'] ?? p['username'] ?? 'V user').toString();
     final username = (p['username'] ?? '').toString();
+    final badge = verifiedBadgeFor(p, size: 16);
     return InkWell(
       onTap: () => _openProfile(p['id'].toString()),
       child: Padding(
@@ -260,9 +271,9 @@ class _SearchScreenState extends State<SearchScreen> {
                             fontSize: 17,
                             fontWeight: FontWeight.w600)),
                   ),
-                  if (p['is_verified'] == true) ...[
-                    const SizedBox(width: 6),
-                    const Icon(Icons.verified, size: 17, color: Colors.white),
+                  if (badge != null) ...[
+                    const SizedBox(width: 5),
+                    badge,
                   ],
                 ]),
                 if (username.isNotEmpty)
@@ -334,7 +345,6 @@ class _SearchScreenState extends State<SearchScreen> {
       );
 
   List<Widget> _content() {
-    // exploring a game: list of its players
     if (_exploring != null) {
       return [
         Padding(
@@ -364,7 +374,6 @@ class _SearchScreenState extends State<SearchScreen> {
       ];
     }
 
-    // typing: results
     if (_clean(_q.text).isNotEmpty) {
       if (_loading && _people.isEmpty && _gamesFound.isEmpty) {
         return [_spinner()];
@@ -380,10 +389,8 @@ class _SearchScreenState extends State<SearchScreen> {
       ];
     }
 
-    // search bar not focused: keep the screen clean
     if (!_showSuggestions || !_focus.hasFocus) return [];
 
-    // focused with empty search bar: discover
     if (_homeLoading) return [_spinner()];
     return [
       if (_suggested.isNotEmpty) _title('Suggested Accounts'),

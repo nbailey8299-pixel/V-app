@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../widgets/v_rich_text.dart';
+import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _bg = Color(0xFF0B0B0B);
 const _fill = Color(0xFF161616);
 const _red = Color(0xFFFF3B4F);
 
-/// Opens the comments of a post as a bottom sheet.
 Future<void> showCommentsSheet(BuildContext context, String postId) {
   return showModalBottomSheet<void>(
     context: context,
@@ -73,6 +76,7 @@ class _CommentsBodyState extends State<_CommentsBody> {
   List<Map<String, dynamic>> _all = [];
   Set<String> _myLikes = {};
   Map<String, int> _likeCounts = {};
+  Map<String, int> _replyShown = {};
   bool _loading = true;
   bool _sending = false;
   String? _error;
@@ -101,12 +105,10 @@ class _CommentsBodyState extends State<_CommentsBody> {
 
   Future<void> _load() async {
     try {
-      // "profiles!author_id" picks the right link between comments and
-      // people (comment likes also connect them).
       final rows = await _sb
           .from('comments')
           .select(
-              'id, parent_id, author_id, body, created_at, profiles!author_id(username, display_name, avatar_url, is_verified)')
+              'id, parent_id, author_id, body, created_at, profiles!author_id(username, display_name, avatar_url, is_verified, account_type, paid_verified_until)')
           .eq('post_id', widget.postId)
           .order('created_at', ascending: true)
           .limit(300);
@@ -138,7 +140,6 @@ class _CommentsBodyState extends State<_CommentsBody> {
       if (mounted) {
         setState(() {
           _loading = false;
-          // The error text is temporary, for debugging.
           _error = 'Could not load comments.\n\n$e';
         });
       }
@@ -157,7 +158,6 @@ class _CommentsBodyState extends State<_CommentsBody> {
     final r = _replyTo;
     if (r != null) {
       parentId = (r['parent_id'] ?? r['id']).toString();
-      // replying to a reply: keep one level, but tag the person
       if (r['parent_id'] != null) text = '@${_nameOf(r)} $text';
     }
     setState(() => _sending = true);
@@ -185,6 +185,7 @@ class _CommentsBodyState extends State<_CommentsBody> {
   }
 
   Future<void> _toggleLike(String id) async {
+    HapticFeedback.lightImpact();
     final has = _myLikes.contains(id);
     setState(() {
       if (has) {
@@ -203,7 +204,10 @@ class _CommentsBodyState extends State<_CommentsBody> {
             .eq('comment_id', id)
             .eq('user_id', _sb.auth.currentUser!.id);
       } else {
-        await _sb.from('comment_likes').insert({'comment_id': id});
+        await _sb.from('comment_likes').insert({
+          'comment_id': id,
+          'user_id': _sb.auth.currentUser!.id,
+        });
       }
     } on PostgrestException catch (e) {
       if (e.code != '23505') _undoLike(id, has);
@@ -259,6 +263,7 @@ class _CommentsBodyState extends State<_CommentsBody> {
     final liked = _myLikes.contains(id);
     final likes = _likeCounts[id] ?? 0;
     final mine = c['author_id'] == _sb.auth.currentUser?.id;
+    final badge = verifiedBadgeFor(p, size: 14);
     return GestureDetector(
       onLongPress: mine ? () => _delete(c) : null,
       child: Padding(
@@ -279,18 +284,20 @@ class _CommentsBodyState extends State<_CommentsBody> {
                             fontSize: 14,
                             fontWeight: FontWeight.w600)),
                   ),
-                  if (p?['is_verified'] == true) ...[
+                  if (badge != null) ...[
                     const SizedBox(width: 4),
-                    const Icon(Icons.verified, size: 14, color: Colors.white),
+                    badge,
                   ],
                   const SizedBox(width: 8),
                   Text(_ago((c['created_at'] ?? '').toString()),
                       style: const TextStyle(color: _grey, fontSize: 12)),
                 ]),
                 const SizedBox(height: 2),
-                Text((c['body'] ?? '').toString(),
-                    style: const TextStyle(
-                        color: Colors.white, fontSize: 15, height: 1.3)),
+                VRichText(
+                  text: (c['body'] ?? '').toString(),
+                  style: const TextStyle(
+                      color: Colors.white, fontSize: 15, height: 1.3),
+                ),
                 GestureDetector(
                   onTap: () => setState(() => _replyTo = c),
                   behavior: HitTestBehavior.opaque,
@@ -314,6 +321,29 @@ class _CommentsBodyState extends State<_CommentsBody> {
               Text('$likes',
                   style: const TextStyle(color: _grey, fontSize: 12)),
           ]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _repliesControl(String cid, int total, int shown) {
+    final next = shown == 0 ? (total > 5 ? 5 : total) : (shown + 5 > total ? total : shown + 5);
+    final label = shown == 0
+        ? 'View $total ${total == 1 ? 'reply' : 'replies'}'
+        : 'View ${next - shown} more ${next - shown == 1 ? 'reply' : 'replies'}';
+    return Padding(
+      padding: const EdgeInsets.only(left: 62, top: 4, bottom: 4),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _replyShown[cid] = next),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 24, height: 1, color: const Color(0xFF3A3A3A)),
+          const SizedBox(width: 8),
+          Text(label,
+              style: const TextStyle(
+                  color: _grey,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500)),
         ]),
       ),
     );
@@ -347,11 +377,27 @@ class _CommentsBodyState extends State<_CommentsBody> {
     }
     final children = <Widget>[];
     for (final c in top) {
+      final cid = c['id'].toString();
+      final replies = [
+        for (final r in _all)
+          if (r['parent_id'] != null &&
+              r['parent_id'].toString() == cid)
+            r,
+      ];
       children.add(_tile(c, reply: false));
-      for (final r in _all) {
-        if (r['parent_id'] != null &&
-            r['parent_id'].toString() == c['id'].toString()) {
+      if (replies.length <= 2) {
+        for (final r in replies) {
           children.add(_tile(r, reply: true));
+        }
+      } else {
+        final shown = _replyShown[cid] ?? 0;
+        if (shown > 0) {
+          for (final r in replies.take(shown)) {
+            children.add(_tile(r, reply: true));
+          }
+        }
+        if (shown < replies.length) {
+          children.add(_repliesControl(cid, replies.length, shown));
         }
       }
     }

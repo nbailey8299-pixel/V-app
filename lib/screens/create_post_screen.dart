@@ -1,4 +1,3 @@
-
 import 'dart:async';
 import 'dart:io' show Directory;
 import 'dart:typed_data';
@@ -27,7 +26,6 @@ class _Pic {
 class CreatePostScreen extends StatefulWidget {
   const CreatePostScreen({super.key, this.communityId, this.communityName});
 
-  /// Set when posting as a community (from the community menu).
   final String? communityId;
   final String? communityName;
 
@@ -42,6 +40,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   final List<_Pic> _pics = [];
   final _rec = AudioRecorder();
 
+  List<String> _gameTags = [];
   Uint8List? _audio;
   String _audioName = '';
   String _audioExt = 'm4a';
@@ -134,7 +133,6 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     'webm': 'audio/webm',
   };
 
-  /// Tap once to record, tap again to stop. Stops itself at 60 seconds.
   Future<void> _toggleRecord() async {
     try {
       if (_recording) {
@@ -216,6 +214,98 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
   }
 
+  Future<void> _pickGame() async {
+    List<String> options = [];
+    try {
+      final rows = await _sb.from('games').select('name').order('name');
+      options = [for (final r in rows) r['name'].toString()];
+    } catch (_) {}
+    if (options.isEmpty) {
+      options = [
+        'Call of Duty',
+        'Fortnite',
+        'GTA 6',
+        'Minecraft',
+        'EA FC',
+        'Valorant',
+        'PUBG',
+        'Free Fire',
+      ];
+    }
+    final selected = <String>{..._gameTags};
+    if (!mounted) return;
+    final result = await showModalBottomSheet<List<String>>(
+      context: context,
+      backgroundColor: _dark,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: StatefulBuilder(
+          builder: (ctx, setLocal) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Tag Game (up to 3)',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final g in options)
+                      CheckboxListTile(
+                        activeColor: _blue,
+                        checkColor: Colors.black,
+                        value: selected.contains(g),
+                        title: Text(g,
+                            style: const TextStyle(color: Colors.white)),
+                        onChanged: (v) {
+                          setLocal(() {
+                            if (v == true) {
+                              if (selected.length < 3) selected.add(g);
+                            } else {
+                              selected.remove(g);
+                            }
+                          });
+                        },
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _blue,
+                      foregroundColor: Colors.black,
+                    ),
+                    onPressed: () =>
+                        Navigator.of(sheet).pop(selected.toList()),
+                    child: const Text('Done'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (result != null && mounted) {
+      setState(() => _gameTags = result);
+    }
+  }
+
   Future<void> _post() async {
     setState(() => _posting = true);
 
@@ -238,10 +328,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
             );
 
         urls.add(_sb.storage.from('post-images').getPublicUrl(path));
-
-        ratios.add(
-          double.parse(_pics[i].ratio.toStringAsFixed(3)),
-        );
+        ratios.add(double.parse(_pics[i].ratio.toStringAsFixed(3)));
       }
 
       final body = _text.text.trim();
@@ -262,6 +349,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         'body': body.isEmpty ? null : body,
         'image_urls': urls,
         'image_ratios': ratios,
+        if (_gameTags.isNotEmpty) 'game_tags': _gameTags,
         if (audioUrl != null) 'audio_url': audioUrl,
         if (audioUrl != null) 'audio_name': _audioName,
         if (_communityId != null) 'community_id': _communityId,
@@ -487,7 +575,6 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            // Top navigation
             SizedBox(
               height: 52,
               child: Row(
@@ -564,7 +651,6 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Profile and audience
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
@@ -639,7 +725,6 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
                     const SizedBox(height: 15),
 
-                    // Main post text area
                     Container(
                       height: 206,
                       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -685,14 +770,19 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
                     const SizedBox(height: 10),
 
-                    // Post tagging buttons
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
                         children: [
-                          _pill(
-                            icon: Icons.sell,
-                            label: 'Tag Game',
+                          GestureDetector(
+                            onTap: _pickGame,
+                            child: _pill(
+                              icon: Icons.sell,
+                              label: _gameTags.isEmpty
+                                  ? 'Tag Game'
+                                  : _gameTags.join(', '),
+                              dropdown: true,
+                            ),
                           ),
                           const SizedBox(width: 8),
                           _pill(
@@ -710,7 +800,6 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
                     const SizedBox(height: 22),
 
-                    // Media picker and selected photos
                     SizedBox(
                       height: 88,
                       child: ListView(
@@ -726,7 +815,6 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
                     const SizedBox(height: 14),
 
-                    // Voice note or music
                     Row(children: [
                       GestureDetector(
                         onTap: _toggleRecord,

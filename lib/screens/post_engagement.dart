@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../v_links.dart';
@@ -9,7 +10,6 @@ import 'comments_sheet.dart';
 import 'photo_viewer_screen.dart';
 import 'profile_screen.dart';
 
-/// Wraps one photo tile so it reacts to tap and double tap.
 typedef TileWrap = Widget Function(int index, Widget tile);
 
 const _red = Color(0xFFFF3B4F);
@@ -40,7 +40,6 @@ class PostEngagement extends StatefulWidget {
 
 class _Burst {
   const _Burst(this.id, this.pos, this.tilt);
-
   final int id;
   final Offset pos;
   final double tilt;
@@ -132,6 +131,7 @@ class _PostEngagementState extends State<PostEngagement> {
     }
 
     _busy = true;
+    HapticFeedback.lightImpact();
 
     setState(() {
       _liked = want;
@@ -175,6 +175,7 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 
   void _doubleTap() {
+    HapticFeedback.mediumImpact();
     _setLiked(true);
 
     final box = _mediaKey.currentContext?.findRenderObject() as RenderBox?;
@@ -197,11 +198,13 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 
   Future<void> _openComments() async {
+    HapticFeedback.selectionClick();
     await showCommentsSheet(context, widget.postId);
     if (mounted) _loadCounts();
   }
 
   Future<void> _share() async {
+    HapticFeedback.selectionClick();
     final uid = _sb.auth.currentUser?.id;
     var reposted = false;
     try {
@@ -228,13 +231,19 @@ class _PostEngagementState extends State<PostEngagement> {
               _sendToFriend),
           _shareTile(
             sheet,
-            Icons.link,
-            'Share link',
+            Icons.ios_share_rounded,
+            'Share',
             () => vShareLink(
               context,
               vPostLink(widget.postId),
               subject: 'Check this post on V',
             ),
+          ),
+          _shareTile(
+            sheet,
+            Icons.link_rounded,
+            'Copy link',
+            () => vCopyLink(context, vPostLink(widget.postId)),
           ),
         ]),
       ),
@@ -375,10 +384,7 @@ class _PostEngagementState extends State<PostEngagement> {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 4,
-          vertical: 10,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
         child: icon,
       ),
     );
@@ -481,11 +487,7 @@ class _PostEngagementState extends State<PostEngagement> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
         child: Row(children: [
           _action(_heart(), () => _setLiked(!_liked)),
-          const SizedBox(width: 0),
-          _action(
-            const VBubbleIcon(size: 24),
-            _openComments,
-          ),
+          _action(const VBubbleIcon(size: 24), _openComments),
           const Spacer(),
           GestureDetector(
             behavior: HitTestBehavior.opaque,

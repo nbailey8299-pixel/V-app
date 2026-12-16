@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
-/// ONE badge for every verified account (Official or paid): a compact
-/// X-style scalloped badge with a crisp white check on every page.
-const vVerifiedBlue = Color(0xFF3B82F6);
+/// ONE badge for every verified account (Official or paid): X-style smooth
+/// scalloped blue seal with a crisp white check.
+const vVerifiedBlue = Color(0xFF1D9BF0);
 
 class VerifiedBadge extends StatelessWidget {
   const VerifiedBadge({
@@ -21,11 +21,11 @@ class VerifiedBadge extends StatelessWidget {
       width: size,
       height: size,
       child: CustomPaint(
-        painter: _ScallopedBadgePainter(color: color),
+        painter: _XSealPainter(color: color),
         child: Center(
           child: Icon(
             Icons.check_rounded,
-            size: size * 0.62,
+            size: size * 0.60,
             color: Colors.white,
           ),
         ),
@@ -34,8 +34,8 @@ class VerifiedBadge extends StatelessWidget {
   }
 }
 
-class _ScallopedBadgePainter extends CustomPainter {
-  const _ScallopedBadgePainter({required this.color});
+class _XSealPainter extends CustomPainter {
+  const _XSealPainter({required this.color});
 
   final Color color;
 
@@ -46,18 +46,20 @@ class _ScallopedBadgePainter extends CustomPainter {
       ..style = PaintingStyle.fill
       ..isAntiAlias = true;
 
-    final center = Offset(size.width / 2, size.height / 2);
-    final outerRadius = size.width / 2;
-    final innerRadius = outerRadius * 0.84;
-    const points = 12;
-    const totalSteps = points * 2;
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final baseR = size.width * 0.44;
+    final amp = size.width * 0.065;
+    const lobes = 12;
+    const steps = 180;
 
     final path = Path();
-    for (int i = 0; i < totalSteps; i++) {
-      final angle = (i * math.pi / points) - (math.pi / 2);
-      final r = i.isEven ? outerRadius : innerRadius;
-      final x = center.dx + r * math.cos(angle);
-      final y = center.dy + r * math.sin(angle);
+    for (int i = 0; i <= steps; i++) {
+      final t = (i / steps) * 2 * math.pi;
+      final wave = math.cos(lobes * t);
+      final r = baseR + amp * wave;
+      final x = cx + r * math.cos(t);
+      final y = cy + r * math.sin(t);
       if (i == 0) {
         path.moveTo(x, y);
       } else {
@@ -65,18 +67,15 @@ class _ScallopedBadgePainter extends CustomPainter {
       }
     }
     path.close();
-
     canvas.drawPath(path, paint);
   }
 
   @override
-  bool shouldRepaint(covariant _ScallopedBadgePainter oldDelegate) =>
+  bool shouldRepaint(covariant _XSealPainter oldDelegate) =>
       oldDelegate.color != color;
 }
 
 /// The badge for a profile row, or null when the person is not verified.
-/// Set [officialOnly] to true when a screen should only show the badge for
-/// official accounts (`account_type == 'official'`).
 Widget? verifiedBadgeFor(
   Map? profile, {
   double size = 15,
@@ -85,9 +84,7 @@ Widget? verifiedBadgeFor(
   if (profile == null) return null;
 
   final isOfficial = profile['account_type'] == 'official';
-  if (isOfficial) {
-    return VerifiedBadge(size: size);
-  }
+  if (isOfficial) return VerifiedBadge(size: size);
 
   if (officialOnly) return null;
 

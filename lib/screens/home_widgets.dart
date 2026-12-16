@@ -1,6 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../v_block.dart';
+import '../v_links.dart';
+import '../widgets/v_rich_text.dart';
 import 'community_widgets.dart' show CommunityAvatar;
 import 'create_status_screen.dart';
 import 'post_engagement.dart';
@@ -27,9 +34,6 @@ void vToast(BuildContext context, String msg) {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Avatar
-// ---------------------------------------------------------------------------
 class VAvatar extends StatelessWidget {
   const VAvatar({super.key, required this.url, required this.size});
 
@@ -57,7 +61,6 @@ class VAvatar extends StatelessWidget {
   }
 }
 
-/// Soft blue to purple ring with a faint glow. Only used when a status exists.
 class _StatusRing extends StatelessWidget {
   const _StatusRing({required this.child});
 
@@ -90,9 +93,6 @@ class _StatusRing extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Status row: your circle (plus badge to post), then people with a live status
-// ---------------------------------------------------------------------------
 class StatusRow extends StatelessWidget {
   const StatusRow({
     super.key,
@@ -111,19 +111,19 @@ class StatusRow extends StatelessWidget {
     Widget circle,
     String label,
     VoidCallback onTap, {
-    double labelSize = 12,
+    double labelSize = 11.5,
     Widget? badge,
   }) {
     return GestureDetector(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.only(right: 14),
+        padding: const EdgeInsets.only(right: 13),
         child: SizedBox(
-          width: 68,
+          width: 66,
           child: Column(
             children: [
               circle,
-              const SizedBox(height: 7),
+              const SizedBox(height: 5),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -139,7 +139,7 @@ class StatusRow extends StatelessWidget {
                     ),
                   ),
                   if (badge != null) ...[
-                    const SizedBox(width: 3),
+                    const SizedBox(width: 2),
                     badge,
                   ],
                 ],
@@ -152,6 +152,7 @@ class StatusRow extends StatelessWidget {
   }
 
   Future<void> create(BuildContext context) async {
+    HapticFeedback.selectionClick();
     final posted = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => const CreateStatusScreen()),
     );
@@ -221,18 +222,25 @@ class StatusRow extends StatelessWidget {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => create(context),
-                child: Container(
-                  width: 24,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.black, width: 2),
-                  ),
-                  child: const Icon(
-                    Icons.add,
-                    size: 16,
-                    color: Colors.black,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0.92, end: 1.0),
+                  duration: const Duration(milliseconds: 300),
+                  curve: Curves.easeOutBack,
+                  builder: (context, scale, child) =>
+                      Transform.scale(scale: scale, child: child),
+                  child: Container(
+                    width: 23,
+                    height: 23,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.black, width: 2),
+                    ),
+                    child: const Icon(
+                      Icons.add,
+                      size: 15,
+                      color: Colors.black,
+                    ),
                   ),
                 ),
               ),
@@ -249,7 +257,7 @@ class StatusRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 102,
+      height: 98,
       child: FutureBuilder<List<Map<String, dynamic>>>(
         future: statuses,
         builder: (context, snap) {
@@ -260,7 +268,6 @@ class StatusRow extends StatelessWidget {
 
           return ListView(
             scrollDirection: Axis.horizontal,
-            // top: 4 gives the glow room so it is not cut off
             padding: const EdgeInsets.only(left: 16, top: 4),
             children: [
               _own(context, live),
@@ -288,14 +295,11 @@ class StatusRow extends StatelessWidget {
         avatar: avatar,
         mine: false,
       ),
-      badge: verifiedBadgeFor(p, size: 11),
+      badge: verifiedBadgeFor(p, size: 12),
     );
   }
 }
 
-// ---------------------------------------------------------------------------
-// One post: header, text, photos, action row
-// ---------------------------------------------------------------------------
 String _timeAgo(String iso) {
   final t = DateTime.tryParse(iso)?.toLocal();
   if (t == null) return '';
@@ -307,8 +311,6 @@ String _timeAgo(String iso) {
   return '${d.inDays}d ago';
 }
 
-/// A thin solid line between posts that runs from the left edge of the
-/// screen to the right edge (no fading at the ends).
 class _FadeDivider extends StatelessWidget {
   const _FadeDivider();
 
@@ -333,6 +335,23 @@ class PostCard extends StatelessWidget {
   final Map<String, dynamic> post;
   final bool mine;
   final Future<void> Function() onChanged;
+
+  Future<void> _hidePost(BuildContext context) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'v_hidden_posts';
+      final list = prefs.getStringList(key) ?? [];
+      final id = post['id'].toString();
+      if (!list.contains(id)) {
+        list.add(id);
+        await prefs.setStringList(key, list);
+      }
+      if (context.mounted) {
+        vToast(context, 'Hidden. You will see fewer posts like this.');
+      }
+      await onChanged();
+    } catch (_) {}
+  }
 
   Future<void> _delete(BuildContext context) async {
     final ok = await showDialog<bool>(
@@ -372,6 +391,7 @@ class PostCard extends StatelessWidget {
   }
 
   Future<void> _menu(BuildContext context) async {
+    HapticFeedback.selectionClick();
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF111111),
@@ -392,7 +412,7 @@ class PostCard extends StatelessWidget {
                   _delete(context);
                 },
               )
-            else
+            else ...[
               ListTile(
                 leading: const Icon(Icons.flag_outlined, color: Colors.white),
                 title: const Text(
@@ -404,9 +424,74 @@ class PostCard extends StatelessWidget {
                   vToast(context, 'Reporting is coming soon');
                 },
               ),
+              ListTile(
+                leading: const Icon(Icons.block_outlined, color: Colors.white),
+                title: const Text(
+                  'Block user',
+                  style: TextStyle(color: Colors.white),
+                ),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  vToggleBlock(context, post['author_id'].toString(),
+                      onChanged: () => onChanged());
+                },
+              ),
+              ListTile(
+                leading:
+                    const Icon(Icons.visibility_off_outlined, color: Colors.white),
+                title: const Text(
+                  'Not interested',
+                  style: TextStyle(color: Colors.white),
+                ),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  _hidePost(context);
+                },
+              ),
+            ],
+            ListTile(
+              leading: const Icon(Icons.link_rounded, color: Colors.white),
+              title: const Text(
+                'Copy link',
+                style: TextStyle(color: Colors.white),
+              ),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                vCopyLink(context, vPostLink(post['id'].toString()));
+              },
+            ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _gameTagsChips() {
+    final raw = post['game_tags'];
+    if (raw is! List) return const SizedBox.shrink();
+    final tags = [for (final t in raw) t.toString()].where((t) => t.isNotEmpty);
+    if (tags.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final t in tags)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0C1116),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFF2C3A47)),
+            ),
+            child: Text(
+              t.toUpperCase(),
+              style: const TextStyle(
+                color: Color(0xFFE0E0E0),
+                fontSize: 10.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+      ]),
     );
   }
 
@@ -419,8 +504,6 @@ class PostCard extends StatelessWidget {
     final community = post['communities'] as Map?;
     final shownName =
         community != null ? community['name'].toString() : name;
-    // Communities and Official accounts get the green badge. A normal account
-    // with paid verification gets the blue one.
     final Widget? badge = community != null
         ? (community['is_verified'] == true
             ? const VerifiedBadge(size: 15)
@@ -428,6 +511,13 @@ class PostCard extends StatelessWidget {
         : verifiedBadgeFor(profile, size: 15);
     final body = (post['body'] ?? '').toString();
     final urls = List<String>.from(post['image_urls'] ?? const []);
+    final ratios = <double>[];
+    final rawRatios = post['image_ratios'];
+    if (rawRatios is List) {
+      for (final r in rawRatios) {
+        if (r is num) ratios.add(r.toDouble());
+      }
+    }
     final videoUrl = (post['video_url'] ?? '').toString();
 
     return Padding(
@@ -503,8 +593,9 @@ class PostCard extends StatelessWidget {
           if (body.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Text(
-                body,
+              child: VExpandableRichText(
+                text: body,
+                maxLines: 2,
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 15,
@@ -512,7 +603,7 @@ class PostCard extends StatelessWidget {
                 ),
               ),
             ),
-          // a video (official accounts only), full width above the actions
+          _gameTagsChips(),
           if (videoUrl.isNotEmpty) VideoPostPlayer(url: videoUrl),
           PostEngagement(
             postId: post['id'].toString(),
@@ -520,7 +611,8 @@ class PostCard extends StatelessWidget {
             initialLiked: post['liked'] as bool?,
             initialLikes: (post['like_count'] as num?)?.toInt(),
             initialComments: (post['comment_count'] as num?)?.toInt(),
-            mediaBuilder: (wrap) => _PostMedia(urls: urls, wrap: wrap),
+            mediaBuilder: (wrap) =>
+                _PostMedia(urls: urls, wrap: wrap, ratios: ratios),
           ),
           const _FadeDivider(),
         ],
@@ -529,22 +621,20 @@ class PostCard extends StatelessWidget {
   }
 }
 
-/// Edge to edge, no frame. A single photo is full width, with one of four
-/// heights. Two to four photos share a block of the same overall size.
 class _PostMedia extends StatelessWidget {
-  const _PostMedia({required this.urls, required this.wrap});
+  const _PostMedia({required this.urls, required this.wrap, this.ratios = const []});
 
   final List<String> urls;
   final TileWrap wrap;
+  final List<double> ratios;
 
   static const double _ratio = 4 / 5;
 
-  // Heights for one photo (width / height). A bigger number is shorter.
   static const _heights = [
-    4 / 5, // big (the old size)
-    4 / 3, // a bit more than half
-    16 / 9, // a bit less than half
-    16 / 5, // a quarter
+    4 / 5,
+    4 / 3,
+    16 / 9,
+    16 / 5,
   ];
 
   Widget _img(int i, double ratio) =>
@@ -564,9 +654,14 @@ class _PostMedia extends StatelessWidget {
 
     switch (urls.length) {
       case 1:
-        // picked from the photo link, so a post keeps its size on refresh
-        final sum = urls[0].codeUnits.fold<int>(0, (a, b) => a + b);
-        return _img(0, _heights[sum % _heights.length]);
+        double ratio;
+        if (ratios.isNotEmpty && ratios[0] > 0.3 && ratios[0] < 3.0) {
+          ratio = ratios[0].clamp(0.6, 1.91);
+        } else {
+          final sum = urls[0].codeUnits.fold<int>(0, (a, b) => a + b);
+          ratio = _heights[sum % _heights.length];
+        }
+        return _img(0, ratio);
       case 2:
         return _row(0, 1);
       case 3:
@@ -599,12 +694,65 @@ class _NetImg extends StatelessWidget {
     return Image.network(
       url,
       fit: BoxFit.cover,
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (wasSynchronouslyLoaded) return child;
+        return AnimatedOpacity(
+          opacity: frame == null ? 0 : 1,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOut,
+          child: child,
+        );
+      },
       loadingBuilder: (context, child, progress) =>
-          progress == null ? child : Container(color: _dark),
+          progress == null ? child : const _ShimmerBox(),
       errorBuilder: (context, error, stack) => Container(
         color: _dark,
         child: const Icon(Icons.broken_image_outlined, color: _grey),
       ),
+    );
+  }
+}
+
+class _ShimmerBox extends StatefulWidget {
+  const _ShimmerBox();
+
+  @override
+  State<_ShimmerBox> createState() => _ShimmerBoxState();
+}
+
+class _ShimmerBoxState extends State<_ShimmerBox>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1300),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        final t = _c.value;
+        return Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment(-1.0 + 2 * t, -0.3),
+              end: Alignment(-0.2 + 2 * t, 0.3),
+              colors: const [
+                Color(0xFF121212),
+                Color(0xFF1E1E1E),
+                Color(0xFF121212),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

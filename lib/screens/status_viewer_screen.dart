@@ -1,17 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 
+import '../widgets/v_rich_text.dart';
 import 'profile_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 
-/// Full screen viewer for one person's live statuses.
-/// - tap the right side: next, tap the left side: back
-/// - press and hold: pause
-/// - tap the picture or name: open their profile
-/// - your own statuses have a delete button, others have a reply box
 class StatusViewerScreen extends StatefulWidget {
   const StatusViewerScreen({
     super.key,
@@ -41,7 +38,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
   bool _loading = true;
   bool _ready = false;
   bool _sending = false;
-  bool _away = false; // on their profile
+  bool _away = false;
   int _index = 0;
   int _token = 0;
   VideoPlayerController? _video;
@@ -53,7 +50,6 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       ..addStatusListener((s) {
         if (s == AnimationStatus.completed) _next();
       });
-    // pause while typing a reply
     _focus.addListener(() => _hold(_focus.hasFocus));
     _load();
   }
@@ -138,7 +134,6 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
 
   void _prev() => _start(_index > 0 ? _index - 1 : 0);
 
-  /// A tap while typing only closes the keyboard.
   void _tap(VoidCallback go) {
     if (_focus.hasFocus) {
       _focus.unfocus();
@@ -180,7 +175,6 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       ..showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  /// The reply goes to their chat.
   Future<void> _send() async {
     final text = _reply.text.trim();
     if (text.isEmpty || _sending) return;
@@ -365,7 +359,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
             cursorColor: Colors.white,
             style: const TextStyle(color: Colors.white),
             decoration: InputDecoration(
-              hintText: 'Reply',
+              hintText: 'Reply (swipe up)',
               hintStyle: const TextStyle(color: Colors.white70),
               counterText: '',
               filled: true,
@@ -415,82 +409,89 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     return Scaffold(
       backgroundColor: Colors.black,
       resizeToAvoidBottomInset: false,
-      // fills the whole screen so the picture is big and centred
-      body: SizedBox.expand(
-        child: Stack(children: [
-          Positioned.fill(child: _media()),
-          Positioned.fill(
-            child: Row(children: [_tapArea(_prev, 1), _tapArea(_next, 2)]),
-          ),
-          // top: bars and who posted it
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                _bars(),
-                const SizedBox(height: 10),
-                Row(children: [
-                  const SizedBox(width: 6),
-                  GestureDetector(onTap: _openProfile, child: _avatar()),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Row(children: [
-                      Flexible(
-                        child: GestureDetector(
-                          onTap: _openProfile,
-                          child: Text(widget.name,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600)),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(_ago(item['created_at']?.toString()),
-                          style: const TextStyle(
-                              color: Colors.white70, fontSize: 12)),
-                    ]),
-                  ),
-                  if (widget.mine)
-                    IconButton(
-                      onPressed: _delete,
-                      icon: const Icon(Icons.delete_outline,
-                          color: Colors.white),
-                    ),
-                  IconButton(
-                    onPressed: _close,
-                    icon: const Icon(Icons.close, color: Colors.white),
-                  ),
-                ]),
-              ]),
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onVerticalDragEnd: (details) {
+          if (widget.mine) return;
+          if ((details.primaryVelocity ?? 0) < -250) {
+            HapticFeedback.lightImpact();
+            _focus.requestFocus();
+          }
+        },
+        child: SizedBox.expand(
+          child: Stack(children: [
+            Positioned.fill(child: _media()),
+            Positioned.fill(
+              child: Row(children: [_tapArea(_prev, 1), _tapArea(_next, 2)]),
             ),
-          ),
-          // bottom: caption, then the reply box
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: media.viewInsets.bottom > 0
-                ? media.viewInsets.bottom
-                : media.padding.bottom,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              if (caption.isNotEmpty)
-                IgnorePointer(
-                  child: Container(
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  _bars(),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    const SizedBox(width: 6),
+                    GestureDetector(onTap: _openProfile, child: _avatar()),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Row(children: [
+                        Flexible(
+                          child: GestureDetector(
+                            onTap: _openProfile,
+                            child: Text(widget.name,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(_ago(item['created_at']?.toString()),
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 12)),
+                      ]),
+                    ),
+                    if (widget.mine)
+                      IconButton(
+                        onPressed: _delete,
+                        icon: const Icon(Icons.delete_outline,
+                            color: Colors.white),
+                      ),
+                    IconButton(
+                      onPressed: _close,
+                      icon: const Icon(Icons.close, color: Colors.white),
+                    ),
+                  ]),
+                ]),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: media.viewInsets.bottom > 0
+                  ? media.viewInsets.bottom
+                  : media.padding.bottom,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (caption.isNotEmpty)
+                  Container(
                     width: double.infinity,
                     color: Colors.black45,
                     padding: const EdgeInsets.symmetric(
                         horizontal: 20, vertical: 12),
-                    child: Text(caption,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            color: Colors.white, fontSize: 16, height: 1.35)),
+                    child: VRichText(
+                      text: caption,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: Colors.white, fontSize: 16, height: 1.35),
+                    ),
                   ),
-                ),
-              if (!widget.mine) _replyBar(),
-            ]),
-          ),
-        ]),
+                if (!widget.mine) _replyBar(),
+              ]),
+            ),
+          ]),
+        ),
       ),
     );
   }
