@@ -131,11 +131,32 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk V-0.1.0-10.apk
-          gh release delete v0.1.0-10 --yes || true
-          gh release create v0.1.0-10 V-0.1.0-10.apk \
-            --title "V 0.1.0+10 APK" \
-            --notes "Direct Gradle APK from Shorebird 0.1.0+10"
+          set -euxo pipefail
+          VERSION=$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*//' | tr -d '\r')
+          NAME="${VERSION%%+*}"
+          BUILD="${VERSION##*+}"
+          TAG="v${NAME}-${BUILD}"
+          APK="V-${NAME}-${BUILD}.apk"
+          ls -la build/app/outputs/flutter-apk/
+          cp build/app/outputs/flutter-apk/app-release.apk "$APK"
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" "$APK" \
+            --target "$GITHUB_SHA" \
+            --title "V ${NAME}+${BUILD} APK" \
+            --notes "Direct Gradle APK from Shorebird ${NAME}+${BUILD}" \
+            --latest
+          gh release view "$TAG" --json tagName,isDraft,url,assets
+          echo "APK page: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep a copy as a build artifact (1 day)
+        if: ${{ inputs.action == 'release' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: v-apk-${{ github.run_number }}
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 1
+          compression-level: 0
 
       - name: Send patch
         if: ${{ inputs.action == 'patch' }}
