@@ -5,6 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -37,6 +41,18 @@ jobs:
 
       - run: flutter build web --release
 
+      # Free artifact storage before uploading a new one.
+      - name: Delete old artifacts
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --paginate "repos/${{ github.repository }}/actions/artifacts" \
+            --jq '.artifacts[] | select(.name | startswith("v-web-") or startswith("v-apk-")) | .id' \
+          | while read -r id; do
+              [ -n "$id" ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
+            done
+
       # Each build gets its own name (v-web-5, v-web-6, ...) so an old
       # download can never be mistaken for a new one.
       # compression-level 0 stores files uncompressed, which avoids the
@@ -46,6 +62,7 @@ jobs:
           name: v-web-${{ github.run_number }}
           path: build/web
           compression-level: 0
+          retention-days: 1
 
   # Android app (APK). It only runs when you ask for it, to save free
   # build minutes:
@@ -152,8 +169,20 @@ jobs:
 
       - run: flutter build apk --release
 
+      - name: Delete old artifacts (before APK upload)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --paginate "repos/${{ github.repository }}/actions/artifacts" \
+            --jq '.artifacts[] | select(.name | startswith("v-web-") or startswith("v-apk-")) | .id' \
+          | while read -r id; do
+              [ -n "$id" ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
+            done
+
       - uses: actions/upload-artifact@v4
         with:
           name: v-apk-${{ github.run_number }}
           path: build/app/outputs/flutter-apk/app-release.apk
           compression-level: 0
+          retention-days: 1
