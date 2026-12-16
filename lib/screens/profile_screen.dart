@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../v_block.dart';
 import '../v_links.dart';
+import 'chat_screen.dart';
 import 'home_widgets.dart';
 import 'photo_viewer_screen.dart';
 import 'profile_gate.dart';
@@ -59,11 +61,20 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
   Map<String, dynamic>? _conn;
   bool _connBusy = false;
   bool _msgBusy = false;
+  bool _blocked = false;
 
   @override
   void initState() {
     super.initState();
     _loadConn();
+    vEnsureDeviceId();
+    _loadBlock();
+  }
+
+  Future<void> _loadBlock() async {
+    if (_mine) return;
+    final b = await vIsBlocked(_uid);
+    if (mounted) setState(() => _blocked = b);
   }
 
   Future<void> _loadConn() async {
@@ -95,7 +106,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
   }
 
   Future<void> _connTap() async {
-    if (_connBusy) return;
+    if (_connBusy || _blocked) return;
     _connBusy = true;
     try {
       final c = _conn;
@@ -148,7 +159,27 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
   }
 
   Future<void> _message(Map<String, dynamic> p) async {
-    _toast('Messaging is coming soon');
+    if (_msgBusy || _blocked) return;
+    setState(() => _msgBusy = true);
+    try {
+      final cid = await _sb.rpc('start_chat', params: {'other': _uid});
+      if (!mounted) return;
+      final name = visibleText(p['display_name']).isNotEmpty
+          ? visibleText(p['display_name'])
+          : (p['username']?.toString() ?? 'V user');
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          conversationId: cid.toString(),
+          otherId: _uid,
+          name: name,
+          avatarUrl: p['avatar_url']?.toString(),
+        ),
+      ));
+    } catch (_) {
+      _toast('Could not open chat.');
+    } finally {
+      if (mounted) setState(() => _msgBusy = false);
+    }
   }
 
   Future<Map<String, dynamic>?> _loadProfile() async {
@@ -168,6 +199,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
       _reposts = loadReposts(_uid);
     });
     _loadConn();
+    _loadBlock();
     try {
       await _posts;
     } catch (_) {}
@@ -223,7 +255,16 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
           ]
         : [
             _MenuItem(_connLabel, _connIcon, _connTap),
-            _MenuItem('Block', Icons.block, () => soon('Block')),
+            _MenuItem(
+              _blocked ? 'Unblock' : 'Block',
+              _blocked ? Icons.lock_open_rounded : Icons.block,
+              () async {
+                await vToggleBlock(context, _uid, onChanged: () {
+                  _loadBlock();
+                  _loadConn();
+                });
+              },
+            ),
             _MenuItem('Report', Icons.flag_outlined, () => soon('Report')),
             _MenuItem(
               'Share profile',
@@ -455,10 +496,24 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
                     PUidLine(
                         game: uidGame, uid: uid, onCopy: () => _copyUid(uid)),
                   if (hasUid && !_mine) const SizedBox(height: 8),
-                  if (!_mine)
+                  if (!_mine && !_blocked)
                     PMessageButton(
                       busy: _msgBusy,
                       onTap: () => _message(p),
+                    ),
+                  if (!_mine && _blocked)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1C1C1E),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFF333333)),
+                      ),
+                      child: const Text(
+                        'Blocked',
+                        style: TextStyle(color: _grey, fontSize: 13),
+                      ),
                     ),
                 ],
               ),
@@ -555,6 +610,17 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
   }
 
   Widget _body(Future<List<Map<String, dynamic>>> list, String empty) {
+    if (_blocked) {
+      return const Padding(
+        padding: EdgeInsets.all(40),
+        child: Center(
+          child: Text(
+            'You blocked this user.',
+            style: TextStyle(color: _grey),
+          ),
+        ),
+      );
+    }
     return FutureBuilder<List<Map<String, dynamic>>>(
       future: list,
       builder: (context, snap) {

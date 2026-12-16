@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../v_block.dart';
 import '../v_links.dart';
 import '../widgets/v_bubble.dart';
 import '../widgets/v_voice.dart';
@@ -84,6 +85,7 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _editingId;
   String? _lastRead;
   bool _recording = false;
+  bool _blocked = false;
 
   String get _me => _sb.auth.currentUser!.id;
 
@@ -92,6 +94,7 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _load();
     _loadLocal();
+    _loadBlock();
     _reactSub = _sb
         .from('message_reactions')
         .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
@@ -100,6 +103,11 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) setState(() => _reactions = rows);
     }, onError: (_) {});
     _listen();
+  }
+
+  Future<void> _loadBlock() async {
+    final b = await vIsBlocked(widget.otherId);
+    if (mounted) setState(() => _blocked = b);
   }
 
   @override
@@ -243,6 +251,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _send() async {
+    if (_blocked) {
+      _toast('Unblock this user to send messages.');
+      return;
+    }
     final text = _input.text.trim();
     if (text.isEmpty || _sending) return;
 
@@ -277,6 +289,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _sendVoice(String path, int ms) async {
+    if (_blocked) {
+      if (mounted) setState(() => _recording = false);
+      return;
+    }
     try {
       final url = await vUploadVoice(path);
       await _sb.from('messages').insert({
@@ -460,12 +476,19 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
           _menuTile(
-            title: 'Block user',
-            icon: Icons.block_outlined,
+            title: _blocked ? 'Unblock user' : 'Block user',
+            icon: _blocked ? Icons.lock_open_rounded : Icons.block_outlined,
             color: const Color(0xFFE0E0E0),
-            onTap: () {
+            onTap: () async {
               Navigator.pop(sheet);
-              _notConnected('Blocking');
+              final nowBlocked =
+                  await vToggleBlock(context, widget.otherId, onChanged: () {
+                _loadBlock();
+              });
+              if (nowBlocked && mounted) {
+                // stay in chat but composer will be locked
+                setState(() => _blocked = true);
+              }
             },
           ),
           const SizedBox(height: 8),
@@ -750,136 +773,154 @@ class _ChatScreenState extends State<ChatScreen> {
     return SafeArea(
       top: false,
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (_replyTo != null)
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.reply, color: _grey),
-            title: Text((_replyTo!['body'] ?? '').toString(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white70)),
-            trailing: IconButton(
-              icon: const Icon(Icons.close, color: _grey),
-              onPressed: () => setState(() => _replyTo = null),
-            ),
-          ),
-        if (_editingId != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 8, 0),
-            child: Row(children: [
-              const Icon(Icons.edit_outlined, size: 15, color: _grey),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Editing message',
-                  style: TextStyle(color: _grey, fontSize: 13),
-                ),
-              ),
-              IconButton(
-                onPressed: () => setState(() {
-                  _editingId = null;
-                  _input.clear();
-                }),
-                icon: const Icon(Icons.close, size: 18, color: _grey),
-              ),
-            ]),
-          ),
-        if (_recording)
-          VRecordBar(
-            onCancel: () {
-              if (mounted) setState(() => _recording = false);
-            },
-            onSend: _sendVoice,
-          )
-        else
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 6, 12, 10),
+        if (_blocked)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 8, 16, 10),
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                if (_editingId == null)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 5, bottom: 2),
-                    child: IconButton(
-                      onPressed: _showPlusMenu,
-                      tooltip: 'Add attachment',
-                      icon: const Icon(
-                        Icons.add,
-                        color: Colors.white,
-                        size: 27,
-                      ),
-                    ),
-                  ),
+                Icon(Icons.block, color: _grey, size: 18),
+                SizedBox(width: 8),
                 Expanded(
-                  child: TextField(
-                    controller: _input,
-                    onChanged: (_) => setState(() {}),
-                    minLines: 1,
-                    maxLines: 5,
-                    cursorColor: Colors.white,
-                    inputFormatters: [
-                      LengthLimitingTextInputFormatter(4000),
-                    ],
-                    style: const TextStyle(color: Colors.white, fontSize: 16),
-                    decoration: InputDecoration(
-                      hintText: 'Message',
-                      hintStyle: const TextStyle(color: _grey),
-                      suffixIcon: has
-                          ? null
-                          : IconButton(
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                  minWidth: 44, minHeight: 40),
-                              onPressed: () {
-                                FocusScope.of(context).unfocus();
-                                setState(() => _recording = true);
-                              },
-                              icon: const Icon(Icons.mic_none_rounded,
-                                  color: Colors.white70, size: 23),
-                            ),
-                      filled: true,
-                      fillColor: const Color(0xFF16161A),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 11,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(24),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                GestureDetector(
-                  onTap: has && !_sending ? _send : null,
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: has ? Colors.white : const Color(0xFF2A2A2E),
-                    ),
-                    child: _sending
-                        ? const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.black,
-                            ),
-                          )
-                        : Icon(
-                            _editingId != null
-                                ? Icons.check
-                                : Icons.arrow_upward,
-                            color: has ? Colors.black : Colors.white,
-                          ),
+                  child: Text(
+                    'You blocked this user. Unblock from menu to message.',
+                    style: TextStyle(color: _grey, fontSize: 13),
                   ),
                 ),
               ],
             ),
-          ),
+          )
+        else ...[
+          if (_replyTo != null)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.reply, color: _grey),
+              title: Text((_replyTo!['body'] ?? '').toString(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white70)),
+              trailing: IconButton(
+                icon: const Icon(Icons.close, color: _grey),
+                onPressed: () => setState(() => _replyTo = null),
+              ),
+            ),
+          if (_editingId != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 8, 0),
+              child: Row(children: [
+                const Icon(Icons.edit_outlined, size: 15, color: _grey),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Editing message',
+                    style: TextStyle(color: _grey, fontSize: 13),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => setState(() {
+                    _editingId = null;
+                    _input.clear();
+                  }),
+                  icon: const Icon(Icons.close, size: 18, color: _grey),
+                ),
+              ]),
+            ),
+          if (_recording)
+            VRecordBar(
+              onCancel: () {
+                if (mounted) setState(() => _recording = false);
+              },
+              onSend: _sendVoice,
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 6, 12, 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (_editingId == null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 5, bottom: 2),
+                      child: IconButton(
+                        onPressed: _showPlusMenu,
+                        tooltip: 'Add attachment',
+                        icon: const Icon(
+                          Icons.add,
+                          color: Colors.white,
+                          size: 27,
+                        ),
+                      ),
+                    ),
+                  Expanded(
+                    child: TextField(
+                      controller: _input,
+                      onChanged: (_) => setState(() {}),
+                      minLines: 1,
+                      maxLines: 5,
+                      cursorColor: Colors.white,
+                      inputFormatters: [
+                        LengthLimitingTextInputFormatter(4000),
+                      ],
+                      style: const TextStyle(color: Colors.white, fontSize: 16),
+                      decoration: InputDecoration(
+                        hintText: 'Message',
+                        hintStyle: const TextStyle(color: _grey),
+                        suffixIcon: has
+                            ? null
+                            : IconButton(
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                    minWidth: 44, minHeight: 40),
+                                onPressed: () {
+                                  FocusScope.of(context).unfocus();
+                                  setState(() => _recording = true);
+                                },
+                                icon: const Icon(Icons.mic_none_rounded,
+                                    color: Colors.white70, size: 23),
+                              ),
+                        filled: true,
+                        fillColor: const Color(0xFF16161A),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 11,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(24),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    onTap: has && !_sending ? _send : null,
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: has ? Colors.white : const Color(0xFF2A2A2E),
+                      ),
+                      child: _sending
+                          ? const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.black,
+                              ),
+                            )
+                          : Icon(
+                              _editingId != null
+                                  ? Icons.check
+                                  : Icons.arrow_upward,
+                              color: has ? Colors.black : Colors.white,
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ]),
     );
   }
