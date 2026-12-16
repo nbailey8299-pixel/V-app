@@ -10,8 +10,7 @@ on:
           - setup
           - release
           - patch
-          - getapk
-        default: release # Changed default to 'release' for convenience
+        default: release
 
 permissions:
   contents: write
@@ -125,29 +124,19 @@ jobs:
 
       - name: Release APK
         if: ${{ inputs.action == 'release' }}
-        # Added --artifact apk to build a standalone APK
         run: shorebird release android --artifact apk --target-platform android-arm64 -- --no-tree-shake-icons
+
+      - name: Publish direct APK to GitHub Releases
+        if: ${{ inputs.action == 'release' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk V-0.1.0-10.apk
+          gh release delete v0.1.0-10 --yes || true
+          gh release create v0.1.0-10 V-0.1.0-10.apk \
+            --title "V 0.1.0+10 APK" \
+            --notes "Direct Gradle APK from Shorebird 0.1.0+10"
 
       - name: Send patch
         if: ${{ inputs.action == 'patch' }}
         run: shorebird patch android --release-version latest --track=stable -- --no-tree-shake-icons
-
-      - name: Download Shorebird APK 0.1.0+8
-        if: ${{ inputs.action == 'getapk' }}
-        run: |
-          mkdir -p out_apk
-          shorebird releases get-apks --release-version=0.1.0+8 --out=out_apk
-          APK=$(find out_apk -name "*.apk" | head -1)
-          echo "Found APK: $APK"
-          cp "$APK" out_apk/V-0.1.0-8.apk
-          ls -lh out_apk
-
-      - name: Publish APK to GitHub Releases
-        if: ${{ inputs.action == 'getapk' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release delete v0.1.0-8 --yes || true
-          gh release create v0.1.0-8 out_apk/V-0.1.0-8.apk \
-            --title "V 0.1.0+8 APK" \
-            --notes "Shorebird APK for v0.1.0+8 (supports OTA patches)"
