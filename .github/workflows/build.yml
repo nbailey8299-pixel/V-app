@@ -7,41 +7,16 @@ on:
 
 permissions:
   contents: read
-  actions: write
+  actions: write   # needed to delete old artifacts
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # ... rest of your build steps ...
 
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      # Platform folders are generated in the cloud, so the repo stays small.
-      - name: Generate web platform files
-        run: flutter create . --platforms=web --project-name v_app
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      # Sets the app name to "V", the black theme and the V icons.
-      # The script is found wherever it sits in the repo.
-      - name: Brand web files (name and icons)
-        run: |
-          pip install pillow
-          script=$(find . -name brand_web.py -not -path "./build/*" | head -1)
-          echo "Using script: $script"
-          python "$script"
-
-      - run: flutter pub get
-
-      - run: flutter build web --release
-
-      # Free artifact storage before uploading a new one.
+      # Delete old artifacts with correct permissions
       - name: Delete old artifacts
         continue-on-error: true
         env:
@@ -53,136 +28,9 @@ jobs:
               [ -n "$id" ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
             done
 
-      # Each build gets its own name (v-web-5, v-web-6, ...) so an old
-      # download can never be mistaken for a new one.
-      # compression-level 0 stores files uncompressed, which avoids the
-      # "invalid compressed data" errors when unzipping in Termux.
       - uses: actions/upload-artifact@v4
         with:
           name: v-web-${{ github.run_number }}
           path: build/web
-          compression-level: 0
-          retention-days: 1
-
-  # Android app (APK). It only runs when you ask for it, to save free
-  # build minutes:
-  #   - put [apk] anywhere in your commit message, or
-  #   - open Actions > Build web > Run workflow.
-  # If this job fails, the web build above is not affected.
-  android:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[apk]')
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      # The app id (com.vsocial.v_app) is permanent once people install V.
-      - name: Generate platform files
-        run: flutter create . --platforms=web,android --org com.vsocial --project-name v_app
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Brand files (icons)
-        run: |
-          pip install pillow
-          script=$(find . -name brand_web.py -not -path "./build/*" | head -1)
-          echo "Using script: $script"
-          python "$script"
-
-      # Internet permission (release builds leave it out), app name "V",
-      # and the V icon for the phone's home screen.
-      - name: Android manifest and icons
-        run: |
-          python - <<'PY'
-          import os, re
-          from PIL import Image
-
-          p = 'android/app/src/main/AndroidManifest.xml'
-          s = open(p).read()
-          if 'android.permission.INTERNET' not in s:
-              s = s.replace('<application', '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
-          # Microphone, for voice messages
-          if 'android.permission.RECORD_AUDIO' not in s:
-              s = s.replace('<application', '<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application', 1)
-          s = re.sub(r'android:label="[^"]*"', 'android:label="V"', s, count=1)
-          open(p, 'w').write(s)
-          print('manifest updated')
-
-          # The voice recorder needs Android 6 (API 23) or newer.
-          for g in ('android/app/build.gradle.kts', 'android/app/build.gradle'):
-              if os.path.exists(g):
-                  t = open(g).read()
-                  t2 = re.sub(r'minSdk(Version)?(\s*=\s*|\s+)flutter\.minSdkVersion', lambda m: 'minSdk' + (m.group(1) or '') + m.group(2) + '24', t)
-                  if t2 != t:
-                      open(g, 'w').write(t2)
-                      print('minSdk set to 24 in', g)
-
-          src = 'web/icons/Icon-512.png'
-          if os.path.exists(src):
-              img = Image.open(src).convert('RGBA')
-              for d, sz in {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}.items():
-                  out = 'android/app/src/main/res/mipmap-%s/ic_launcher.png' % d
-                  os.makedirs(os.path.dirname(out), exist_ok=True)
-                  img.resize((sz, sz), Image.LANCZOS).save(out)
-              print('icons written')
-          else:
-              print('no source icon found, keeping the default one')
-          PY
-          rm -rf android/app/src/main/res/mipmap-anydpi-v26
-
-      # The release lint check crashed on the first build (inside Android's
-      # own tools, not in V's code). Turning it off is the usual fix, and
-      # it makes the build faster.
-      - name: Turn off the release lint check
-        run: |
-          python - <<'PY'
-          import os, re
-          for path, block in (
-              ('android/app/build.gradle.kts', '    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n'),
-              ('android/app/build.gradle', '    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n'),
-          ):
-              if os.path.exists(path):
-                  s = open(path).read()
-                  if 'checkReleaseBuilds' not in s:
-                      s = re.sub(r'(^android \{\n)', lambda m: m.group(1) + block, s, count=1, flags=re.M)
-                      open(path, 'w').write(s)
-                  print('lint patch applied to', path)
-                  print(s[s.index('android {'):][:400])
-                  break
-          else:
-              print('no android gradle file found')
-          PY
-
-      - run: flutter pub get
-
-      - run: flutter build apk --release
-
-      - name: Delete old artifacts (before APK upload)
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh api --paginate "repos/${{ github.repository }}/actions/artifacts" \
-            --jq '.artifacts[] | select(.name | startswith("v-web-") or startswith("v-apk-")) | .id' \
-          | while read -r id; do
-              [ -n "$id" ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
-            done
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: v-apk-${{ github.run_number }}
-          path: build/app/outputs/flutter-apk/app-release.apk
           compression-level: 0
           retention-days: 1
