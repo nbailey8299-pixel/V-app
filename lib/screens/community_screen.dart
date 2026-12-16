@@ -15,8 +15,6 @@ import 'home_widgets.dart' show VAvatar;
 const _grey = Color(0xFF8A8A8A);
 const _emojis = ['❤️', '🔥', '😂', '👍', '🎮'];
 
-/// The community room. Only admins can post. Members can react and reply
-/// to one message at a time.
 class CommunityScreen extends StatefulWidget {
   const CommunityScreen({super.key, required this.communityId});
 
@@ -78,8 +76,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
         duration: const Duration(seconds: 2),
       ));
   }
-
-  // ---------------------------------------------------------------- data
 
   Future<void> _boot() async {
     try {
@@ -217,8 +213,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
         '${t.minute.toString().padLeft(2, '0')}';
   }
 
-  // ------------------------------------------------------------- actions
-
   Future<void> _send() async {
     final text = _ctrl.text.trim();
     if (text.isEmpty) return;
@@ -278,7 +272,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
         r['user_id'].toString() == _me &&
         r['emoji'] == emoji);
     try {
-      // one reaction per person
       await _sb
           .from('community_reactions')
           .delete()
@@ -503,12 +496,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
     _reloadCommunity();
   }
 
-  // ------------------------------------------------------------- pieces
-
-  List<TextSpan> _spans(String t) {
+  List<TextSpan> _spans(String raw) {
+    final t = vClean(raw);
     final out = <TextSpan>[];
     final pattern = RegExp(
-        r'(@everyone|v://(?:post|profile|community|group|status)/[A-Za-z0-9_\-]+)');
+        r'(@everyone|(?:v://|https?://[^/\s]+/)(?:post|profile|community|group|status)/[A-Za-z0-9_\-]+)');
     var i = 0;
     for (final m in pattern.allMatches(t)) {
       if (m.start > i) out.add(TextSpan(text: t.substring(i, m.start)));
@@ -1009,9 +1001,12 @@ class _CommunityScreenState extends State<CommunityScreen> {
               ),
         actions: [
           IconButton(
-            tooltip: 'Copy community link',
-            onPressed: () =>
-                vCopyLink(context, vCommunityLink(widget.communityId)),
+            tooltip: 'Share community link',
+            onPressed: () => vShareLink(
+              context,
+              vCommunityLink(widget.communityId),
+              subject: 'Join this community on V',
+            ),
             icon: const Icon(Icons.link, color: Colors.white),
           ),
           IconButton(

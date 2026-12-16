@@ -14,13 +14,6 @@ typedef TileWrap = Widget Function(int index, Widget tile);
 
 const _red = Color(0xFFFF3B4F);
 
-/// The photos of a post plus the row under them:
-/// heart, comment bubble and share (no numbers on the icons).
-/// The like and comment numbers sit inside the picture, bottom left.
-/// Text-only posts show the numbers as a line above the icons.
-/// - tap a photo: it opens full screen
-/// - double tap a photo: likes the post, and a heart pops up right where
-///   you tapped, tilted a little
 class PostEngagement extends StatefulWidget {
   const PostEngagement({
     super.key,
@@ -35,16 +28,10 @@ class PostEngagement extends StatefulWidget {
 
   final String postId;
   final List<String> urls;
-
-  /// Builds the photo layout. Call `wrap(index, tile)` around every photo tile.
   final Widget Function(TileWrap wrap) mediaBuilder;
-
-  /// Filled in by the feed. When missing, this widget loads them itself.
   final bool? initialLiked;
   final int? initialLikes;
   final int? initialComments;
-
-  /// Shown inside the picture, above the like and comment numbers.
   final Widget? overlayHeader;
 
   @override
@@ -166,7 +153,6 @@ class _PostEngagementState extends State<PostEngagement> {
       }
     } on PostgrestException catch (e) {
       if (e.code == '23505') {
-        // Already liked before: just sync the real numbers.
         _loadCounts();
       } else if (mounted) {
         setState(() {
@@ -188,7 +174,6 @@ class _PostEngagementState extends State<PostEngagement> {
     }
   }
 
-  /// Double tap: like the post and pop a heart where the finger landed.
   void _doubleTap() {
     _setLiked(true);
 
@@ -200,7 +185,6 @@ class _PostEngagementState extends State<PostEngagement> {
         ? box.size.center(Offset.zero)
         : box.globalToLocal(global);
 
-    // A small random tilt, to the left or to the right.
     final tilt = (_rng.nextDouble() - 0.5) * 0.6;
 
     setState(() => _bursts.add(_Burst(_burstId++, pos, tilt)));
@@ -245,8 +229,12 @@ class _PostEngagementState extends State<PostEngagement> {
           _shareTile(
             sheet,
             Icons.link,
-            'Copy link',
-            () => vCopyLink(context, vPostLink(widget.postId)),
+            'Share link',
+            () => vShareLink(
+              context,
+              vPostLink(widget.postId),
+              subject: 'Check this post on V',
+            ),
           ),
         ]),
       ),
@@ -382,7 +370,6 @@ class _PostEngagementState extends State<PostEngagement> {
     return '$n';
   }
 
-  /// An icon button with no number next to it.
   Widget _action(Widget icon, VoidCallback onTap) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -397,7 +384,6 @@ class _PostEngagementState extends State<PostEngagement> {
     );
   }
 
-  /// "3.2K Likes • 412 Comments", shown inside the picture, bottom left.
   Widget _countsOverlay() {
     final likes = '${_fmt(_likes)} ${_likes == 1 ? 'Like' : 'Likes'}';
     final comments =
@@ -495,10 +481,8 @@ class _PostEngagementState extends State<PostEngagement> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
         child: Row(children: [
           _action(_heart(), () => _setLiked(!_liked)),
-          // Like and Comment sit close together.
           const SizedBox(width: 0),
           _action(
-            // smaller than the heart's box so it matches it
             const VBubbleIcon(size: 24),
             _openComments,
           ),
@@ -524,7 +508,6 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 }
 
-/// One heart that pops up, floats a little and fades away.
 class _HeartBurst extends StatefulWidget {
   const _HeartBurst({required this.tilt, required this.onDone});
 
@@ -599,11 +582,9 @@ class _HeartBurstState extends State<_HeartBurst>
   }
 }
 
-/// The post id inside a shared-post message, or null for a normal message.
 String? sharedPostId(String body) =>
     RegExp(r'^Shared a post\nvpost:(\S+)$').firstMatch(body)?.group(1);
 
-/// A shared post, shown inside a chat bubble.
 class SharedPost extends StatefulWidget {
   const SharedPost({super.key, required this.postId, required this.color});
 
@@ -642,10 +623,7 @@ class _SharedPostState extends State<SharedPost> {
           final urls = List<String>.from(p['image_urls'] ?? const []);
           final body = (p['body'] ?? '').toString();
           return GestureDetector(
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) =>
-                  ProfileScreen(userId: p['author_id'].toString()),
-            )),
+            onTap: () => openVLink(context, vPostLink(widget.postId)),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${a?['display_name'] ?? a?['username'] ?? 'V user'}',

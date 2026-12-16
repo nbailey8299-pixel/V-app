@@ -22,10 +22,6 @@ class _MenuItem {
   final VoidCallback onTap;
 }
 
-/// The profile screen the whole app opens. It checks the account type:
-/// Official accounts get their own profile screen, everyone else gets the
-/// normal one below. Pass a userId to show someone else, or leave it empty
-/// for your own profile.
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, this.userId});
 
@@ -38,7 +34,6 @@ class ProfileScreen extends StatelessWidget {
       );
 }
 
-/// The normal (non-Official) profile.
 class NormalProfileScreen extends StatefulWidget {
   const NormalProfileScreen({super.key, this.userId});
 
@@ -57,7 +52,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
   late Future<bool> _hasStatus = loadHasStatus(_uid);
   late Future<List<Map<String, dynamic>>> _reposts = loadReposts(_uid);
 
-  int _tab = 0; // 0 = posts, 1 = reposts
+  int _tab = 0;
 
   String get _me => _sb.auth.currentUser!.id;
 
@@ -152,7 +147,6 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     }
   }
 
-  // Needs the "open or create a conversation" code from comms_screen.dart.
   Future<void> _message(Map<String, dynamic> p) async {
     _toast('Messaging is coming soon');
   }
@@ -212,7 +206,11 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
             _MenuItem(
               'Share profile',
               Icons.share_outlined,
-              () => vCopyLink(context, vProfileLink(_uid)),
+              () => vShareLink(
+                context,
+                vProfileLink(_uid),
+                subject: 'Check this V profile',
+              ),
             ),
             _MenuItem('About', Icons.info_outline, () => soon('About')),
             _MenuItem('Subscription', Icons.workspace_premium_outlined,
@@ -230,7 +228,11 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
             _MenuItem(
               'Share profile',
               Icons.share_outlined,
-              () => vCopyLink(context, vProfileLink(_uid)),
+              () => vShareLink(
+                context,
+                vProfileLink(_uid),
+                subject: 'Check this V profile',
+              ),
             ),
           ];
     await showModalBottomSheet<void>(
@@ -255,7 +257,6 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     );
   }
 
-  /// Tap once: small preview. Tap the preview: full screen.
   Future<void> _previewAvatar(String url) async {
     if (url.isEmpty) return;
     final open = await showDialog<bool>(
@@ -377,7 +378,6 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
       for (final l in (p['links'] as List? ?? const [])) l.toString(),
     ].where((l) => linkUri(l) != null).take(3).toList();
     final top = MediaQuery.of(context).padding.top;
-    // Banner height: change this one number to make the banner taller/shorter.
     final bannerH = top + 140;
     final hasUid = uid.isNotEmpty && uidGame.isNotEmpty;
 
@@ -400,7 +400,6 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
                   fit: BoxFit.cover,
                   errorBuilder: (c, e, s) => const ColoredBox(color: _dark),
                 ),
-              // fades the banner into the black background
               const DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
@@ -555,7 +554,6 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     );
   }
 
-  /// Photo posts carry the name inside the picture.
   Widget _body(Future<List<Map<String, dynamic>>> list, String empty) {
     return FutureBuilder<List<Map<String, dynamic>>>(
       future: list,
@@ -570,7 +568,6 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
           );
         }
         if (snap.hasError) {
-          // The error text is temporary, for debugging.
           return Padding(
             padding: const EdgeInsets.all(32),
             child: Center(

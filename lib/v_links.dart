@@ -1,12 +1,18 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'screens/community_screen.dart';
 import 'screens/post_view_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/status_viewer_screen.dart';
+
+/// Removes zero-width / invisible characters that break link parsing.
+String vClean(String s) => s
+    .replaceAll(RegExp(r'[\u200B-\u200D\uFEFF\u00A0\u202A-\u202E]'), '')
+    .trim();
 
 enum VLinkKind { post, profile, community, group, status }
 
@@ -32,17 +38,17 @@ class VLink {
   }
 
   static final _exact = RegExp(
-    r'^(?:v://|https?://[^/]+/)(post|profile|community|group|status)/([A-Za-z0-9_\-]+)$',
+    r'^(?:v://|https?://[^/\s]+/)(post|profile|community|group|status)/([A-Za-z0-9_\-]+)/?$',
     caseSensitive: false,
   );
 
   static final _inText = RegExp(
-    r'v://(?:post|profile|community|group|status)/[A-Za-z0-9_\-]+',
+    r'(?:v://|https?://[^/\s]+/)(?:post|profile|community|group|status)/[A-Za-z0-9_\-]+',
     caseSensitive: false,
   );
 
   static VLink? parse(String raw) {
-    final s = raw.trim();
+    final s = vClean(raw);
     if (s.isEmpty) return null;
     final m = _exact.firstMatch(s);
     if (m == null) return null;
@@ -58,7 +64,8 @@ class VLink {
   }
 
   static VLink? fromText(String text) {
-    final m = _inText.firstMatch(text);
+    final clean = vClean(text);
+    final m = _inText.firstMatch(clean);
     return m == null ? null : parse(m.group(0)!);
   }
 }
@@ -83,6 +90,25 @@ void vLinkToast(BuildContext context, String msg) {
 Future<void> vCopyLink(BuildContext context, String link) async {
   await Clipboard.setData(ClipboardData(text: link));
   if (context.mounted) vLinkToast(context, 'Link copied');
+}
+
+Future<void> vShareLink(BuildContext context, String link,
+    {String? subject}) async {
+  try {
+    final box = context.findRenderObject() as RenderBox?;
+    await SharePlus.instance.share(
+      ShareParams(
+        text: link,
+        subject: subject,
+        sharePositionOrigin: box == null
+            ? null
+            : box.localToGlobal(Offset.zero) & box.size,
+      ),
+    );
+  } catch (_) {
+    await Clipboard.setData(ClipboardData(text: link));
+    if (context.mounted) vLinkToast(context, 'Link copied');
+  }
 }
 
 /// Opens any v:// link inside the app.

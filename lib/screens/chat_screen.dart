@@ -434,7 +434,6 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  // The plus menu: Photos, Camera and Files.
   Future<void> _showPlusMenu() async {
     await vShowAttachMenu(context, (what) => _notConnected(what));
   }
@@ -632,7 +631,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final Color fg = deleted ? _grey : Colors.white;
 
     final rawBody = (m['body'] ?? '').toString();
-    final wholeLink = !deleted ? VLink.parse(rawBody) : null;
+    final wholeLink = !deleted ? VLink.parse(vClean(rawBody)) : null;
 
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
