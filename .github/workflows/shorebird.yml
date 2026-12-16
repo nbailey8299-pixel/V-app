@@ -1,7 +1,10 @@
 name: Shorebird Release Android
 
 on:
-  workflow_dispatch: # lets you run it manually from the Actions tab
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   release:
@@ -9,23 +12,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Generate platform files
+      # Installs the Shorebird CLI and adds it to PATH
+      - uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+
+      - name: Generate Android platform files
         run: flutter create . --platforms=android --org com.vsocial --project-name v_app
 
-      - name: Shorebird Release
-        uses: shorebirdtech/shorebird-release@v1
-        with:
-          platform: android
-          working-directory: .
+      - name: Brand files (icons)
+        run: |
+          pip install pillow
+          script=$(find . -name brand_web.py -not -path "./build/*" | head -1)
+          python "$script"
+
+      - run: flutter pub get
+
+      - name: Shorebird release
         env:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: shorebird release android
