@@ -9,9 +9,9 @@ const _mentionColor = Color(0xFF4DA3FF);
 const _hashtagColor = Color(0xFF3DDC84);
 
 class VRichText extends StatefulWidget {
-  const VRichText(
-    this.text, {
+  const VRichText({
     super.key,
+    required this.text,
     this.style,
     this.maxLines,
     this.overflow = TextOverflow.ellipsis,
@@ -133,7 +133,6 @@ class _VRichTextState extends State<VRichText> {
   }
 }
 
-/// Collapses long text after [trimLines] with a "Read more" toggle.
 class VExpandableText extends StatefulWidget {
   const VExpandableText(
     this.text, {
@@ -174,13 +173,13 @@ class _VExpandableTextState extends State<VExpandableText> {
       builder: (context, constraints) {
         final over = _exceeds(widget.text, style, constraints.maxWidth);
         if (!over) {
-          return VRichText(widget.text, style: style);
+          return VRichText(text: widget.text, style: style);
         }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             VRichText(
-              widget.text,
+              text: widget.text,
               style: style,
               maxLines: _expanded ? null : widget.trimLines,
               overflow:
@@ -208,7 +207,6 @@ class _VExpandableTextState extends State<VExpandableText> {
   }
 }
 
-/// Kept as alias so any old code calling VExpandableRichText still compiles.
 class VExpandableRichText extends VExpandableText {
   const VExpandableRichText({
     super.key,
