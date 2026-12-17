@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 
@@ -9,6 +8,12 @@ import 'profile_screen.dart';
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 
+/// Full screen viewer for one person's live statuses.
+/// - tap the right side: next, tap the left side: back
+/// - press and hold: pause
+/// - swipe up: reply, swipe down: close keyboard
+/// - tap the picture or name: open their profile
+/// - your own statuses have a delete button, others have a reply box
 class StatusViewerScreen extends StatefulWidget {
   const StatusViewerScreen({
     super.key,
@@ -410,12 +415,15 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       backgroundColor: Colors.black,
       resizeToAvoidBottomInset: false,
       body: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onVerticalDragEnd: (details) {
+        behavior: HitTestBehavior.opaque,
+        onVerticalDragEnd: (d) {
           if (widget.mine) return;
-          if ((details.primaryVelocity ?? 0) < -250) {
-            HapticFeedback.lightImpact();
+          final v = d.primaryVelocity ?? 0;
+          if (v < -250) {
             _focus.requestFocus();
+            _hold(true);
+          } else if (v > 250) {
+            _focus.unfocus();
           }
         },
         child: SizedBox.expand(
@@ -481,7 +489,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
                     padding: const EdgeInsets.symmetric(
                         horizontal: 20, vertical: 12),
                     child: VRichText(
-                      text: caption,
+                      caption,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                           color: Colors.white, fontSize: 16, height: 1.35),
