@@ -7,8 +7,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../widgets/v_bubble.dart';
 import '../widgets/v_voice.dart';
 import 'community_info_screen.dart';
-import 'community_widgets.dart';
-import 'home_widgets.dart' show VAvatar, vToast;
+import 'community_widgets.dart' hide VerifiedBadge;
+import 'home_widgets.dart' show VAvatar;
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
