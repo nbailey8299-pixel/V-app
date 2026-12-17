@@ -36,15 +36,14 @@ class _XBadgePainter extends CustomPainter {
     final center = Offset(s / 2, s / 2);
     final outer = s / 2;
 
-    // Smooth 8-scallop seal like X / Instagram / Meta
-    final inner = outer * 0.875;
-    const lobes = 8;
-    const steps = 360;
+    // Smooth 10-scallop seal like X / community badge
+    final inner = outer * 0.86;
+    const lobes = 10;
+    const steps = 240;
 
     final seal = Path();
     for (int i = 0; i <= steps; i++) {
       final t = (i / steps) * 2 * math.pi;
-      // Smooth cosine wave = soft rounded bumps, no sharp zigzag
       final wave = 0.5 + 0.5 * math.cos(lobes * t);
       final r = inner + (outer - inner) * wave;
       final x = center.dx + r * math.cos(t);
@@ -63,16 +62,16 @@ class _XBadgePainter extends CustomPainter {
       ..isAntiAlias = true;
     canvas.drawPath(seal, fill);
 
-    // Bold X-style checkmark
+    // Black tick (matches community badge look)
     final check = Path()
-      ..moveTo(s * 0.30, s * 0.52)
-      ..lineTo(s * 0.43, s * 0.65)
+      ..moveTo(s * 0.29, s * 0.52)
+      ..lineTo(s * 0.43, s * 0.66)
       ..lineTo(s * 0.72, s * 0.34);
 
     final checkPaint = Paint()
-      ..color = Colors.white
+      ..color = Colors.black
       ..style = PaintingStyle.stroke
-      ..strokeWidth = s * 0.145
+      ..strokeWidth = s * 0.155
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
