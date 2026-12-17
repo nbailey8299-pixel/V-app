@@ -294,7 +294,7 @@ class _CommentsBodyState extends State<_CommentsBody> {
                 ]),
                 const SizedBox(height: 2),
                 VRichText(
-                  text: (c['body'] ?? '').toString(),
+                  (c['body'] ?? '').toString(),
                   style: const TextStyle(
                       color: Colors.white, fontSize: 15, height: 1.3),
                 ),
