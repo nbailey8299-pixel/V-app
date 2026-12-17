@@ -520,11 +520,11 @@ class _PostMedia extends StatelessWidget {
 
   static const double _ratio = 4 / 5;
 
+  // Only 3 good ratios — smallest 16/5 removed
   static const _heights = [
     4 / 5,
     4 / 3,
     16 / 9,
-    16 / 5,
   ];
 
   Widget _img(int i, double ratio) =>

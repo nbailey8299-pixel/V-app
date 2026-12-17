@@ -10,6 +10,7 @@ import '../widgets/v_bubble.dart';
 import '../widgets/v_voice.dart';
 import 'post_engagement.dart';
 import 'profile_screen.dart';
+import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
@@ -80,6 +81,7 @@ class _ChatScreenState extends State<ChatScreen> {
   StreamSubscription<List<Map<String, dynamic>>>? _sub;
 
   List<Map<String, dynamic>> _msgs = [];
+  Map<String, dynamic>? _otherProfile;
   bool _loading = true;
   bool _sending = false;
   String? _editingId;
@@ -87,14 +89,20 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _recording = false;
   bool _blocked = false;
 
+  Map<String, dynamic>? _receipt;
+  Timer? _tick;
+
   String get _me => _sb.auth.currentUser!.id;
 
   @override
   void initState() {
     super.initState();
+    _setActive(true);
     _load();
     _loadLocal();
     _loadBlock();
+    _loadReceipt();
+    _loadOtherProfile();
     _reactSub = _sb
         .from('message_reactions')
         .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
@@ -103,6 +111,46 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) setState(() => _reactions = rows);
     }, onError: (_) {});
     _listen();
+
+    _tick = Timer.periodic(const Duration(seconds: 5), (_) {
+      _loadReceipt();
+      _setActive(true);
+    });
+  }
+
+  Future<void> _loadOtherProfile() async {
+    try {
+      final p = await _sb
+          .from('profiles')
+          .select(
+              'display_name, username, avatar_url, is_verified, account_type, paid_verified_until')
+          .eq('id', widget.otherId)
+          .maybeSingle();
+      if (mounted && p != null) {
+        setState(() => _otherProfile = Map<String, dynamic>.from(p));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _setActive(bool active) async {
+    try {
+      await _sb.rpc('chat_set_active',
+          params: {'p_cid': widget.conversationId, 'p_active': active});
+    } catch (_) {}
+  }
+
+  Future<void> _loadReceipt() async {
+    try {
+      final r = await _sb
+          .rpc('chat_receipts', params: {'p_cid': widget.conversationId});
+      for (final x in (r as List)) {
+        final m = Map<String, dynamic>.from(x as Map);
+        if (m['user_id'].toString() != _me) {
+          if (mounted) setState(() => _receipt = m);
+          break;
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadBlock() async {
@@ -112,6 +160,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _tick?.cancel();
+    _setActive(false);
     _reactSub?.cancel();
     _sub?.cancel();
     _input.dispose();
@@ -140,14 +190,11 @@ class _ChatScreenState extends State<ChatScreen> {
           .eq('conversation_id', widget.conversationId)
           .order('created_at', ascending: false)
           .limit(200);
-
       if (!mounted) return;
-
       setState(() {
         _msgs = List<Map<String, dynamic>>.from(rows);
         _loading = false;
       });
-
       _markRead();
     } catch (_) {
       if (mounted) setState(() => _loading = false);
@@ -164,12 +211,10 @@ class _ChatScreenState extends State<ChatScreen> {
           .limit(200)
           .listen((rows) {
         if (!mounted) return;
-
         setState(() {
           _msgs = List<Map<String, dynamic>>.from(rows);
           _loading = false;
         });
-
         _markRead();
       }, onError: (_) {});
     } catch (_) {}
@@ -177,15 +222,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _markRead() async {
     if (_msgs.isEmpty) return;
-
     final latest = _msgs.first;
     if (latest['sender_id'] == _me) return;
-
     final id = latest['id'].toString();
     if (id == _lastRead) return;
-
     _lastRead = id;
-
     try {
       await _sb.rpc('mark_read', params: {'cid': widget.conversationId});
     } catch (_) {}
@@ -257,15 +298,11 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final text = _input.text.trim();
     if (text.isEmpty || _sending) return;
-
     setState(() => _sending = true);
-
     try {
       if (_editingId != null) {
-        await _sb.rpc('edit_message', params: {
-          'mid': _editingId,
-          'new_body': text,
-        });
+        await _sb.rpc('edit_message',
+            params: {'mid': _editingId, 'new_body': text});
         _editingId = null;
       } else {
         await _sb.from('messages').insert({
@@ -276,7 +313,6 @@ class _ChatScreenState extends State<ChatScreen> {
         });
         _replyTo = null;
       }
-
       _input.clear();
       await _load();
     } on PostgrestException catch (e) {
@@ -328,14 +364,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   bool _canEdit(Map<String, dynamic> m) {
     if (m['sender_id'] != _me || m['deleted_at'] != null) return false;
-
     final t = DateTime.parse(m['created_at'].toString());
     return DateTime.now().toUtc().difference(t.toUtc()).inMinutes < 15;
   }
 
   Future<void> _options(Map<String, dynamic> m) async {
     final deleted = m['deleted_at'] != null;
-
     if (deleted) return;
 
     final canEdit = _canEdit(m);
@@ -347,7 +381,7 @@ class _ChatScreenState extends State<ChatScreen> {
       isScrollControlled: true,
       builder: (sheet) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _sheetHandle(),
+          const SizedBox(height: 10),
           vEmojiRow(_favs, (e) {
             Navigator.pop(sheet);
             _toggleReact(m['id'].toString(), e);
@@ -376,10 +410,6 @@ class _ChatScreenState extends State<ChatScreen> {
             ListTile(
               leading: const Icon(Icons.edit_outlined, color: Colors.white),
               title: const Text('Edit', style: TextStyle(color: Colors.white)),
-              subtitle: const Text(
-                'Only in the first 15 minutes',
-                style: TextStyle(color: _grey, fontSize: 12),
-              ),
               onTap: () {
                 Navigator.of(sheet).pop();
                 setState(() {
@@ -403,10 +433,8 @@ class _ChatScreenState extends State<ChatScreen> {
           if (_canUnsend(m))
             ListTile(
               leading: const Icon(Icons.delete_outline, color: Colors.white),
-              title: const Text(
-                'Delete for everyone',
-                style: TextStyle(color: Colors.white),
-              ),
+              title: const Text('Delete for everyone',
+                  style: TextStyle(color: Colors.white)),
               onTap: () {
                 Navigator.of(sheet).pop();
                 _delete(m['id'].toString());
@@ -414,20 +442,6 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           const SizedBox(height: 8),
         ]),
-      ),
-    );
-  }
-
-  Widget _sheetHandle() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 10, bottom: 6),
-      child: Container(
-        width: 34,
-        height: 4,
-        decoration: BoxDecoration(
-          color: const Color(0xFF444444),
-          borderRadius: BorderRadius.circular(4),
-        ),
       ),
     );
   }
@@ -442,10 +456,7 @@ class _ChatScreenState extends State<ChatScreen> {
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20),
       leading: Icon(icon, color: color, size: 21),
-      title: Text(
-        title,
-        style: TextStyle(color: color, fontSize: 15),
-      ),
+      title: Text(title, style: TextStyle(color: color, fontSize: 15)),
       onTap: onTap,
     );
   }
@@ -454,134 +465,47 @@ class _ChatScreenState extends State<ChatScreen> {
     await vShowAttachMenu(context, (what) => _notConnected(what));
   }
 
-  Future<void> _showMoreMenu() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: _dark,
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _sheetHandle(),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 8, 20, 12),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'More',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-          _menuTile(
-            title: _blocked ? 'Unblock user' : 'Block user',
-            icon: _blocked ? Icons.lock_open_rounded : Icons.block_outlined,
-            color: const Color(0xFFE0E0E0),
-            onTap: () async {
-              Navigator.pop(sheet);
-              final nowBlocked =
-                  await vToggleBlock(context, widget.otherId, onChanged: () {
-                _loadBlock();
-              });
-              if (nowBlocked && mounted) {
-                // stay in chat but composer will be locked
-                setState(() => _blocked = true);
-              }
-            },
-          ),
-          const SizedBox(height: 8),
-        ]),
-      ),
-    );
-  }
-
-  Future<void> _showAutoClearOptions() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: _dark,
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _sheetHandle(),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 8, 20, 14),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Auto-clear messages',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-          for (final option in [
-            'Off',
-            'After 24 hours',
-            'After 7 days',
-            'After 30 days',
-          ])
-            ListTile(
-              title: Text(option, style: const TextStyle(color: Colors.white)),
-              onTap: () {
-                Navigator.pop(sheet);
-                _notConnected('Auto-clear settings');
-              },
-            ),
-          const SizedBox(height: 8),
-        ]),
-      ),
-    );
-  }
-
   Future<void> _showChatMenu() async {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: _dark,
       builder: (sheet) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _sheetHandle(),
           _menuTile(
             title: 'Mute notifications',
             icon: Icons.notifications_off_outlined,
-            onTap: () {
+            onTap: () async {
               Navigator.pop(sheet);
-              _notConnected('Mute notifications');
+              try {
+                await _sb.rpc('mute_chat', params: {
+                  'p_cid': widget.conversationId,
+                  'p_muted': true,
+                });
+                _toast('Chat muted');
+              } catch (_) {}
             },
           ),
           _menuTile(
-            title: 'Clear chat',
-            icon: Icons.cleaning_services_outlined,
-            onTap: () {
+            title: _blocked ? 'Unblock user' : 'Block user',
+            icon: _blocked ? Icons.lock_open_rounded : Icons.block_outlined,
+            onTap: () async {
               Navigator.pop(sheet);
-              _notConnected('Clear chat');
+              await vToggleBlock(context, widget.otherId, onChanged: () {
+                _loadBlock();
+              });
             },
           ),
           _menuTile(
-            title: 'Auto-clear messages',
-            icon: Icons.timer_outlined,
-            onTap: () {
+            title: 'Delete chat',
+            icon: Icons.delete_outline,
+            color: const Color(0xFFFF5A67),
+            onTap: () async {
               Navigator.pop(sheet);
-              _showAutoClearOptions();
-            },
-          ),
-          _menuTile(
-            title: 'More',
-            icon: Icons.more_horiz,
-            onTap: () {
-              Navigator.pop(sheet);
-              _showMoreMenu();
-            },
-          ),
-          _menuTile(
-            title: 'Share',
-            icon: Icons.share_outlined,
-            onTap: () {
-              Navigator.pop(sheet);
-              _notConnected('Sharing with V friends');
+              try {
+                await _sb.rpc('delete_chat_for_me',
+                    params: {'p_cid': widget.conversationId});
+                if (mounted) Navigator.of(context).pop();
+              } catch (_) {}
             },
           ),
           const SizedBox(height: 8),
@@ -591,6 +515,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _header() {
+    final badge = verifiedBadgeFor(_otherProfile, size: 15);
+    final displayName = (widget.name).toString();
+    final avatar = _otherProfile?['avatar_url']?.toString() ?? widget.avatarUrl;
+
     return SafeArea(
       bottom: false,
       child: Padding(
@@ -598,11 +526,8 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Row(children: [
           IconButton(
             onPressed: () => Navigator.of(context).maybePop(),
-            icon: const Icon(
-              Icons.arrow_back_ios_new,
-              color: Colors.white,
-              size: 20,
-            ),
+            icon: const Icon(Icons.arrow_back_ios_new,
+                color: Colors.white, size: 20),
           ),
           Expanded(
             child: GestureDetector(
@@ -610,17 +535,27 @@ class _ChatScreenState extends State<ChatScreen> {
                 builder: (_) => ProfileScreen(userId: widget.otherId),
               )),
               child: Row(children: [
-                ChatAvatar(url: widget.avatarUrl, size: 40),
+                ChatAvatar(url: avatar, size: 40),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(
-                    widget.name,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          displayName,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (badge != null) ...[
+                        const SizedBox(width: 6),
+                        badge,
+                      ],
+                    ],
                   ),
                 ),
               ]),
@@ -628,7 +563,6 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           IconButton(
             onPressed: _showChatMenu,
-            tooltip: 'Chat options',
             icon: const Icon(Icons.more_vert, color: Colors.white, size: 22),
           ),
         ]),
@@ -646,15 +580,28 @@ class _ChatScreenState extends State<ChatScreen> {
     ).format(context);
 
     final maxW = MediaQuery.of(context).size.width * 0.78;
-
     final quoted = _msgs.where((x) => x['id'] == m['reply_to']);
     final reacts = _reactions
         .where((r) => r['message_id'].toString() == m['id'].toString())
         .toList();
-    final Color fg = deleted ? _grey : Colors.white;
+    final counts = <String, int>{};
+    final myR = <String>{};
+    for (final r in reacts) {
+      final e = r['emoji'].toString();
+      counts[e] = (counts[e] ?? 0) + 1;
+      if (r['user_id'].toString() == _me) myR.add(e);
+    }
 
     final rawBody = (m['body'] ?? '').toString();
     final wholeLink = !deleted ? VLink.parse(vClean(rawBody)) : null;
+
+    final created = DateTime.tryParse(m['created_at'].toString())?.toUtc();
+    final read = DateTime.tryParse('${_receipt?['last_read_at']}')?.toUtc();
+    final inChat = DateTime.tryParse('${_receipt?['in_chat_at']}')?.toUtc();
+    final online = _receipt?['is_online'] == true;
+    final viewed = read != null && created != null && !read.isBefore(created);
+    final nowInChat = inChat != null &&
+        DateTime.now().toUtc().difference(inChat).inSeconds < 35;
 
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
@@ -670,97 +617,63 @@ class _ChatScreenState extends State<ChatScreen> {
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: const Color(0xFF2A2A2A)))
               : vBubbleDecoration(mine),
-          child: IntrinsicWidth(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (!deleted && quoted.isNotEmpty)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 5),
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                        color: Colors.black26,
-                        borderRadius: BorderRadius.circular(10)),
-                    child: Text((quoted.first['body'] ?? '').toString(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            color: Colors.white70, fontSize: 13)),
-                  ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: (!deleted &&
-                          (m['audio_url'] ?? '').toString().isNotEmpty)
-                      ? VVoicePlayer(
-                          url: m['audio_url'].toString(),
-                          ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
-                      : !deleted &&
-                              sharedPostId((m['body'] ?? '').toString()) !=
-                                  null
-                          ? SharedPost(
-                              postId: sharedPostId(
-                                  (m['body'] ?? '').toString())!,
-                              color: fg)
-                          : wholeLink != null
-                              ? VLinkCard(link: wholeLink)
-                              : Text(
-                                  deleted
-                                      ? 'This message was deleted'
-                                      : rawBody,
-                                  style: TextStyle(
-                                    color: fg,
-                                    fontSize: 15.5,
-                                    height: 1.3,
-                                    fontStyle: deleted
-                                        ? FontStyle.italic
-                                        : FontStyle.normal,
-                                  ),
-                                ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!deleted && quoted.isNotEmpty)
+                vQuoteBox(
+                  name: 'You',
+                  text: (quoted.first['body'] ?? '').toString(),
                 ),
-                const SizedBox(height: 3),
+              if (!deleted && (m['audio_url'] ?? '').toString().isNotEmpty)
+                VVoicePlayer(
+                    url: m['audio_url'].toString(),
+                    ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
+              else if (!deleted &&
+                  sharedPostId((m['body'] ?? '').toString()) != null)
+                SharedPost(
+                    postId: sharedPostId((m['body'] ?? '').toString())!,
+                    color: Colors.white)
+              else if (wholeLink != null)
+                VLinkCard(link: wholeLink)
+              else
                 Text(
-                  edited && !deleted ? 'Edited · $time' : time,
+                  deleted ? 'This message was deleted' : rawBody,
                   style: TextStyle(
-                    color: mine && !deleted ? Colors.white70 : _grey,
-                    fontSize: 11,
+                    color: deleted ? _grey : Colors.white,
+                    fontSize: 15.5,
+                    height: 1.3,
+                    fontStyle:
+                        deleted ? FontStyle.italic : FontStyle.normal,
                   ),
                 ),
-                if (!deleted && reacts.isNotEmpty)
-                  Wrap(spacing: 6, children: [
-                    for (final r in reacts)
-                      GestureDetector(
-                        onTap: () => showModalBottomSheet<void>(
-                          context: context,
-                          backgroundColor: _dark,
-                          builder: (_) => SafeArea(
-                            child: FutureBuilder(
-                              future: _sb
-                                  .from('profiles')
-                                  .select(
-                                      'username, display_name, avatar_url')
-                                  .eq('id', r['user_id'])
-                                  .single(),
-                              builder: (_, snap) => ListTile(
-                                leading: ChatAvatar(
-                                    url: snap.data?['avatar_url']?.toString(),
-                                    size: 36),
-                                title: Text(
-                                    '${snap.data?['display_name'] ?? snap.data?['username'] ?? '...'}',
-                                    style:
-                                        const TextStyle(color: Colors.white)),
-                                trailing: Text('${r['emoji']}',
-                                    style: const TextStyle(fontSize: 22)),
-                              ),
-                            ),
-                          ),
-                        ),
-                        child: Text('${r['emoji']}',
-                            style: const TextStyle(fontSize: 18)),
-                      ),
-                  ]),
-              ],
-            ),
+              const SizedBox(height: 3),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    edited && !deleted ? 'Edited · $time' : time,
+                    style: TextStyle(
+                      color: mine && !deleted ? Colors.white70 : _grey,
+                      fontSize: 10.5,
+                    ),
+                  ),
+                  if (mine && !deleted) ...[
+                    const SizedBox(width: 5),
+                    VReceipt(
+                      online: online,
+                      viewed: viewed,
+                      inChat: nowInChat,
+                    ),
+                  ],
+                ],
+              ),
+              if (!deleted) vReactionPills(counts, myR, (e) {
+                _toggleReact(m['id'].toString(), e);
+              }),
+            ],
           ),
         ),
       ),
@@ -769,7 +682,6 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _inputBar() {
     final has = _input.text.trim().isNotEmpty;
-
     return SafeArea(
       top: false,
       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -791,44 +703,28 @@ class _ChatScreenState extends State<ChatScreen> {
           )
         else ...[
           if (_replyTo != null)
-            ListTile(
-              dense: true,
-              leading: const Icon(Icons.reply, color: _grey),
-              title: Text((_replyTo!['body'] ?? '').toString(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white70)),
-              trailing: IconButton(
-                icon: const Icon(Icons.close, color: _grey),
-                onPressed: () => setState(() => _replyTo = null),
-              ),
-            ),
-          if (_editingId != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 8, 0),
-              child: Row(children: [
-                const Icon(Icons.edit_outlined, size: 15, color: _grey),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Editing message',
-                    style: TextStyle(color: _grey, fontSize: 13),
+              padding: const EdgeInsets.fromLTRB(12, 8, 6, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: vQuoteBox(
+                      name: _replyTo!['sender_id'].toString() == _me
+                          ? 'You'
+                          : widget.name,
+                      text: (_replyTo!['body'] ?? '').toString(),
+                    ),
                   ),
-                ),
-                IconButton(
-                  onPressed: () => setState(() {
-                    _editingId = null;
-                    _input.clear();
-                  }),
-                  icon: const Icon(Icons.close, size: 18, color: _grey),
-                ),
-              ]),
+                  IconButton(
+                    onPressed: () => setState(() => _replyTo = null),
+                    icon: const Icon(Icons.close, color: _grey, size: 18),
+                  ),
+                ],
+              ),
             ),
           if (_recording)
             VRecordBar(
-              onCancel: () {
-                if (mounted) setState(() => _recording = false);
-              },
+              onCancel: () => setState(() => _recording = false),
               onSend: _sendVoice,
             )
           else
@@ -837,19 +733,10 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  if (_editingId == null)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 5, bottom: 2),
-                      child: IconButton(
-                        onPressed: _showPlusMenu,
-                        tooltip: 'Add attachment',
-                        icon: const Icon(
-                          Icons.add,
-                          color: Colors.white,
-                          size: 27,
-                        ),
-                      ),
-                    ),
+                  IconButton(
+                    onPressed: _showPlusMenu,
+                    icon: const Icon(Icons.add, color: Colors.white, size: 27),
+                  ),
                   Expanded(
                     child: TextField(
                       controller: _input,
@@ -857,9 +744,6 @@ class _ChatScreenState extends State<ChatScreen> {
                       minLines: 1,
                       maxLines: 5,
                       cursorColor: Colors.white,
-                      inputFormatters: [
-                        LengthLimitingTextInputFormatter(4000),
-                      ],
                       style: const TextStyle(color: Colors.white, fontSize: 16),
                       decoration: InputDecoration(
                         hintText: 'Message',
@@ -867,9 +751,6 @@ class _ChatScreenState extends State<ChatScreen> {
                         suffixIcon: has
                             ? null
                             : IconButton(
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(
-                                    minWidth: 44, minHeight: 40),
                                 onPressed: () {
                                   FocusScope.of(context).unfocus();
                                   setState(() => _recording = true);
@@ -879,11 +760,8 @@ class _ChatScreenState extends State<ChatScreen> {
                               ),
                         filled: true,
                         fillColor: const Color(0xFF16161A),
-                        isDense: true,
                         contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 11,
-                        ),
+                            horizontal: 16, vertical: 11),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(24),
                           borderSide: BorderSide.none,
@@ -905,9 +783,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           ? const Padding(
                               padding: EdgeInsets.all(12),
                               child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.black,
-                              ),
+                                  strokeWidth: 2, color: Colors.black),
                             )
                           : Icon(
                               _editingId != null
@@ -936,16 +812,12 @@ class _ChatScreenState extends State<ChatScreen> {
           child: _loading
               ? const Center(
                   child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                  ),
+                      strokeWidth: 2, color: Colors.white),
                 )
               : _msgs.isEmpty
                   ? const Center(
-                      child: Text(
-                        'Say hi',
-                        style: TextStyle(color: _grey, fontSize: 16),
-                      ),
+                      child: Text('Say hi',
+                          style: TextStyle(color: _grey, fontSize: 16)),
                     )
                   : ListView.builder(
                       reverse: true,

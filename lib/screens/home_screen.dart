@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,7 +18,6 @@ import 'verified_create_post_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 
-// Bottom bar colours
 const _navBar = Color(0xFF0F1014);
 const _navLine = Color(0xFF242529);
 const _navIdle = Color(0xFF9B9DA9);
@@ -465,7 +463,6 @@ class _ThinStorePainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// Slimmer, cleaner bell for the top bar.
 class _ThinBellIcon extends StatelessWidget {
   const _ThinBellIcon({this.size = 25, this.color = Colors.white});
 
@@ -545,7 +542,6 @@ class _OfflineNotice extends StatelessWidget {
   }
 }
 
-/// Dark skeleton placeholder while posts load.
 class _SkeletonPost extends StatefulWidget {
   const _SkeletonPost();
 
@@ -648,7 +644,8 @@ class _HomeFeedState extends State<_HomeFeed> {
   String? _error;
   bool _offline = false;
 
-  final _refreshing = ValueNotifier<bool>(false);
+  bool _pulling = false;
+  bool _refreshing = false;
   bool _armed = false;
 
   @override
@@ -661,7 +658,6 @@ class _HomeFeedState extends State<_HomeFeed> {
   @override
   void dispose() {
     _scroll.dispose();
-    _refreshing.dispose();
     super.dispose();
   }
 
@@ -909,11 +905,16 @@ class _HomeFeedState extends State<_HomeFeed> {
   }
 
   Future<void> _doRefresh() async {
-    if (_refreshing.value) return;
-    _refreshing.value = true;
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
     await _reload();
     await Future.delayed(const Duration(milliseconds: 350));
-    if (mounted) _refreshing.value = false;
+    if (mounted) {
+      setState(() {
+        _refreshing = false;
+        _pulling = false;
+      });
+    }
   }
 
   bool _onScrollNotification(ScrollNotification n) {
@@ -924,18 +925,26 @@ class _HomeFeedState extends State<_HomeFeed> {
     if (n is ScrollUpdateNotification) {
       if (n.dragDetails != null) {
         _armed = over >= 80;
+        final pullingNow = over > 8;
+        if (pullingNow != _pulling && mounted) {
+          setState(() => _pulling = pullingNow);
+        }
       } else if (_armed) {
         _armed = false;
         _doRefresh();
       }
     } else if (n is ScrollEndNotification) {
       _armed = false;
+      if (_pulling && mounted) setState(() => _pulling = false);
     }
 
     return false;
   }
 
   Widget _header() {
+    final active = _pulling || _refreshing;
+    final color = active ? const Color(0xFF4DA3FF) : Colors.white;
+
     return FutureBuilder<Map<String, dynamic>?>(
       future: _me,
       builder: (context, snap) => Padding(
@@ -978,8 +987,11 @@ class _HomeFeedState extends State<_HomeFeed> {
                   ),
                 ),
               ),
-              // Calm static V — no rolling/waving animation
-              const VMark(width: 28),
+              // Static V — no rolling/waving. Just turns blue on pull/refresh.
+              ColorFiltered(
+                colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+                child: const VMark(width: 28),
+              ),
               Align(
                 alignment: Alignment.centerRight,
                 child: GestureDetector(

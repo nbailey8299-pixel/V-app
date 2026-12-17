@@ -8,12 +8,6 @@ import 'profile_screen.dart';
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 
-/// Full screen viewer for one person's live statuses.
-/// - tap the right side: next, tap the left side: back
-/// - press and hold: pause
-/// - swipe up: reply, swipe down: close keyboard
-/// - tap the picture or name: open their profile
-/// - your own statuses have a delete button, others have a reply box
 class StatusViewerScreen extends StatefulWidget {
   const StatusViewerScreen({
     super.key,
@@ -287,6 +281,8 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     );
     if (!_ready) return spinner;
     final item = _items[_index];
+    final screen = MediaQuery.of(context).size;
+
     if (item['media_type'] == 'video') {
       final v = _video;
       if (v == null || !v.value.isInitialized) {
@@ -294,21 +290,37 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
           child: Icon(Icons.videocam_off_outlined, color: _grey, size: 40),
         );
       }
+      final ar = v.value.aspectRatio;
+      final maxW = screen.width * 0.94;
+      final maxH = screen.height * 0.74;
+      double w = maxW;
+      double h = w / ar;
+      if (h > maxH) {
+        h = maxH;
+        w = h * ar;
+      }
       return Center(
-        child: AspectRatio(
-          aspectRatio: v.value.aspectRatio,
-          child: VideoPlayer(v),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: SizedBox(
+            width: w,
+            height: h,
+            child: VideoPlayer(v),
+          ),
         ),
       );
     }
-    return Image.network(
-      item['media_url'].toString(),
-      width: double.infinity,
-      height: double.infinity,
-      fit: BoxFit.contain,
-      loadingBuilder: (c, child, p) => p == null ? child : spinner,
-      errorBuilder: (c, e, s) => const Center(
-        child: Icon(Icons.broken_image_outlined, color: _grey, size: 40),
+
+    return Center(
+      child: Image.network(
+        item['media_url'].toString(),
+        width: double.infinity,
+        height: double.infinity,
+        fit: BoxFit.contain,
+        loadingBuilder: (c, child, p) => p == null ? child : spinner,
+        errorBuilder: (c, e, s) => const Center(
+          child: Icon(Icons.broken_image_outlined, color: _grey, size: 40),
+        ),
       ),
     );
   }

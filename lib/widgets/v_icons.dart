@@ -4,9 +4,6 @@ import 'package:flutter/material.dart';
 
 double _rad(double deg) => deg * math.pi / 180;
 
-/// Comment icon: a thin round speech bubble (a circle) with a small pointed
-/// tail at the lower right. Copied from the design reference: one thin
-/// line, no thick ink.
 class VBubbleIcon extends StatelessWidget {
   const VBubbleIcon({
     super.key,
@@ -30,7 +27,6 @@ class VBubbleIcon extends StatelessWidget {
 
 class _BubblePainter extends CustomPainter {
   _BubblePainter(this.color, this.filled);
-
   final Color color;
   final bool filled;
 
@@ -41,10 +37,6 @@ class _BubblePainter extends CustomPainter {
     final r = 0.40 * s;
     final rect = Rect.fromCircle(center: c, radius: r);
 
-    // The numbers below were fitted to the reference picture, pixel by
-    // pixel. The circle is open between about 37 and 63 degrees (lower
-    // right). The tail goes out from the 37 degree end to a point, then back
-    // to the 63 degree end.
     const gapStart = 62.74;
     const sweep = 334.03;
     final start = Offset(
@@ -75,29 +67,52 @@ class _BubblePainter extends CustomPainter {
       old.color != color || old.filled != filled;
 }
 
-/// Original overlapping Comms bubble outlines, with interior dots removed.
+/// Polished overlapping Comms bubbles + optional tiny unread badge.
 class VCommsIcon extends StatelessWidget {
   const VCommsIcon({
     super.key,
     this.size = 24,
     this.color = Colors.white,
+    this.badge = false,
   });
 
   final double size;
   final Color color;
+  final bool badge;
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
+    final icon = CustomPaint(
       size: Size.square(size),
       painter: _CommsPainter(color),
+    );
+
+    if (!badge) return icon;
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        icon,
+        Positioned(
+          right: -2,
+          top: -1,
+          child: Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFF3B4F),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.black, width: 1.2),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
 
 class _CommsPainter extends CustomPainter {
   _CommsPainter(this.color);
-
   final Color color;
 
   @override
@@ -105,31 +120,31 @@ class _CommsPainter extends CustomPainter {
     final s = size.width;
 
     final big = Path()
-      ..moveTo(s * 0.180, s * 0.586)
+      ..moveTo(s * 0.18, s * 0.58)
       ..arcToPoint(
-        Offset(s * 0.332, s * 0.652),
-        radius: Radius.elliptical(s * 0.367, s * 0.296),
+        Offset(s * 0.33, s * 0.65),
+        radius: Radius.elliptical(s * 0.36, s * 0.29),
         largeArc: true,
       )
-      ..lineTo(s * 0.144, s * 0.730)
+      ..lineTo(s * 0.14, s * 0.72)
       ..close();
 
     final small = Path()
-      ..moveTo(s * 0.720, s * 0.880)
+      ..moveTo(s * 0.72, s * 0.88)
       ..arcToPoint(
-        Offset(s * 0.814, s * 0.855),
-        radius: Radius.elliptical(s * 0.257, s * 0.199),
+        Offset(s * 0.81, s * 0.85),
+        radius: Radius.elliptical(s * 0.25, s * 0.20),
         largeArc: true,
       )
-      ..lineTo(s * 0.867, s * 0.930)
+      ..lineTo(s * 0.87, s * 0.93)
       ..close();
 
     final line = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = s * 0.06
-      ..strokeJoin = StrokeJoin.miter
-      ..strokeMiterLimit = 3
+      ..strokeWidth = s * 0.062
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
       ..isAntiAlias = true;
 
     final outsideBig = Path()

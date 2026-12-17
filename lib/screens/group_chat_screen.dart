@@ -5,22 +5,16 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'chat_screen.dart' show ChatAvatar;
 import 'group_info_screen.dart';
+import 'tournament_room_screen.dart';
+import 'verified_badge.dart';
 import '../widgets/v_bubble.dart';
 import '../widgets/v_voice.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _line = Color(0xFF1E1E1E);
-const _mine = Color(0xFF243056);
-const _theirs = Color(0xFF17181D);
 const _nameBlue = Color(0xFF7FA6F0);
-const _emojis = ['❤️', '😂', '👍', '🔥', '😮', '😢'];
+const _amber = Color(0xFFE0A24A);
 
-/// A group conversation. Who can send is decided by the database:
-/// admins always can, muted members never can, and when the group is locked
-/// only members an admin allowed can. This screen just shows it nicely.
-///
-/// Everyone can react. Swipe a message to the right to reply. Admins (and
-/// members, when an admin allows it) can pin one message.
 class GroupChatScreen extends StatefulWidget {
   const GroupChatScreen({
     super.key,
@@ -51,9 +45,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   List<Map<String, dynamic>> _reactions = [];
   Map<String, dynamic>? _replyTo;
   Map<String, dynamic> _settings = {};
-
   Map<String, Map<String, dynamic>> _people = {};
   Map<String, dynamic>? _state;
+  Map<String, Map<String, dynamic>> _receipts = {};
+  List<Map<String, dynamic>> _rooms = [];
+
   late String _title = widget.name;
   bool _sending = false;
   bool _left = false;
@@ -67,28 +63,70 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   @override
   void initState() {
     super.initState();
+    _setActive(true);
     _loadState();
     _loadPeople();
     _loadSettings();
+    _loadReceipts();
+    _loadRooms();
     _watchReactions();
     _markRead();
     _loadLocal();
 
-    // Picks up a lock, mute or setting an admin just changed.
-    _poll = Timer.periodic(const Duration(seconds: 15), (_) {
+    _poll = Timer.periodic(const Duration(seconds: 6), (_) {
       _loadState();
-      _loadSettings();
+      _loadReceipts();
+      _loadRooms();
+      _setActive(true);
     });
   }
 
   @override
   void dispose() {
     _poll?.cancel();
+    _setActive(false);
     _reactSub?.cancel();
     _markRead();
     _input.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  Future<void> _setActive(bool active) async {
+    try {
+      await _sb.rpc('chat_set_active', params: {
+        'p_cid': widget.conversationId,
+        'p_active': active,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _loadReceipts() async {
+    try {
+      final r = await _sb
+          .rpc('chat_receipts', params: {'p_cid': widget.conversationId});
+      if (!mounted) return;
+      setState(() {
+        _receipts = {
+          for (final x in (r as List))
+            (x as Map)['user_id'].toString(): Map<String, dynamic>.from(x),
+        };
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _loadRooms() async {
+    try {
+      await _sb.rpc('process_expired_rooms');
+      final r = await _sb.rpc('active_tournament_rooms',
+          params: {'p_group': widget.conversationId});
+      if (!mounted) return;
+      setState(() {
+        _rooms = [
+          for (final x in (r as List)) Map<String, dynamic>.from(x as Map),
+        ];
+      });
+    } catch (_) {}
   }
 
   void _toast(String msg) {
@@ -132,7 +170,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   Future<void> _loadState() async {
     try {
-      // carries out any removal an admin scheduled that is now due
       try {
         await _sb.rpc('process_due_removals');
       } catch (_) {}
@@ -141,7 +178,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           .rpc('group_state', params: {'p_cid': widget.conversationId});
       final list = r as List;
 
-      // empty = you were removed from this group
       if (list.isEmpty) {
         if (mounted && !_left) {
           _left = true;
@@ -152,7 +188,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       }
 
       if (!mounted) return;
-
       final s = Map<String, dynamic>.from(list.first as Map);
       setState(() {
         _state = s;
@@ -165,12 +200,37 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     try {
       final r = await _sb
           .rpc('group_members', params: {'p_cid': widget.conversationId});
-      if (!mounted) return;
+      final list = [
+        for (final x in (r as List)) Map<String, dynamic>.from(x as Map),
+      ];
+      final ids = [
+        for (final m in list)
+          if (m['user_id'] != null) m['user_id'].toString(),
+      ];
 
+      Map<String, Map<String, dynamic>> profMap = {};
+      if (ids.isNotEmpty) {
+        try {
+          final profs = await _sb
+              .from('profiles')
+              .select(
+                  'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until')
+              .inFilter('id', ids);
+          profMap = {
+            for (final p in profs)
+              p['id'].toString(): Map<String, dynamic>.from(p as Map),
+          };
+        } catch (_) {}
+      }
+
+      if (!mounted) return;
       setState(() {
         _people = {
-          for (final x in (r as List))
-            (x as Map)['user_id'].toString(): Map<String, dynamic>.from(x),
+          for (final m in list)
+            m['user_id'].toString(): {
+              ...m,
+              ...?profMap[m['user_id'].toString()],
+            },
         };
       });
     } catch (_) {}
@@ -181,29 +241,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     return (p?['display_name'] ?? p?['username'] ?? 'Member').toString();
   }
 
-  Widget _titleAvatar() {
-    final url = _state?['avatar_url']?.toString();
-    const fallback = Icon(Icons.groups_rounded, color: _grey, size: 19);
-
-    return ClipOval(
-      child: Container(
-        width: 34,
-        height: 34,
-        color: const Color(0xFF1C1C1C),
-        child: (url != null && url.isNotEmpty)
-            ? Image.network(
-                url,
-                fit: BoxFit.cover,
-                errorBuilder: (c, e, s) => fallback,
-              )
-            : fallback,
-      ),
-    );
-  }
-
   bool get _canSend {
     final s = _state;
-    if (s == null) return true; // the database still checks every message
+    if (s == null) return true;
     if (s['my_role'] == 'admin') return true;
     if (s['my_muted'] == true) return false;
     if (s['locked'] == true && s['my_can_speak'] != true) return false;
@@ -214,12 +254,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       ? 'An admin muted you. You can read, but not send.'
       : 'Only admins and chosen members can send messages.';
 
-  // ------------------------------------------------------------- actions
-
   Future<void> _send() async {
     final text = _input.text.trim();
-    if (text.isEmpty || _sending) return;
-
+    if (text.isEmpty || _sending || !_canSend) return;
     final reply = _replyTo;
     setState(() => _sending = true);
 
@@ -243,6 +280,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   Future<void> _sendVoice(String path, int ms) async {
+    if (!_canSend) {
+      if (mounted) setState(() => _recording = false);
+      return;
+    }
     final reply = _replyTo;
     try {
       final url = await vUploadVoice(path);
@@ -350,12 +391,292 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         builder: (_) => GroupInfoScreen(conversationId: widget.conversationId),
       ),
     );
-
     if (mounted) {
       _loadState();
       _loadPeople();
       _loadSettings();
     }
+  }
+
+  Future<void> _leaveGroup({required bool delete}) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        backgroundColor: const Color(0xFF111111),
+        title: Text(
+          delete ? 'Delete group?' : 'Leave group?',
+          style: const TextStyle(color: Colors.white),
+        ),
+        content: Text(
+          delete
+              ? 'This deletes the group and all messages for everyone.'
+              : 'You will stop receiving messages from this group.',
+          style: const TextStyle(color: _grey),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(d).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(d).pop(true),
+            child: Text(delete ? 'Delete' : 'Leave',
+                style: const TextStyle(color: Color(0xFFFF5A67))),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    try {
+      await _sb.rpc('leave_group_or_delete', params: {
+        'p_cid': widget.conversationId,
+        'p_delete': delete,
+      });
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {
+      _toast('Could not update group.');
+    }
+  }
+
+  Future<void> _openTournamentCreator() async {
+    if (!_isAdmin) return;
+
+    final gm = await _sb
+        .rpc('group_members', params: {'p_cid': widget.conversationId});
+
+    final candidates = [
+      for (final r in (gm as List))
+        if ((r as Map)['user_id'].toString() != _me)
+          Map<String, dynamic>.from(r),
+    ];
+
+    if (candidates.length < 2) {
+      _toast('Need at least 2 other members for a tournament room.');
+      return;
+    }
+
+    final picked = <String>{};
+    String? hostId;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF14171B),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, set) {
+          final ready = picked.length >= 2 && picked.length <= 6;
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(sheet).size.height * 0.78,
+              child: Column(
+                children: [
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Tournament Room',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
+                    child: Text(
+                      'Pick 2 to 6 players. Secret room expires after 24h.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: _grey, fontSize: 12.5),
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: candidates.length,
+                      itemBuilder: (_, i) {
+                        final p = candidates[i];
+                        final id = p['user_id'].toString();
+                        final on = picked.contains(id);
+                        final isHost = hostId == id;
+                        final name = (p['display_name'] ??
+                                p['username'] ??
+                                'Member')
+                            .toString();
+                        return CheckboxListTile(
+                          value: on,
+                          activeColor: Colors.white,
+                          checkColor: Colors.black,
+                          secondary: ChatAvatar(
+                            url: p['avatar_url']?.toString(),
+                            size: 40,
+                          ),
+                          title: Row(
+                            children: [
+                              Flexible(
+                                child: Text(name,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        color: Colors.white)),
+                              ),
+                              if (isHost) ...[
+                                const SizedBox(width: 6),
+                                const Text(
+                                  'HOST',
+                                  style: TextStyle(
+                                    color: _amber,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          subtitle: on
+                              ? GestureDetector(
+                                  onTap: () => set(() => hostId = id),
+                                  child: Text(
+                                    isHost
+                                        ? 'Tap to keep host'
+                                        : 'Tap to make host',
+                                    style: const TextStyle(
+                                        color: Color(0xFF4DA3FF),
+                                        fontSize: 11.5),
+                                  ),
+                                )
+                              : null,
+                          onChanged: (v) {
+                            set(() {
+                              if (v == true) {
+                                if (picked.length < 6) picked.add(id);
+                                hostId ??= id;
+                              } else {
+                                picked.remove(id);
+                                if (hostId == id) {
+                                  hostId =
+                                      picked.isEmpty ? null : picked.first;
+                                }
+                              }
+                            });
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton(
+                        onPressed: ready
+                            ? () async {
+                                Navigator.pop(sheet);
+                                try {
+                                  final cid = await _sb.rpc(
+                                    'create_tournament_room',
+                                    params: {
+                                      'p_group': widget.conversationId,
+                                      'p_members': picked.toList(),
+                                      'p_host': hostId ?? picked.first,
+                                      'p_topic': 'Tournament',
+                                    },
+                                  );
+                                  if (!mounted) return;
+                                  await _loadRooms();
+                                  await Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => TournamentRoomScreen(
+                                        roomId: cid.toString(),
+                                        groupId: widget.conversationId,
+                                      ),
+                                    ),
+                                  );
+                                  _loadRooms();
+                                } catch (e) {
+                                  _toast('Could not create room.');
+                                }
+                              }
+                            : null,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: Colors.black,
+                          disabledBackgroundColor: const Color(0xFF2A2A2A),
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: Text(
+                          ready
+                              ? 'Start room with ${picked.length}'
+                              : 'Pick 2–6 players',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _floatingRoomBubble() {
+    if (_rooms.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: Column(
+        children: [
+          for (final r in _rooms)
+            GestureDetector(
+              onTap: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => TournamentRoomScreen(
+                      roomId: r['conversation_id'].toString(),
+                      groupId: widget.conversationId,
+                    ),
+                  ),
+                );
+                _loadRooms();
+              },
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF141A1F),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: const Color(0xFF284252)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.bolt_rounded,
+                        color: Color(0xFF3DDC84), size: 17),
+                    const SizedBox(width: 7),
+                    Flexible(
+                      child: Text(
+                        '${r['room_topic'] ?? 'Tournament'}  •  ${r['member_count']}/6  •  tap to enter',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.8,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   void _actions(Map<String, dynamic> m) {
@@ -416,7 +737,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                   style: TextStyle(color: Colors.white)),
               onTap: () {
                 Navigator.pop(ctx);
-                _hide(m['id'].toString());
+                _hide(id);
               },
             ),
             if (_canUnsend(m))
@@ -437,126 +758,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     );
   }
 
-  /// Who reacted, with a filter per emoji.
-  void _who(String mid, String start) {
-    var sel = start;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF14151A),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) {
-          final all = _reactions
-              .where((r) => r['message_id'].toString() == mid)
-              .toList();
-          final counts = <String, int>{};
-          for (final r in all) {
-            final e = r['emoji'].toString();
-            counts[e] = (counts[e] ?? 0) + 1;
-          }
-          final shown =
-              sel == 'all' ? all : all.where((r) => r['emoji'] == sel).toList();
-
-          Widget chip(String key, String label) {
-            final on = sel == key;
-            return GestureDetector(
-              onTap: () => set(() => sel = key),
-              child: Container(
-                margin: const EdgeInsets.only(right: 8),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: on ? const Color(0xFF2A2F3A) : const Color(0xFF1B1D23),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Text(label,
-                    style: const TextStyle(color: Colors.white, fontSize: 13.5)),
-              ),
-            );
-          }
-
-          return SafeArea(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(context).size.height * 0.6,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(height: 14),
-                  const Text('Reactions',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    height: 36,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      children: [
-                        chip('all', 'All ${all.length}'),
-                        for (final e in counts.entries)
-                          chip(e.key, '${e.key} ${e.value}'),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Flexible(
-                    child: shown.isEmpty
-                        ? const Padding(
-                            padding: EdgeInsets.all(28),
-                            child: Text('No reactions.',
-                                style: TextStyle(color: _grey)),
-                          )
-                        : ListView(
-                            shrinkWrap: true,
-                            children: [
-                              for (final r in shown)
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 16, vertical: 7),
-                                  child: Row(children: [
-                                    ChatAvatar(
-                                      url: _people[r['user_id'].toString()]
-                                              ?['avatar_url']
-                                          ?.toString(),
-                                      size: 36,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Text(
-                                        r['user_id'].toString() == _me
-                                            ? 'You'
-                                            : _nameOf(r['user_id'].toString()),
-                                        style: const TextStyle(
-                                            color: Colors.white, fontSize: 15),
-                                      ),
-                                    ),
-                                    Text(r['emoji'].toString(),
-                                        style: const TextStyle(fontSize: 20)),
-                                  ]),
-                                ),
-                            ],
-                          ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  // -------------------------------------------------------------- pieces
-
   String _hm(dynamic iso) {
     final t = DateTime.tryParse('$iso')?.toLocal();
     if (t == null) return '';
@@ -565,82 +766,39 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     return '$h:$m';
   }
 
-  String _snip(Map<String, dynamic> m) {
-    if (m['deleted_at'] != null) return 'Message deleted';
-    final t = (m['body'] ?? '').toString().replaceAll('\n', ' ');
-    return t.length > 70 ? '${t.substring(0, 70)}...' : t;
-  }
+  Widget _receiptFor(Map<String, dynamic> m) {
+    final created = DateTime.tryParse(m['created_at'].toString())?.toUtc();
+    if (created == null) return const SizedBox.shrink();
 
-  Widget _quote(Map<String, dynamic> m, List<Map<String, dynamic>> msgs) {
-    final q = msgs.firstWhere(
-      (x) => x['id'] == m['reply_to'],
-      orElse: () => <String, dynamic>{},
-    );
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.fromLTRB(9, 5, 9, 5),
-      decoration: const BoxDecoration(
-        color: Color(0x1AFFFFFF),
-        border: Border(left: BorderSide(color: _nameBlue, width: 3)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            q.isEmpty
-                ? 'Message'
-                : (q['sender_id'].toString() == _me
-                    ? 'You'
-                    : _nameOf(q['sender_id'].toString())),
-            style: const TextStyle(
-                color: _nameBlue, fontSize: 11.5, fontWeight: FontWeight.w600),
-          ),
-          Text(
-            q.isEmpty ? 'Original message' : _snip(q),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white70, fontSize: 12.5),
-          ),
-        ],
-      ),
-    );
-  }
+    final others = _receipts.values
+        .where((r) => r['user_id'].toString() != _me)
+        .toList();
+    if (others.isEmpty) return const SizedBox.shrink();
 
-  Widget _chips(String id) {
-    final counts = <String, int>{};
-    final mine = <String>{};
-    for (final r in _reactions) {
-      if (r['message_id'].toString() != id) continue;
-      final e = r['emoji'].toString();
-      counts[e] = (counts[e] ?? 0) + 1;
-      if (r['user_id'].toString() == _me) mine.add(e);
+    bool allViewed = true;
+    bool anyInChat = false;
+    bool anyOnline = false;
+
+    for (final r in others) {
+      final read = DateTime.tryParse('${r['last_read_at']}')?.toUtc();
+      final inChat = DateTime.tryParse('${r['in_chat_at']}')?.toUtc();
+      final online = r['is_online'] == true;
+
+      if (read == null || read.isBefore(created)) allViewed = false;
+      if (inChat != null &&
+          DateTime.now().toUtc().difference(inChat).inSeconds < 35) {
+        anyInChat = true;
+      }
+      if (online) anyOnline = true;
     }
-    if (counts.isEmpty) return const SizedBox.shrink();
 
     return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Wrap(spacing: 6, runSpacing: 6, children: [
-        for (final e in counts.entries)
-          GestureDetector(
-            onTap: () => _who(id, e.key),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: mine.contains(e.key)
-                    ? const Color(0x334F8FE8)
-                    : const Color(0xFF22242B),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: mine.contains(e.key)
-                      ? const Color(0xFF4F8FE8)
-                      : const Color(0xFF2E313A),
-                ),
-              ),
-              child: Text('${e.key} ${e.value}',
-                  style: const TextStyle(color: Colors.white, fontSize: 12.5)),
-            ),
-          ),
-      ]),
+      padding: const EdgeInsets.only(left: 4),
+      child: VReceipt(
+        online: anyOnline,
+        viewed: allViewed,
+        inChat: anyInChat,
+      ),
     );
   }
 
@@ -650,30 +808,37 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final mine = sender == _me;
     final deleted = m['deleted_at'] != null;
 
-    // The list is newest first, so "older" is the next index.
     final older = i + 1 < msgs.length ? msgs[i + 1] : null;
-    final newer = i > 0 ? msgs[i - 1] : null;
     final firstOfRun = older == null || older['sender_id'].toString() != sender;
-    final lastOfRun = newer == null || newer['sender_id'].toString() != sender;
 
     final p = _people[sender];
     final name = (p?['display_name'] ?? p?['username'] ?? 'Member').toString();
+    final badge = verifiedBadgeFor(p, size: 12);
     final maxW = MediaQuery.of(context).size.width * 0.72;
 
-    final row = Padding(
-      padding: EdgeInsets.only(top: firstOfRun ? 10 : 2),
+    final quoted = msgs.where((x) => x['id'] == m['reply_to']);
+    final reacts = _reactions
+        .where((r) => r['message_id'].toString() == m['id'].toString())
+        .toList();
+    final counts = <String, int>{};
+    final myR = <String>{};
+    for (final r in reacts) {
+      final e = r['emoji'].toString();
+      counts[e] = (counts[e] ?? 0) + 1;
+      if (r['user_id'].toString() == _me) myR.add(e);
+    }
+
+    return Padding(
+      padding: EdgeInsets.only(top: firstOfRun ? 8 : 2),
       child: Row(
         mainAxisAlignment:
             mine ? MainAxisAlignment.end : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          if (!mine)
-            SizedBox(
-              width: 32,
-              child: lastOfRun
-                  ? ChatAvatar(url: p?['avatar_url']?.toString(), size: 26)
-                  : null,
-            ),
+          if (!mine) ...[
+            ChatAvatar(url: p?['avatar_url']?.toString(), size: 28),
+            const SizedBox(width: 7),
+          ],
           VHold(
             onHold: () => _actions(m),
             onSwipe: (_canSend && !deleted) ? () => _startReply(m) : null,
@@ -682,53 +847,75 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               child: Container(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
                 decoration: vBubbleDecoration(mine),
-                child: IntrinsicWidth(
-                  child: Column(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (!mine && firstOfRun)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 3),
-                        child: Text(
-                          name,
-                          style: const TextStyle(
-                            color: _nameBlue,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                name,
+                                style: const TextStyle(
+                                  color: _nameBlue,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (badge != null) ...[
+                              const SizedBox(width: 4),
+                              badge,
+                            ],
+                          ],
                         ),
                       ),
-                    if (m['reply_to'] != null && !deleted) _quote(m, msgs),
+                    if (quoted.isNotEmpty && !deleted)
+                      vQuoteBox(
+                        name: quoted.first['sender_id'].toString() == _me
+                            ? 'You'
+                            : _nameOf(quoted.first['sender_id'].toString()),
+                        text: (quoted.first['body'] ?? '').toString(),
+                      ),
                     if (!deleted &&
                         (m['audio_url'] ?? '').toString().isNotEmpty)
                       VVoicePlayer(
                           url: m['audio_url'].toString(),
                           ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
                     else
-                    Text(
-                      deleted
-                          ? 'Message deleted'
-                          : (m['body'] ?? '').toString(),
-                      style: TextStyle(
-                        color: deleted ? _grey : Colors.white,
-                        fontSize: 14.5,
-                        height: 1.3,
-                        fontStyle:
-                            deleted ? FontStyle.italic : FontStyle.normal,
+                      Text(
+                        deleted
+                            ? 'Message deleted'
+                            : (m['body'] ?? '').toString(),
+                        style: TextStyle(
+                          color: deleted ? _grey : Colors.white,
+                          fontSize: 14.5,
+                          height: 1.3,
+                          fontStyle:
+                              deleted ? FontStyle.italic : FontStyle.normal,
+                        ),
                       ),
+                    const SizedBox(height: 3),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${m['pinned_at'] != null ? '\u{1F4CC} ' : ''}${_hm(m['created_at'])}',
+                          style:
+                              const TextStyle(color: _grey, fontSize: 10),
+                        ),
+                        if (mine && !deleted) _receiptFor(m),
+                      ],
                     ),
-                    const SizedBox(height: 2),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: Text(
-                        '${m['pinned_at'] != null ? '\u{1F4CC} ' : ''}${_hm(m['created_at'])}',
-                        style: const TextStyle(color: _grey, fontSize: 10),
-                      ),
-                    ),
-                    if (!deleted) _chips(m['id'].toString()),
+                    if (!deleted) vReactionPills(counts, myR, (e) {
+                      _toggleReact(m['id'].toString(), e);
+                    }),
                   ],
-                ),
                 ),
               ),
             ),
@@ -736,8 +923,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         ],
       ),
     );
-
-    return KeyedSubtree(key: ValueKey('msg_${m['id']}'), child: row);
   }
 
   Widget _pinnedBar(List<Map<String, dynamic>> msgs) {
@@ -755,13 +940,15 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         border: Border(bottom: BorderSide(color: _line)),
       ),
       child: Row(children: [
-        const Icon(Icons.push_pin, color: _nameBlue, size: 16),
-        const SizedBox(width: 10),
+        const Icon(Icons.push_pin, color: _nameBlue, size: 15),
+        const SizedBox(width: 9),
         Expanded(
-          child: Text(_snip(p),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white70, fontSize: 13)),
+          child: Text(
+            (p['body'] ?? '').toString().replaceAll('\n', ' '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+          ),
         ),
       ]),
     );
@@ -772,18 +959,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       stream: _stream,
       builder: (context, snap) {
         if (snap.hasError) {
-          return Padding(
-            padding: const EdgeInsets.all(32),
-            child: Center(
-              child: Text(
-                'Could not load messages.\n\n${snap.error}',
+          return Center(
+            child: Text('Could not load messages.\n\n${snap.error}',
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: _grey, fontSize: 12),
-              ),
-            ),
+                style: const TextStyle(color: _grey, fontSize: 12)),
           );
         }
-
         if (!snap.hasData) return const SizedBox.shrink();
 
         final msgs = snap.data!
@@ -795,10 +976,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
         if (msgs.isEmpty) {
           return const Center(
-            child: Text(
-              'No messages yet. Say hi.',
-              style: TextStyle(color: _grey),
-            ),
+            child: Text('No messages yet. Say hi.',
+                style: TextStyle(color: _grey)),
           );
         }
 
@@ -822,40 +1001,24 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   Widget _replyBar() {
     final r = _replyTo;
     if (r == null) return const SizedBox.shrink();
-
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFF17181D),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(children: [
-        const Icon(Icons.reply, color: _nameBlue, size: 18),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Replying to ${r['sender_id'].toString() == _me ? 'yourself' : _nameOf(r['sender_id'].toString())}',
-                style: const TextStyle(
-                    color: _nameBlue,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600),
-              ),
-              Text(_snip(r),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: _grey, fontSize: 12.5)),
-            ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: vQuoteBox(
+              name: r['sender_id'].toString() == _me
+                  ? 'You'
+                  : _nameOf(r['sender_id'].toString()),
+              text: (r['body'] ?? '').toString(),
+            ),
           ),
-        ),
-        IconButton(
-          onPressed: () => setState(() => _replyTo = null),
-          icon: const Icon(Icons.close, color: _grey, size: 19),
-        ),
-      ]),
+          IconButton(
+            onPressed: () => setState(() => _replyTo = null),
+            icon: const Icon(Icons.close, color: _grey, size: 18),
+          ),
+        ],
+      ),
     );
   }
 
@@ -874,100 +1037,96 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                   _replyBar(),
                   if (_recording)
                     VRecordBar(
-                      onCancel: () {
-                        if (mounted) setState(() => _recording = false);
-                      },
+                      onCancel: () => setState(() => _recording = false),
                       onSend: _sendVoice,
                     )
                   else
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 8, 6, 8),
-                    child: Row(
-                      children: [
-                        IconButton(
-                          onPressed: () => vShowAttachMenu(
-                            context,
-                            (what) => _toast('$what is coming soon.'),
-                            tally: true,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 8, 6, 8),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            onPressed: () => vShowAttachMenu(
+                              context,
+                              (what) => _toast('$what is coming soon.'),
+                              tally: true,
+                            ),
+                            icon: const Icon(Icons.add,
+                                color: Colors.white, size: 27),
                           ),
-                          tooltip: 'Add',
-                          icon: const Icon(Icons.add,
-                              color: Colors.white, size: 27),
-                        ),
-                        Expanded(
-                          child: TextField(
-                            controller: _input,
-                            focusNode: _focus,
-                            onChanged: (_) => setState(() {}),
-                            minLines: 1,
-                            maxLines: 4,
-                            textCapitalization: TextCapitalization.sentences,
-                            style: const TextStyle(
-                                color: Colors.white, fontSize: 15),
-                            decoration: InputDecoration(
-                              hintText: 'Message',
-                              hintStyle: const TextStyle(color: _grey),
-                              suffixIcon: _input.text.trim().isNotEmpty
-                                  ? null
-                                  : IconButton(
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(
-                                          minWidth: 44, minHeight: 40),
-                                      onPressed: () =>
-                                          setState(() => _recording = true),
-                                      icon: const Icon(Icons.mic_none_rounded,
-                                          color: Colors.white70, size: 23),
-                                    ),
-                              filled: true,
-                              fillColor: const Color(0xFF16161A),
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 11,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(22),
-                                borderSide: BorderSide.none,
+                          Expanded(
+                            child: TextField(
+                              controller: _input,
+                              focusNode: _focus,
+                              onChanged: (_) => setState(() {}),
+                              minLines: 1,
+                              maxLines: 4,
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 15),
+                              decoration: InputDecoration(
+                                hintText: 'Message',
+                                hintStyle: const TextStyle(color: _grey),
+                                suffixIcon: _input.text.trim().isNotEmpty
+                                    ? null
+                                    : IconButton(
+                                        onPressed: () =>
+                                            setState(() => _recording = true),
+                                        icon: const Icon(Icons.mic_none_rounded,
+                                            color: Colors.white70, size: 23),
+                                      ),
+                                filled: true,
+                                fillColor: const Color(0xFF16161A),
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 11),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(22),
+                                  borderSide: BorderSide.none,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        IconButton(
-                          onPressed: _send,
-                          icon: const Icon(
-                            Icons.send_rounded,
-                            color: Colors.white,
-                            size: 22,
+                          IconButton(
+                            onPressed: _send,
+                            icon: const Icon(Icons.send_rounded,
+                                color: Colors.white, size: 22),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
                 ],
               )
             : Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 16,
-                ),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(
-                      Icons.lock_outline_rounded,
-                      size: 15,
-                      color: _grey,
-                    ),
+                    const Icon(Icons.lock_outline_rounded,
+                        size: 15, color: _grey),
                     const SizedBox(width: 8),
                     Flexible(
-                      child: Text(
-                        _blockedText,
-                        style: const TextStyle(color: _grey, fontSize: 13),
-                      ),
+                      child: Text(_blockedText,
+                          style: const TextStyle(color: _grey, fontSize: 13)),
                     ),
                   ],
                 ),
               ),
+      ),
+    );
+  }
+
+  Widget _titleAvatar() {
+    final url = _state?['avatar_url']?.toString();
+    const fallback = Icon(Icons.groups_rounded, color: _grey, size: 19);
+    return ClipOval(
+      child: Container(
+        width: 34,
+        height: 34,
+        color: const Color(0xFF1C1C1C),
+        child: (url != null && url.isNotEmpty)
+            ? Image.network(url, fit: BoxFit.cover,
+                errorBuilder: (c, e, s) => fallback)
+            : fallback,
       ),
     );
   }
@@ -979,6 +1138,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         elevation: 0,
+        scrolledUnderElevation: 0,
         iconTheme: const IconThemeData(color: Colors.white),
         titleSpacing: 0,
         title: GestureDetector(
@@ -1006,14 +1166,41 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         actions: [
           IconButton(
             onPressed: _openInfo,
-            tooltip: 'Group info',
             icon: const Icon(Icons.info_outline_rounded, size: 22),
+          ),
+          PopupMenuButton<String>(
+            color: const Color(0xFF14151A),
+            icon: const Icon(Icons.more_vert, color: Colors.white),
+            onSelected: (v) {
+              if (v == 'tournament') _openTournamentCreator();
+              if (v == 'leave') _leaveGroup(delete: false);
+              if (v == 'delete') _leaveGroup(delete: true);
+            },
+            itemBuilder: (_) => [
+              if (_isAdmin)
+                const PopupMenuItem(
+                  value: 'tournament',
+                  child: Text('Tournament Room',
+                      style: TextStyle(color: Colors.white)),
+                ),
+              const PopupMenuItem(
+                value: 'leave',
+                child: Text('Leave group', style: TextStyle(color: Colors.white)),
+              ),
+              if (_isAdmin)
+                const PopupMenuItem(
+                  value: 'delete',
+                  child: Text('Leave & delete group',
+                      style: TextStyle(color: Color(0xFFFF5A67))),
+                ),
+            ],
           ),
         ],
       ),
       body: Column(
         children: [
           Expanded(child: _messages()),
+          _floatingRoomBubble(),
           _composer(),
         ],
       ),
