@@ -5,7 +5,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const _grey = Color(0xFF8A8A8A);
 
-/// Hold 0.8s = bounce + action. Short swipe right = reply, then snaps back.
 class VHold extends StatefulWidget {
   const VHold({
     super.key,
@@ -103,11 +102,11 @@ BoxDecoration vBubbleDecoration(bool mine) => BoxDecoration(
       ),
     );
 
-/// Custom online/read indicator at bottom right of message bubble.
-/// - offline: 1 white circle
-/// - online unread: 2 white circles (dot inside ring)
-/// - viewed + in chat: blue
-/// - viewed but left chat: black
+/// Ring-only receipt (hollow circles, small).
+/// offline / sent -> single grey ring
+/// online & unread -> double grey ring (ring inside ring)
+/// viewed & in chat -> blue rings
+/// viewed & left -> black/dark ring
 class VReceipt extends StatelessWidget {
   const VReceipt({
     super.key,
@@ -122,55 +121,121 @@ class VReceipt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const grey = Color(0xFF9E9E9E);
     const blue = Color(0xFF4DA3FF);
-    const white = Colors.white;
+    const dark = Color(0xFF111111);
 
-    if (!online) {
+    Widget ring({
+      required double size,
+      required Color color,
+    }) {
       return Container(
-        width: 9,
-        height: 9,
+        width: size,
+        height: size,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: white,
-          border: Border.all(color: Colors.white70, width: 0.8),
+          color: Colors.transparent,
+          border: Border.all(color: color, width: 1.15),
         ),
       );
     }
 
-    final Color innerColor;
-    if (!viewed) {
-      innerColor = white;
-    } else if (inChat) {
-      innerColor = blue;
-    } else {
-      innerColor = Colors.black;
+    if (!online) {
+      return ring(size: 8.5, color: grey);
     }
 
-    final outerColor = viewed ? blue : white;
-
-    return Container(
-      width: 11,
-      height: 11,
-      padding: const EdgeInsets.all(1.8),
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(color: outerColor, width: 1.2),
-        color: Colors.transparent,
-      ),
-      child: Container(
+    if (!viewed) {
+      // online, not yet viewed: two concentric grey rings
+      return Container(
+        width: 10.5,
+        height: 10.5,
+        alignment: Alignment.center,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: innerColor,
-          border: innerColor == Colors.black
-              ? Border.all(color: Colors.white70, width: 0.8)
-              : null,
+          border: Border.all(color: grey, width: 1.15),
+        ),
+        child: ring(size: 4.6, color: grey),
+      );
+    }
+
+    final color = inChat ? blue : dark;
+
+    return Container(
+      width: 10.5,
+      height: 10.5,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: color, width: 1.15),
+      ),
+      child: ring(size: 4.6, color: color),
+    );
+  }
+}
+
+/// WhatsApp-style overlapping reaction badge.
+class VWhatsAppReactionBadge extends StatelessWidget {
+  const VWhatsAppReactionBadge({
+    super.key,
+    required this.counts,
+    required this.mine,
+    required this.onTap,
+  });
+
+  final Map<String, int> counts;
+  final Set<String> mine;
+  final ValueChanged<String> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = counts.entries.toList();
+    if (entries.isEmpty) return const SizedBox.shrink();
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onTap(entries.first.key),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
+        decoration: BoxDecoration(
+          color: const Color(0xFF20262E),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFF303842), width: 0.8),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x66000000),
+                blurRadius: 4,
+                offset: Offset(0, 1)),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < entries.length && i < 2; i++) ...[
+              Text(entries[i].key,
+                  style: const TextStyle(fontSize: 12.5, height: 1.0)),
+              if (entries[i].value > 1)
+                Padding(
+                  padding: const EdgeInsets.only(left: 2),
+                  child: Text(
+                    '${entries[i].value}',
+                    style: TextStyle(
+                      color: mine.contains(entries[i].key)
+                          ? const Color(0xFF4DA3FF)
+                          : Colors.white70,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              if (i < entries.length - 1 && i < 1) const SizedBox(width: 3),
+            ],
+          ],
         ),
       ),
     );
   }
 }
 
-/// Clean reaction pills row.
 Widget vReactionPills(
   Map<String, int> counts,
   Set<String> mine,
@@ -216,7 +281,7 @@ Widget vReactionPills(
   );
 }
 
-/// WhatsApp-channel style quote box.
+/// WhatsApp-style reply quote box.
 Widget vQuoteBox({
   required String name,
   required String text,
@@ -224,10 +289,10 @@ Widget vQuoteBox({
 }) {
   return Container(
     margin: const EdgeInsets.only(bottom: 6),
-    padding: const EdgeInsets.fromLTRB(9, 6, 9, 6),
+    padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
     decoration: BoxDecoration(
       color: const Color(0x1AFFFFFF),
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(7),
       border: Border(
         left: BorderSide(color: accent, width: 3),
       ),
@@ -240,7 +305,7 @@ Widget vQuoteBox({
           name,
           style: TextStyle(
             color: accent,
-            fontSize: 11.5,
+            fontSize: 11,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -249,7 +314,7 @@ Widget vQuoteBox({
           text,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+          style: const TextStyle(color: Colors.white70, fontSize: 12),
         ),
       ],
     ),
@@ -350,7 +415,6 @@ Widget vEmojiRow(List<String> favs, ValueChanged<String> onPick,
       ),
     );
 
-/// Opens a real emoji grid sheet instead of asking to type. Returns picked emoji.
 Future<String?> vAskEmoji(BuildContext context) async {
   final picked = await showModalBottomSheet<String>(
     context: context,

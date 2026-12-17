@@ -47,7 +47,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   Map<String, dynamic> _settings = {};
   Map<String, Map<String, dynamic>> _people = {};
   Map<String, dynamic>? _state;
-  Map<String, Map<String, dynamic>> _receipts = {};
   List<Map<String, dynamic>> _rooms = [];
 
   late String _title = widget.name;
@@ -67,7 +66,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     _loadState();
     _loadPeople();
     _loadSettings();
-    _loadReceipts();
     _loadRooms();
     _watchReactions();
     _markRead();
@@ -75,7 +73,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
     _poll = Timer.periodic(const Duration(seconds: 6), (_) {
       _loadState();
-      _loadReceipts();
       _loadRooms();
       _setActive(true);
     });
@@ -97,20 +94,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       await _sb.rpc('chat_set_active', params: {
         'p_cid': widget.conversationId,
         'p_active': active,
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _loadReceipts() async {
-    try {
-      final r = await _sb
-          .rpc('chat_receipts', params: {'p_cid': widget.conversationId});
-      if (!mounted) return;
-      setState(() {
-        _receipts = {
-          for (final x in (r as List))
-            (x as Map)['user_id'].toString(): Map<String, dynamic>.from(x),
-        };
       });
     } catch (_) {}
   }
@@ -149,7 +132,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   void _watchReactions() {
     _reactSub = _sb
         .from('message_reactions')
-        .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
+        .stream(primaryKey: ['message_id', 'user_id'])
         .eq('conversation_id', widget.conversationId)
         .listen((rows) {
       if (!mounted) return;
@@ -338,19 +321,25 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           const Duration(minutes: 10);
 
   Future<void> _toggleReact(String mid, String emoji) async {
-    final mine = _reactions.any((r) =>
-        r['message_id'].toString() == mid &&
-        r['user_id'].toString() == _me &&
-        r['emoji'] == emoji);
+    final existing = _reactions
+        .where((r) =>
+            r['message_id'].toString() == mid &&
+            r['user_id'].toString() == _me)
+        .toList();
+    final same = existing.any((r) => r['emoji'] == emoji);
     try {
       await _sb
           .from('message_reactions')
           .delete()
           .eq('message_id', mid)
           .eq('user_id', _me);
-      if (!mine) {
-        await _sb.from('message_reactions').insert(
-            {'message_id': mid, 'user_id': _me, 'emoji': emoji});
+      if (!same) {
+        await _sb.from('message_reactions').insert({
+          'message_id': mid,
+          'conversation_id': widget.conversationId,
+          'user_id': _me,
+          'emoji': emoji,
+        });
       }
     } catch (_) {
       _toast('Could not react.');
@@ -439,20 +428,38 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     }
   }
 
+  Future<Set<String>> _usersInActiveRooms() async {
+    final busy = <String>{};
+    for (final r in _rooms) {
+      try {
+        final rows = await _sb
+            .from('conversation_members')
+            .select('user_id')
+            .eq('conversation_id', r['conversation_id'].toString());
+        for (final x in rows) {
+          busy.add(x['user_id'].toString());
+        }
+      } catch (_) {}
+    }
+    return busy;
+  }
+
   Future<void> _openTournamentCreator() async {
     if (!_isAdmin) return;
 
     final gm = await _sb
         .rpc('group_members', params: {'p_cid': widget.conversationId});
+    final busy = await _usersInActiveRooms();
 
     final candidates = [
       for (final r in (gm as List))
-        if ((r as Map)['user_id'].toString() != _me)
+        if ((r as Map)['user_id'].toString() != _me &&
+            !busy.contains((r as Map)['user_id'].toString()))
           Map<String, dynamic>.from(r),
     ];
 
     if (candidates.length < 2) {
-      _toast('Need at least 2 other members for a tournament room.');
+      _toast('Need at least 2 other members not already in a room.');
       return;
     }
 
@@ -766,42 +773,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     return '$h:$m';
   }
 
-  Widget _receiptFor(Map<String, dynamic> m) {
-    final created = DateTime.tryParse(m['created_at'].toString())?.toUtc();
-    if (created == null) return const SizedBox.shrink();
-
-    final others = _receipts.values
-        .where((r) => r['user_id'].toString() != _me)
-        .toList();
-    if (others.isEmpty) return const SizedBox.shrink();
-
-    bool allViewed = true;
-    bool anyInChat = false;
-    bool anyOnline = false;
-
-    for (final r in others) {
-      final read = DateTime.tryParse('${r['last_read_at']}')?.toUtc();
-      final inChat = DateTime.tryParse('${r['in_chat_at']}')?.toUtc();
-      final online = r['is_online'] == true;
-
-      if (read == null || read.isBefore(created)) allViewed = false;
-      if (inChat != null &&
-          DateTime.now().toUtc().difference(inChat).inSeconds < 35) {
-        anyInChat = true;
-      }
-      if (online) anyOnline = true;
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(left: 4),
-      child: VReceipt(
-        online: anyOnline,
-        viewed: allViewed,
-        inChat: anyInChat,
-      ),
-    );
-  }
-
   Widget _bubble(List<Map<String, dynamic>> msgs, int i) {
     final m = msgs[i];
     final sender = m['sender_id'].toString();
@@ -827,6 +798,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       counts[e] = (counts[e] ?? 0) + 1;
       if (r['user_id'].toString() == _me) myR.add(e);
     }
+    final hasBadge = counts.isNotEmpty;
 
     return Padding(
       padding: EdgeInsets.only(top: firstOfRun ? 8 : 2),
@@ -842,81 +814,91 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           VHold(
             onHold: () => _actions(m),
             onSwipe: (_canSend && !deleted) ? () => _startReply(m) : null,
-            child: ConstrainedBox(
+            child: Container(
+              margin: EdgeInsets.only(bottom: hasBadge ? 10 : 0),
               constraints: BoxConstraints(maxWidth: maxW),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                decoration: vBubbleDecoration(mine),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (!mine && firstOfRun)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 3),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                name,
-                                style: const TextStyle(
-                                  color: _nameBlue,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            if (badge != null) ...[
-                              const SizedBox(width: 4),
-                              badge,
-                            ],
-                          ],
-                        ),
-                      ),
-                    if (quoted.isNotEmpty && !deleted)
-                      vQuoteBox(
-                        name: quoted.first['sender_id'].toString() == _me
-                            ? 'You'
-                            : _nameOf(quoted.first['sender_id'].toString()),
-                        text: (quoted.first['body'] ?? '').toString(),
-                      ),
-                    if (!deleted &&
-                        (m['audio_url'] ?? '').toString().isNotEmpty)
-                      VVoicePlayer(
-                          url: m['audio_url'].toString(),
-                          ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
-                    else
-                      Text(
-                        deleted
-                            ? 'Message deleted'
-                            : (m['body'] ?? '').toString(),
-                        style: TextStyle(
-                          color: deleted ? _grey : Colors.white,
-                          fontSize: 14.5,
-                          height: 1.3,
-                          fontStyle:
-                              deleted ? FontStyle.italic : FontStyle.normal,
-                        ),
-                      ),
-                    const SizedBox(height: 3),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                    decoration: vBubbleDecoration(mine),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          '${m['pinned_at'] != null ? '\u{1F4CC} ' : ''}${_hm(m['created_at'])}',
-                          style:
-                              const TextStyle(color: _grey, fontSize: 10),
+                        if (!mine && firstOfRun)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 3),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    name,
+                                    style: const TextStyle(
+                                      color: _nameBlue,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                if (badge != null) ...[
+                                  const SizedBox(width: 4),
+                                  badge,
+                                ],
+                              ],
+                            ),
+                          ),
+                        if (quoted.isNotEmpty && !deleted)
+                          vQuoteBox(
+                            name: quoted.first['sender_id'].toString() == _me
+                                ? 'You'
+                                : _nameOf(quoted.first['sender_id'].toString()),
+                            text: (quoted.first['body'] ?? '').toString(),
+                          ),
+                        if (!deleted &&
+                            (m['audio_url'] ?? '').toString().isNotEmpty)
+                          VVoicePlayer(
+                              url: m['audio_url'].toString(),
+                              ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
+                        else
+                          Text(
+                            deleted
+                                ? 'Message deleted'
+                                : (m['body'] ?? '').toString(),
+                            style: TextStyle(
+                              color: deleted ? _grey : Colors.white,
+                              fontSize: 14.5,
+                              height: 1.3,
+                              fontStyle: deleted
+                                  ? FontStyle.italic
+                                  : FontStyle.normal,
+                            ),
+                          ),
+                        const SizedBox(height: 2),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            '${m['pinned_at'] != null ? '\u{1F4CC} ' : ''}${_hm(m['created_at'])}',
+                            style:
+                                const TextStyle(color: _grey, fontSize: 9.5),
+                          ),
                         ),
-                        if (mine && !deleted) _receiptFor(m),
                       ],
                     ),
-                    if (!deleted) vReactionPills(counts, myR, (e) {
-                      _toggleReact(m['id'].toString(), e);
-                    }),
-                  ],
-                ),
+                  ),
+                  if (hasBadge)
+                    Positioned(
+                      right: 5,
+                      bottom: -9,
+                      child: VWhatsAppReactionBadge(
+                        counts: counts,
+                        mine: myR,
+                        onTap: (e) => _toggleReact(m['id'].toString(), e),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
@@ -987,7 +969,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             Expanded(
               child: ListView.builder(
                 reverse: true,
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
                 itemCount: msgs.length,
                 itemBuilder: (context, i) => _bubble(msgs, i),
               ),

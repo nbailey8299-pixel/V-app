@@ -105,7 +105,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _loadOtherProfile();
     _reactSub = _sb
         .from('message_reactions')
-        .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
+        .stream(primaryKey: ['message_id', 'user_id'])
         .eq('conversation_id', widget.conversationId)
         .listen((rows) {
       if (mounted) setState(() => _reactions = rows);
@@ -268,17 +268,19 @@ class _ChatScreenState extends State<ChatScreen> {
   Map<String, dynamic>? _replyTo;
 
   Future<void> _toggleReact(String mid, String emoji) async {
-    final mine = _reactions.any((r) =>
-        r['message_id'].toString() == mid &&
-        r['user_id'].toString() == _me &&
-        r['emoji'] == emoji);
+    final existing = _reactions
+        .where((r) =>
+            r['message_id'].toString() == mid &&
+            r['user_id'].toString() == _me)
+        .toList();
+    final same = existing.any((r) => r['emoji'] == emoji);
     try {
       await _sb
           .from('message_reactions')
           .delete()
           .eq('message_id', mid)
           .eq('user_id', _me);
-      if (!mine) {
+      if (!same) {
         await _sb.from('message_reactions').insert({
           'message_id': mid,
           'conversation_id': widget.conversationId,
@@ -516,7 +518,6 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _header() {
     final badge = verifiedBadgeFor(_otherProfile, size: 15);
-    final displayName = (widget.name).toString();
     final avatar = _otherProfile?['avatar_url']?.toString() ?? widget.avatarUrl;
 
     return SafeArea(
@@ -542,7 +543,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     children: [
                       Flexible(
                         child: Text(
-                          displayName,
+                          widget.name,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             color: Colors.white,
@@ -603,76 +604,93 @@ class _ChatScreenState extends State<ChatScreen> {
     final nowInChat = inChat != null &&
         DateTime.now().toUtc().difference(inChat).inSeconds < 35;
 
+    final hasBadge = counts.isNotEmpty;
+
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: VHold(
         onHold: () => _options(m),
         onSwipe: deleted ? null : () => setState(() => _replyTo = m),
         child: Container(
+          margin: EdgeInsets.only(bottom: hasBadge ? 12 : 6),
           constraints: BoxConstraints(maxWidth: maxW),
-          margin: const EdgeInsets.only(bottom: 6),
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-          decoration: deleted
-              ? BoxDecoration(
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFF2A2A2A)))
-              : vBubbleDecoration(mine),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
+          child: Stack(
+            clipBehavior: Clip.none,
             children: [
-              if (!deleted && quoted.isNotEmpty)
-                vQuoteBox(
-                  name: 'You',
-                  text: (quoted.first['body'] ?? '').toString(),
-                ),
-              if (!deleted && (m['audio_url'] ?? '').toString().isNotEmpty)
-                VVoicePlayer(
-                    url: m['audio_url'].toString(),
-                    ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
-              else if (!deleted &&
-                  sharedPostId((m['body'] ?? '').toString()) != null)
-                SharedPost(
-                    postId: sharedPostId((m['body'] ?? '').toString())!,
-                    color: Colors.white)
-              else if (wholeLink != null)
-                VLinkCard(link: wholeLink)
-              else
-                Text(
-                  deleted ? 'This message was deleted' : rawBody,
-                  style: TextStyle(
-                    color: deleted ? _grey : Colors.white,
-                    fontSize: 15.5,
-                    height: 1.3,
-                    fontStyle:
-                        deleted ? FontStyle.italic : FontStyle.normal,
-                  ),
-                ),
-              const SizedBox(height: 3),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    edited && !deleted ? 'Edited · $time' : time,
-                    style: TextStyle(
-                      color: mine && !deleted ? Colors.white70 : _grey,
-                      fontSize: 10.5,
-                    ),
-                  ),
-                  if (mine && !deleted) ...[
-                    const SizedBox(width: 5),
-                    VReceipt(
-                      online: online,
-                      viewed: viewed,
-                      inChat: nowInChat,
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                decoration: deleted
+                    ? BoxDecoration(
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFF2A2A2A)))
+                    : vBubbleDecoration(mine),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!deleted && quoted.isNotEmpty)
+                      vQuoteBox(
+                        name: 'You',
+                        text: (quoted.first['body'] ?? '').toString(),
+                      ),
+                    if (!deleted &&
+                        (m['audio_url'] ?? '').toString().isNotEmpty)
+                      VVoicePlayer(
+                          url: m['audio_url'].toString(),
+                          ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
+                    else if (!deleted &&
+                        sharedPostId((m['body'] ?? '').toString()) != null)
+                      SharedPost(
+                          postId: sharedPostId((m['body'] ?? '').toString())!,
+                          color: Colors.white)
+                    else if (wholeLink != null)
+                      VLinkCard(link: wholeLink)
+                    else
+                      Text(
+                        deleted ? 'This message was deleted' : rawBody,
+                        style: TextStyle(
+                          color: deleted ? _grey : Colors.white,
+                          fontSize: 15,
+                          height: 1.3,
+                          fontStyle:
+                              deleted ? FontStyle.italic : FontStyle.normal,
+                        ),
+                      ),
+                    const SizedBox(height: 2),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          edited && !deleted ? 'Edited · $time' : time,
+                          style: TextStyle(
+                            color: mine && !deleted ? Colors.white70 : _grey,
+                            fontSize: 9.5,
+                          ),
+                        ),
+                        if (mine && !deleted) ...[
+                          const SizedBox(width: 4),
+                          VReceipt(
+                            online: online,
+                            viewed: viewed,
+                            inChat: nowInChat,
+                          ),
+                        ],
+                      ],
                     ),
                   ],
-                ],
+                ),
               ),
-              if (!deleted) vReactionPills(counts, myR, (e) {
-                _toggleReact(m['id'].toString(), e);
-              }),
+              if (hasBadge)
+                Positioned(
+                  right: 6,
+                  bottom: -9,
+                  child: VWhatsAppReactionBadge(
+                    counts: counts,
+                    mine: myR,
+                    onTap: (e) => _toggleReact(m['id'].toString(), e),
+                  ),
+                ),
             ],
           ),
         ),
@@ -821,7 +839,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     )
                   : ListView.builder(
                       reverse: true,
-                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
                       itemCount: _msgs.length,
                       itemBuilder: (context, i) =>
                           _hidden.contains(_msgs[i]['id'].toString())

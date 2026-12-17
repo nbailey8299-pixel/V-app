@@ -32,7 +32,6 @@ String _in(DateTime t) {
 String _date(dynamic iso) {
   final t = DateTime.tryParse('$iso')?.toLocal();
   if (t == null) return '-';
-
   const mo = [
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
     'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
@@ -66,12 +65,9 @@ Future<bool> _ask(
       ],
     ),
   );
-
   return ok == true;
 }
 
-/// Group info: banner, picture, members. The three dots hold Group info,
-/// Edit group (admins), Settings and Posts. The search icon finds members.
 class GroupInfoScreen extends StatefulWidget {
   const GroupInfoScreen({super.key, required this.conversationId});
 
@@ -86,6 +82,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   final _query = TextEditingController();
 
   Map<String, dynamic>? _state;
+  Map<String, dynamic> _settings = {};
   List<Map<String, dynamic>> _members = [];
   bool _loading = true;
   bool _searching = false;
@@ -94,6 +91,8 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   String get _me => _sb.auth.currentUser?.id ?? '';
   bool get _isAdmin => _state?['my_role'] == 'admin';
   bool get _locked => _state?['locked'] == true;
+  bool get _canAddMembers =>
+      _isAdmin || _settings['members_can_add'] != false;
 
   @override
   void initState() {
@@ -138,10 +137,20 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       final m = await _sb
           .rpc('group_members', params: {'p_cid': widget.conversationId});
 
+      Map<String, dynamic> settings = {};
+      try {
+        final st = await _sb.rpc('group_get_settings',
+            params: {'p_cid': widget.conversationId});
+        if (st is List && st.isNotEmpty) {
+          settings = Map<String, dynamic>.from(st.first as Map);
+        }
+      } catch (_) {}
+
       if (!mounted) return;
 
       setState(() {
         _state = Map<String, dynamic>.from(stateList.first as Map);
+        _settings = settings;
         _members = [
           for (final r in (m as List)) Map<String, dynamic>.from(r as Map),
         ];
@@ -170,10 +179,104 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     return false;
   }
 
+  Future<void> _addMembers() async {
+    try {
+      final rows = await _sb
+          .from('connections')
+          .select('requester, addressee')
+          .eq('status', 'accepted')
+          .or('requester.eq.$_me,addressee.eq.$_me');
+
+      final ids = <String>[
+        for (final r in rows)
+          (r['requester'] == _me ? r['addressee'] : r['requester']).toString(),
+      ];
+
+      final existing = {
+        for (final m in _members) m['user_id'].toString()
+      };
+
+      final candidateIds =
+          ids.where((id) => !existing.contains(id)).toList();
+
+      if (candidateIds.isEmpty) {
+        _toast('All your connections are already in this group.');
+        return;
+      }
+
+      final profs = await _sb
+          .from('profiles')
+          .select('id, username, display_name, avatar_url')
+          .inFilter('id', candidateIds);
+
+      if (!mounted) return;
+
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: const Color(0xFF14171B),
+        isScrollControlled: true,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        builder: (sheet) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(sheet).size.height * 0.6,
+            child: Column(
+              children: [
+                const SizedBox(height: 14),
+                const Text(
+                  'Add members',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: profs.length,
+                    itemBuilder: (_, i) {
+                      final p = profs[i];
+                      final id = p['id'].toString();
+                      final name = (p['display_name'] ??
+                              p['username'] ??
+                              'V user')
+                          .toString();
+                      return ListTile(
+                        leading: ChatAvatar(
+                            url: p['avatar_url']?.toString(), size: 42),
+                        title: Text(name,
+                            style: const TextStyle(color: Colors.white)),
+                        subtitle: Text('@${p['username'] ?? ''}',
+                            style: const TextStyle(color: _grey)),
+                        trailing: const Icon(Icons.person_add_alt_1_rounded,
+                            color: Colors.white, size: 20),
+                        onTap: () async {
+                          Navigator.pop(sheet);
+                          final ok = await _call('group_add_member', {
+                            'p_cid': widget.conversationId,
+                            'p_user': id,
+                          });
+                          if (ok) _toast('$name added');
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (_) {
+      _toast('Could not load connections.');
+    }
+  }
+
   List<Map<String, dynamic>> get _shown {
     final q = _query.text.trim().toLowerCase();
     if (q.isEmpty) return _members;
-
     return _members
         .where((m) => '${m['display_name'] ?? ''} ${m['username'] ?? ''}'
             .toLowerCase()
@@ -181,7 +284,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         .toList();
   }
 
-  // ---------------------------------------------------------------- menu --
   Future<void> _onMenu(String v) async {
     switch (v) {
       case 'info':
@@ -229,10 +331,8 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    label,
-                    style: const TextStyle(color: _grey, fontSize: 14),
-                  ),
+                  child: Text(label,
+                      style: const TextStyle(color: _grey, fontSize: 14)),
                 ),
                 Text(
                   value,
@@ -287,7 +387,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     }
   }
 
-  // ------------------------------------------------------ member actions --
   Future<void> _removeNow(String id, String name) async {
     final ok = await _ask(
       context,
@@ -296,7 +395,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       action: 'Remove',
     );
     if (!ok) return;
-
     if (await _call('group_remove_member', {
       'p_cid': widget.conversationId,
       'p_user': id,
@@ -313,7 +411,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       builder: (_) => _ScheduleSheet(name: name),
     );
     if (mins == null) return;
-
     if (await _call('group_schedule_remove', {
       'p_cid': widget.conversationId,
       'p_user': id,
@@ -323,7 +420,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     }
   }
 
-  // --------------------------------------------------------------- views --
   PreferredSizeWidget _appBar() {
     final bottom = PreferredSize(
       preferredSize: const Size.fromHeight(1),
@@ -375,7 +471,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           ),
           IconButton(
             onPressed: () => setState(() => _searching = true),
-            tooltip: 'Search members',
             icon: const Icon(Icons.search, size: 23),
           ),
         ],
@@ -501,7 +596,29 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           '$count ${count == 1 ? 'member' : 'members'}',
           style: const TextStyle(color: _grey, fontSize: 13),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 14),
+        if (_canAddMembers)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: SizedBox(
+              width: double.infinity,
+              height: 42,
+              child: ElevatedButton.icon(
+                onPressed: _addMembers,
+                icon: const Icon(Icons.person_add_alt_1_rounded, size: 19),
+                label: const Text('Add members'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF12332A),
+                  foregroundColor: const Color(0xFF3DDC84),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        const SizedBox(height: 16),
       ],
     );
   }
@@ -642,26 +759,20 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                 ),
                 const PopupMenuItem(
                   value: 'remove',
-                  child: Text(
-                    'Remove from group',
-                    style: TextStyle(color: _redSoft),
-                  ),
+                  child: Text('Remove from group',
+                      style: TextStyle(color: _redSoft)),
                 ),
                 if (scheduled)
                   const PopupMenuItem(
                     value: 'cancel',
-                    child: Text(
-                      'Cancel scheduled removal',
-                      style: TextStyle(color: Colors.white),
-                    ),
+                    child: Text('Cancel scheduled removal',
+                        style: TextStyle(color: Colors.white)),
                   )
                 else
                   const PopupMenuItem(
                     value: 'later',
-                    child: Text(
-                      'Remove later...',
-                      style: TextStyle(color: Colors.white),
-                    ),
+                    child: Text('Remove later...',
+                        style: TextStyle(color: Colors.white)),
                   ),
               ],
             ),
@@ -713,16 +824,12 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                         ),
                         child: const Row(
                           children: [
-                            Icon(
-                              Icons.lock_outline_rounded,
-                              size: 17,
-                              color: _grey,
-                            ),
+                            Icon(Icons.lock_outline_rounded,
+                                size: 17, color: _grey),
                             SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                'This group is locked. Only admins and '
-                                'chosen members can send messages.',
+                                'This group is locked. Only admins and chosen members can send messages.',
                                 style: TextStyle(
                                   color: _grey,
                                   fontSize: 12.5,
@@ -748,10 +855,8 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                       const Padding(
                         padding: EdgeInsets.all(28),
                         child: Center(
-                          child: Text(
-                            'No members found.',
-                            style: TextStyle(color: _grey),
-                          ),
+                          child: Text('No members found.',
+                              style: TextStyle(color: _grey)),
                         ),
                       )
                     else
@@ -762,10 +867,8 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   }
 }
 
-/// Pick when a member gets removed: 1 minute up to 24 hours.
 class _ScheduleSheet extends StatefulWidget {
   const _ScheduleSheet({required this.name});
-
   final String name;
 
   @override
@@ -793,16 +896,12 @@ class _ScheduleSheetState extends State<_ScheduleSheet> {
   }
 
   bool get _valid => _minutes != null && _minutes! >= 1 && _minutes! <= 1440;
-
-  bool get _customBad =>
-      _custom.text.isNotEmpty && !_valid;
+  bool get _customBad => _custom.text.isNotEmpty && !_valid;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
-      ),
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
@@ -853,9 +952,7 @@ class _ScheduleSheetState extends State<_ScheduleSheet> {
                 controller: _custom,
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                onChanged: (v) => setState(() {
-                  _minutes = int.tryParse(v);
-                }),
+                onChanged: (v) => setState(() => _minutes = int.tryParse(v)),
                 style: const TextStyle(color: Colors.white, fontSize: 15),
                 decoration: InputDecoration(
                   hintText: 'Or type your own time in minutes',
@@ -864,9 +961,7 @@ class _ScheduleSheetState extends State<_ScheduleSheet> {
                   filled: true,
                   fillColor: const Color(0xFF1A1A1A),
                   contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 13,
-                  ),
+                      horizontal: 14, vertical: 13),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(14),
                     borderSide: BorderSide.none,
@@ -878,9 +973,8 @@ class _ScheduleSheetState extends State<_ScheduleSheet> {
                 width: double.infinity,
                 height: 46,
                 child: ElevatedButton(
-                  onPressed: _valid
-                      ? () => Navigator.of(context).pop(_minutes)
-                      : null,
+                  onPressed:
+                      _valid ? () => Navigator.of(context).pop(_minutes) : null,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.white,
                     foregroundColor: Colors.black,
@@ -892,9 +986,7 @@ class _ScheduleSheetState extends State<_ScheduleSheet> {
                     ),
                   ),
                   child: Text(
-                    _valid
-                        ? 'Remove in ${_fmtMins(_minutes!)}'
-                        : 'Pick a time',
+                    _valid ? 'Remove in ${_fmtMins(_minutes!)}' : 'Pick a time',
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                 ),

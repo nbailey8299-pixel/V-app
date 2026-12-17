@@ -67,7 +67,7 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
   bool get _isMuted => _myMembership?['room_muted'] == true;
 
   bool get _canSend {
-    if (_isAdmin) return false; // spectator
+    if (_isAdmin) return false;
     if (_isMuted) return false;
     return true;
   }
@@ -173,7 +173,7 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
   void _watchReactions() {
     _reactSub = _sb
         .from('message_reactions')
-        .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
+        .stream(primaryKey: ['message_id', 'user_id'])
         .eq('conversation_id', widget.roomId)
         .listen((rows) {
       if (mounted) {
@@ -234,17 +234,19 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
   }
 
   Future<void> _toggleReact(String mid, String emoji) async {
-    final mine = _reactions.any((r) =>
-        r['message_id'].toString() == mid &&
-        r['user_id'].toString() == _me &&
-        r['emoji'] == emoji);
+    final existing = _reactions
+        .where((r) =>
+            r['message_id'].toString() == mid &&
+            r['user_id'].toString() == _me)
+        .toList();
+    final same = existing.any((r) => r['emoji'] == emoji);
     try {
       await _sb
           .from('message_reactions')
           .delete()
           .eq('message_id', mid)
           .eq('user_id', _me);
-      if (!mine) {
+      if (!same) {
         await _sb.from('message_reactions').insert({
           'message_id': mid,
           'conversation_id': widget.roomId,
@@ -336,10 +338,18 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
                       color: const Color(0xFF1A1A1A),
                       onSelected: (v) {
                         Navigator.pop(sheet);
-                        if (v == 'host') _act('set_host', target: m['user_id'].toString());
-                        if (v == 'mute') _act('mute', target: m['user_id'].toString());
-                        if (v == 'unmute') _act('unmute', target: m['user_id'].toString());
-                        if (v == 'remove') _act('remove', target: m['user_id'].toString());
+                        if (v == 'host') {
+                          _act('set_host', target: m['user_id'].toString());
+                        }
+                        if (v == 'mute') {
+                          _act('mute', target: m['user_id'].toString());
+                        }
+                        if (v == 'unmute') {
+                          _act('unmute', target: m['user_id'].toString());
+                        }
+                        if (v == 'remove') {
+                          _act('remove', target: m['user_id'].toString());
+                        }
                       },
                       itemBuilder: (_) => [
                         if (_isAdmin)
@@ -386,6 +396,27 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
     );
   }
 
+  Future<Set<String>> _busyPlayers() async {
+    final busy = <String>{};
+    try {
+      final rooms = await _sb.rpc(
+        'active_tournament_rooms',
+        params: {'p_group': widget.groupId},
+      );
+      for (final r in (rooms as List)) {
+        final rid = (r as Map)['conversation_id'].toString();
+        final rows = await _sb
+            .from('conversation_members')
+            .select('user_id')
+            .eq('conversation_id', rid);
+        for (final x in rows) {
+          busy.add(x['user_id'].toString());
+        }
+      }
+    } catch (_) {}
+    return busy;
+  }
+
   Future<void> _addMorePlayers() async {
     if (_playerCount >= 6) return;
 
@@ -394,14 +425,17 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
           .from('conversation_members')
           .select('user_id')
           .eq('conversation_id', widget.groupId);
+      final busy = await _busyPlayers();
       final existing = _members.map((e) => e['user_id'].toString()).toSet();
+
       final ids = [
         for (final r in gm)
-          if (!existing.contains(r['user_id'].toString()))
+          if (!existing.contains(r['user_id'].toString()) &&
+              !busy.contains(r['user_id'].toString()))
             r['user_id'].toString(),
       ];
       if (ids.isEmpty) {
-        _toast('Everyone in the group is already here.');
+        _toast('No available members to add.');
         return;
       }
       final profs = await _sb
@@ -419,7 +453,8 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
             children: [
               for (final p in profs)
                 ListTile(
-                  leading: ChatAvatar(url: p['avatar_url']?.toString(), size: 38),
+                  leading:
+                      ChatAvatar(url: p['avatar_url']?.toString(), size: 38),
                   title: Text(
                     '${p['display_name'] ?? p['username'] ?? 'User'}',
                     style: const TextStyle(color: Colors.white),
@@ -489,7 +524,8 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     ListTile(
-                      leading: const Icon(Icons.exit_to_app, color: Colors.white),
+                      leading:
+                          const Icon(Icons.exit_to_app, color: Colors.white),
                       title: const Text('Close room view',
                           style: TextStyle(color: Colors.white)),
                       onTap: () {
@@ -499,7 +535,8 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
                     ),
                     if (_isAdmin)
                       ListTile(
-                        leading: const Icon(Icons.delete_outline, color: _red),
+                        leading:
+                            const Icon(Icons.delete_outline, color: _red),
                         title: const Text('Dissolve room',
                             style: TextStyle(color: _red)),
                         onTap: () {
@@ -555,7 +592,7 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
         }
         return ListView.builder(
           reverse: true,
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
           itemCount: msgs.length,
           itemBuilder: (context, i) {
             final m = msgs[i];
@@ -576,6 +613,7 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
               counts[e] = (counts[e] ?? 0) + 1;
               if (r['user_id'].toString() == _me) myR.add(e);
             }
+            final hasBadge = counts.isNotEmpty;
 
             return Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -592,45 +630,72 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
                     onHold: () => _actions(m),
                     onSwipe: deleted ? null : () => setState(() => _replyTo = m),
                     child: Container(
+                      margin: EdgeInsets.only(bottom: hasBadge ? 10 : 0),
                       constraints: BoxConstraints(
                         maxWidth: MediaQuery.of(context).size.width * 0.72,
                       ),
-                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                      decoration: vBubbleDecoration(mine),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
+                      child: Stack(
+                        clipBehavior: Clip.none,
                         children: [
-                          if (!mine)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 2),
-                              child: Text(
-                                name,
-                                style: const TextStyle(
-                                  color: _nameBlue,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
+                          Container(
+                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                            decoration: vBubbleDecoration(mine),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (!mine)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 2),
+                                    child: Text(
+                                      name,
+                                      style: const TextStyle(
+                                        color: _nameBlue,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                if (quoted.isNotEmpty && !deleted)
+                                  vQuoteBox(
+                                    name: _nameOf(
+                                        quoted.first['sender_id'].toString()),
+                                    text:
+                                        (quoted.first['body'] ?? '').toString(),
+                                  ),
+                                Text(
+                                  deleted
+                                      ? 'Message deleted'
+                                      : (m['body'] ?? '').toString(),
+                                  style: TextStyle(
+                                    color: deleted ? _grey : Colors.white,
+                                    fontSize: 14.5,
+                                    height: 1.3,
+                                  ),
                                 ),
-                              ),
-                            ),
-                          if (quoted.isNotEmpty && !deleted)
-                            vQuoteBox(
-                              name: _nameOf(quoted.first['sender_id'].toString()),
-                              text: (quoted.first['body'] ?? '').toString(),
-                            ),
-                          Text(
-                            deleted
-                                ? 'Message deleted'
-                                : (m['body'] ?? '').toString(),
-                            style: TextStyle(
-                              color: deleted ? _grey : Colors.white,
-                              fontSize: 14.5,
-                              height: 1.3,
+                                const SizedBox(height: 2),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Text(
+                                    _hm(m['created_at']),
+                                    style: const TextStyle(
+                                        color: _grey, fontSize: 9.5),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          vReactionPills(counts, myR, (e) {
-                            _toggleReact(m['id'].toString(), e);
-                          }),
+                          if (hasBadge)
+                            Positioned(
+                              right: 5,
+                              bottom: -9,
+                              child: VWhatsAppReactionBadge(
+                                counts: counts,
+                                mine: myR,
+                                onTap: (e) =>
+                                    _toggleReact(m['id'].toString(), e),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -642,6 +707,14 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
         );
       },
     );
+  }
+
+  String _hm(dynamic iso) {
+    final t = DateTime.tryParse('$iso')?.toLocal();
+    if (t == null) return '';
+    final h = t.hour.toString().padLeft(2, '0');
+    final m = t.minute.toString().padLeft(2, '0');
+    return '$h:$m';
   }
 
   void _actions(Map<String, dynamic> m) {
@@ -668,7 +741,8 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
             if (!_isAdmin)
               ListTile(
                 leading: const Icon(Icons.reply, color: Colors.white),
-                title: const Text('Reply', style: TextStyle(color: Colors.white)),
+                title: const Text('Reply',
+                    style: TextStyle(color: Colors.white)),
                 onTap: () {
                   Navigator.pop(ctx);
                   setState(() => _replyTo = m);

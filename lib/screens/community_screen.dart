@@ -122,7 +122,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
       _reactSub = _sb
           .from('community_reactions')
-          .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
+          .stream(primaryKey: ['message_id', 'user_id'])
           .eq('community_id', widget.communityId)
           .listen((rows) {
         if (!mounted) return;
@@ -257,17 +257,19 @@ class _CommunityScreenState extends State<CommunityScreen> {
   }
 
   Future<void> _toggleReact(String messageId, String emoji) async {
-    final mine = _reactions.any((r) =>
-        r['message_id'].toString() == messageId &&
-        r['user_id'].toString() == _me &&
-        r['emoji'] == emoji);
+    final existing = _reactions
+        .where((r) =>
+            r['message_id'].toString() == messageId &&
+            r['user_id'].toString() == _me)
+        .toList();
+    final same = existing.any((r) => r['emoji'] == emoji);
     try {
       await _sb
           .from('community_reactions')
           .delete()
           .eq('message_id', messageId)
           .eq('user_id', _me);
-      if (!mine) {
+      if (!same) {
         await _sb.from('community_reactions').insert({
           'message_id': messageId,
           'community_id': widget.communityId,
@@ -491,19 +493,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
-  Widget _chips(String id) {
-    final counts = <String, int>{};
-    final mine = <String>{};
-    for (final r in _reactions) {
-      if (r['message_id'].toString() != id) continue;
-      final e = r['emoji'].toString();
-      counts[e] = (counts[e] ?? 0) + 1;
-      if (r['user_id'].toString() == _me) mine.add(e);
-    }
-    return vReactionPills(counts, mine, (e) => _toggleReact(id, e),
-        accent: kCommAccent);
-  }
-
   Widget _roleBadge(String sid) {
     final isOwner = _community?['owner_id']?.toString() == sid;
     if (!isOwner && !_admins.contains(sid)) return const SizedBox.shrink();
@@ -528,6 +517,17 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final maxW = MediaQuery.of(context).size.width * 0.74;
 
     final quoted = _messages.where((x) => x['id'] == m['reply_to']);
+    final reacts = _reactions
+        .where((r) => r['message_id'].toString() == m['id'].toString())
+        .toList();
+    final counts = <String, int>{};
+    final myR = <String>{};
+    for (final r in reacts) {
+      final e = r['emoji'].toString();
+      counts[e] = (counts[e] ?? 0) + 1;
+      if (r['user_id'].toString() == _me) myR.add(e);
+    }
+    final hasBadge = counts.isNotEmpty;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
@@ -542,61 +542,82 @@ class _CommunityScreenState extends State<CommunityScreen> {
           VHold(
             onHold: () => _actions(m),
             child: Container(
+              margin: EdgeInsets.only(bottom: hasBadge ? 10 : 0),
               constraints: BoxConstraints(maxWidth: maxW),
-              padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
-              decoration: vBubbleDecoration(mine),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+              child: Stack(
+                clipBehavior: Clip.none,
                 children: [
-                  if (!mine)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              _nameOf(sid),
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: kCommAccent,
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
+                    decoration: vBubbleDecoration(mine),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!mine)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 3),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    _nameOf(sid),
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: kCommAccent,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                if (badge != null) ...[
+                                  const SizedBox(width: 4),
+                                  badge,
+                                ],
+                                _roleBadge(sid),
+                              ],
                             ),
                           ),
-                          if (badge != null) ...[
-                            const SizedBox(width: 4),
-                            badge,
-                          ],
-                          _roleBadge(sid),
-                        ],
+                        if (m['reply_to'] != null && quoted.isNotEmpty)
+                          vQuoteBox(
+                            name: _nameOf(
+                                quoted.first['sender_id'].toString()),
+                            text: (quoted.first['body'] ?? '').toString(),
+                            accent: kCommAccent,
+                          ),
+                        if ((m['audio_url'] ?? '').toString().isNotEmpty)
+                          VVoicePlayer(
+                              url: m['audio_url'].toString(),
+                              ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
+                        else
+                          Text(
+                            (m['body'] ?? '').toString(),
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14.5,
+                                height: 1.3),
+                          ),
+                        const SizedBox(height: 2),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Text(_hm(m['created_at'].toString()),
+                              style: const TextStyle(
+                                  color: _grey, fontSize: 9.5)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (hasBadge)
+                    Positioned(
+                      right: 5,
+                      bottom: -9,
+                      child: VWhatsAppReactionBadge(
+                        counts: counts,
+                        mine: myR,
+                        onTap: (e) => _toggleReact(m['id'].toString(), e),
                       ),
                     ),
-                  if (m['reply_to'] != null && quoted.isNotEmpty)
-                    vQuoteBox(
-                      name: _nameOf(quoted.first['sender_id'].toString()),
-                      text: (quoted.first['body'] ?? '').toString(),
-                      accent: kCommAccent,
-                    ),
-                  if ((m['audio_url'] ?? '').toString().isNotEmpty)
-                    VVoicePlayer(
-                        url: m['audio_url'].toString(),
-                        ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
-                  else
-                    Text(
-                      (m['body'] ?? '').toString(),
-                      style: const TextStyle(
-                          color: Colors.white, fontSize: 14.5, height: 1.3),
-                    ),
-                  const SizedBox(height: 3),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Text(_hm(m['created_at'].toString()),
-                        style: const TextStyle(color: _grey, fontSize: 10.5)),
-                  ),
-                  _chips(m['id'].toString()),
                 ],
               ),
             ),
