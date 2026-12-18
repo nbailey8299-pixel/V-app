@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+export 'verified_badge.dart' show VerifiedBadge;
+
 const kCommAccent = Color(0xFF2DD4BF);
 const kCommAccentSoft = Color(0x332DD4BF);
 
@@ -94,15 +96,6 @@ class CommunityBanner extends StatelessWidget {
   }
 }
 
-class VerifiedBadge extends StatelessWidget {
-  const VerifiedBadge({super.key, this.size = 18});
-  final double size;
-
-  @override
-  Widget build(BuildContext context) =>
-      Icon(Icons.verified, size: size, color: const Color(0xFF3B9BFF));
-}
-
 /// 1200 -> 1.2K, 3400000 -> 3.4M
 String fmtCount(int n) {
   if (n < 1000) return '$n';
@@ -112,7 +105,6 @@ String fmtCount(int n) {
   if (s.endsWith('.0')) s = s.substring(0, s.length - 2);
   return '$s${big ? 'M' : 'K'}';
 }
-
 
 /// Fires [onHold] after the finger stays down for [duration] (default 2s).
 /// A normal tap still works. [onDown] runs on every touch start.

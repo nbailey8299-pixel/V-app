@@ -1,87 +1,21 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
-const vVerifiedBlue = Color(0xFF1D9BF0);
+/// ONE badge for every verified account everywhere:
+/// Home, Profile, Comments, Search, Chat, Group, Community.
+/// Matches the Community info badge look (blue seal with black tick).
+const vVerifiedBlue = Color(0xFF3B9BFF);
 
 class VerifiedBadge extends StatelessWidget {
   const VerifiedBadge({
     super.key,
     this.size = 15,
-    this.color = vVerifiedBlue,
   });
 
   final double size;
-  final Color color;
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(
-        painter: _XBadgePainter(color: color),
-      ),
-    );
-  }
-}
-
-class _XBadgePainter extends CustomPainter {
-  const _XBadgePainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = size.width;
-    final center = Offset(s / 2, s / 2);
-    final outer = s / 2;
-
-    // Smooth 10-scallop seal like X / community badge
-    final inner = outer * 0.86;
-    const lobes = 10;
-    const steps = 240;
-
-    final seal = Path();
-    for (int i = 0; i <= steps; i++) {
-      final t = (i / steps) * 2 * math.pi;
-      final wave = 0.5 + 0.5 * math.cos(lobes * t);
-      final r = inner + (outer - inner) * wave;
-      final x = center.dx + r * math.cos(t);
-      final y = center.dy + r * math.sin(t);
-      if (i == 0) {
-        seal.moveTo(x, y);
-      } else {
-        seal.lineTo(x, y);
-      }
-    }
-    seal.close();
-
-    final fill = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
-    canvas.drawPath(seal, fill);
-
-    // Black tick (matches community badge look)
-    final check = Path()
-      ..moveTo(s * 0.29, s * 0.52)
-      ..lineTo(s * 0.43, s * 0.66)
-      ..lineTo(s * 0.72, s * 0.34);
-
-    final checkPaint = Paint()
-      ..color = Colors.black
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = s * 0.155
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..isAntiAlias = true;
-
-    canvas.drawPath(check, checkPaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _XBadgePainter oldDelegate) =>
-      oldDelegate.color != color;
+  Widget build(BuildContext context) =>
+      Icon(Icons.verified, size: size, color: vVerifiedBlue);
 }
 
 Widget? verifiedBadgeFor(
