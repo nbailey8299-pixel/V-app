@@ -116,7 +116,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
           .from('profiles')
           .select('id, username, display_name, avatar_url')
           .inFilter('id', ids);
-      final map = {
+      final Map<String, dynamic> map = {
         for (final p in profs) p['id'].toString(): p,
       };
       if (!mounted) return;
@@ -366,8 +366,6 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     );
   }
 
-  /// WhatsApp-style edge-to-edge status:
-  /// portrait fills screen (cover), landscape/square centered (contain).
   Widget _media() {
     const spinner = Center(
       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
@@ -386,7 +384,6 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       }
       final ar = v.value.aspectRatio;
       if (ar <= 0.85) {
-        // portrait: fill screen
         return SizedBox.expand(
           child: FittedBox(
             fit: BoxFit.cover,
@@ -398,7 +395,6 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
           ),
         );
       }
-      // landscape/square: centered full width
       final w = size.width;
       final h = w / ar;
       return Center(
@@ -474,7 +470,6 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
             style: const TextStyle(color: Colors.white),
             decoration: InputDecoration(
               hintText: 'Reply (swipe up)',
-              hintTextDirection: TextDirection.ltr,
               hintStyle: const TextStyle(color: Colors.white70),
               counterText: '',
               filled: true,
