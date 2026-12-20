@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../offline_cache.dart';
 import '../v_block.dart';
 import '../widgets/v_bubble.dart';
 import '../widgets/v_skeleton.dart';
@@ -41,19 +43,25 @@ class _CommunityScreenState extends State<CommunityScreen> {
   bool _ready = false;
   bool _announce = false;
   bool _recording = false;
+  bool _offline = false;
 
   List<Map<String, dynamic>> _messages = [];
   List<Map<String, dynamic>> _reactions = [];
+  List<Map<String, dynamic>> _optimistic = [];
   final Map<String, Map<String, dynamic>> _profiles = {};
   final Set<String> _admins = {};
 
   final Set<String> _hidden = {};
   List<String> _favs = [];
+  bool _flushing = false;
 
+  String get _cid => widget.communityId;
   String get _me => _sb.auth.currentUser?.id ?? '';
   bool get _isAdmin => _role == 'owner' || _role == 'admin';
   bool get _isOwner => _role == 'owner';
   bool get _canReact => _community?['allow_reactions'] != false;
+
+  String _k(String prefix) => 'comm_${prefix}_$_cid';
 
   @override
   void initState() {
@@ -81,18 +89,81 @@ class _CommunityScreenState extends State<CommunityScreen> {
       ));
   }
 
+  Future<void> _hydrateCache() async {
+    final cachedMeta = await OfflineCache.load(_k('meta'));
+    final cachedRole = await OfflineCache.load(_k('role'));
+    final cachedMembers = await OfflineCache.load(_k('members'));
+    final cachedAdmins = await OfflineCache.load(_k('admins'));
+    final cachedMsgs = await OfflineCache.loadList(_k('msgs'));
+    final cachedReacts = await OfflineCache.loadList(_k('reacts'));
+    final cachedProfs = await OfflineCache.load(_k('profiles'));
+    final pendingOutbox = await OfflineCache.outbox();
+
+    final pendingMsgs = <Map<String, dynamic>>[
+      for (final a in pendingOutbox)
+        if (a['type'] == 'community_message' && a['payload'] != null)
+          {
+            ...Map<String, dynamic>.from(a['payload'] as Map),
+            'id': a['_local_id'],
+            '_local_id': a['_local_id'],
+            '_pending': true,
+            'created_at': (a['_queued_at'] ?? DateTime.now().toIso8601String())
+                .toString(),
+          }
+    ];
+
+    if (!mounted) return;
+    setState(() {
+      if (cachedMeta is Map) {
+        _community = Map<String, dynamic>.from(cachedMeta);
+      }
+      if (cachedRole != null) _role = cachedRole.toString();
+      if (cachedMembers is int) {
+        _members = cachedMembers;
+      } else if (cachedMembers != null) {
+        _members = int.tryParse('$cachedMembers') ?? _members;
+      }
+      if (cachedAdmins is List) {
+        _admins
+          ..clear()
+          ..addAll(cachedAdmins.map((e) => e.toString()));
+      }
+      if (cachedMsgs.isNotEmpty) _messages = cachedMsgs;
+      if (cachedReacts.isNotEmpty) _reactions = cachedReacts;
+      if (cachedProfs is Map) {
+        for (final e in cachedProfs.entries) {
+          if (e.value is Map) {
+            _profiles[e.key.toString()] =
+                Map<String, dynamic>.from(e.value as Map);
+          }
+        }
+      }
+      if (pendingMsgs.isNotEmpty) _optimistic = pendingMsgs;
+      if (_community != null) _ready = true;
+    });
+  }
+
   Future<void> _boot() async {
+    final prefs = await SharedPreferences.getInstance();
+    _hidden.addAll(prefs.getStringList('hidden_community') ?? []);
+    _favs = prefs.getStringList('fav_emojis') ?? [];
+
+    await _hydrateCache();
+
     try {
-      await _sb.rpc('process_pending_community_deletes');
+      try {
+        await _sb.rpc('process_pending_community_deletes');
+      } catch (_) {}
+
       final c = await _sb
           .from('communities')
           .select()
-          .eq('id', widget.communityId)
+          .eq('id', _cid)
           .single();
       final me = await _sb
           .from('community_members')
           .select('role, status')
-          .eq('community_id', widget.communityId)
+          .eq('community_id', _cid)
           .eq('user_id', _me)
           .maybeSingle();
 
@@ -104,32 +175,38 @@ class _CommunityScreenState extends State<CommunityScreen> {
         return;
       }
 
-      final prefs = await SharedPreferences.getInstance();
-      _hidden.addAll(prefs.getStringList('hidden_community') ?? []);
-      _favs = prefs.getStringList('fav_emojis') ?? [];
+      await OfflineCache.save(_k('meta'), c);
+      await OfflineCache.save(_k('role'), me['role'].toString());
       await _loadMeta();
 
       _msgSub = _sb
           .from('community_messages')
           .stream(primaryKey: ['id'])
-          .eq('community_id', widget.communityId)
+          .eq('community_id', _cid)
           .order('created_at', ascending: false)
           .listen((rows) {
         final list = List<Map<String, dynamic>>.from(rows);
         list.sort((a, b) =>
             b['created_at'].toString().compareTo(a['created_at'].toString()));
         if (!mounted) return;
-        setState(() => _messages = list);
+        setState(() {
+          _messages = list;
+          _offline = false;
+        });
+        OfflineCache.save(_k('msgs'), list);
         _loadProfiles(list.map((e) => e['sender_id'].toString()));
+        unawaited(_flushOutbox());
       }, onError: (_) {});
 
       _reactSub = _sb
           .from('community_reactions')
           .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
-          .eq('community_id', widget.communityId)
+          .eq('community_id', _cid)
           .listen((rows) {
+        final list = List<Map<String, dynamic>>.from(rows);
         if (!mounted) return;
-        setState(() => _reactions = List<Map<String, dynamic>>.from(rows));
+        setState(() => _reactions = list);
+        OfflineCache.save(_k('reacts'), list);
       }, onError: (_) {});
 
       if (!mounted) return;
@@ -137,9 +214,18 @@ class _CommunityScreenState extends State<CommunityScreen> {
         _community = Map<String, dynamic>.from(c as Map);
         _role = me['role'].toString();
         _ready = true;
+        _offline = false;
       });
+
+      unawaited(_flushOutbox());
     } catch (e) {
-      if (mounted) {
+      if (!mounted) return;
+      if (_community != null) {
+        setState(() {
+          _ready = true;
+          _offline = true;
+        });
+      } else {
         _toast('Could not open community.');
         Navigator.of(context).pop();
       }
@@ -148,21 +234,25 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   Future<void> _loadMeta() async {
     try {
-      final stats = await _sb
-          .rpc('community_stats', params: {'cid': widget.communityId});
+      final stats =
+          await _sb.rpc('community_stats', params: {'cid': _cid});
       final admins = await _sb
           .from('community_members')
           .select('user_id')
-          .eq('community_id', widget.communityId)
+          .eq('community_id', _cid)
           .eq('status', 'active')
           .or('role.eq.owner,role.eq.admin');
+      final count =
+          (Map<String, dynamic>.from(stats as Map)['current'] ?? 0) as int;
+      final adminIds = [for (final r in admins) r['user_id'].toString()];
+      await OfflineCache.save(_k('members'), count);
+      await OfflineCache.save(_k('admins'), adminIds);
       if (!mounted) return;
       setState(() {
-        _members =
-            (Map<String, dynamic>.from(stats as Map)['current'] ?? 0) as int;
+        _members = count;
         _admins
           ..clear()
-          ..addAll([for (final r in admins) r['user_id'].toString()]);
+          ..addAll(adminIds);
       });
     } catch (_) {}
   }
@@ -172,8 +262,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
       final c = await _sb
           .from('communities')
           .select()
-          .eq('id', widget.communityId)
+          .eq('id', _cid)
           .single();
+      await OfflineCache.save(_k('meta'), c);
       await _loadMeta();
       if (mounted) {
         setState(() => _community = Map<String, dynamic>.from(c as Map));
@@ -197,6 +288,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           _profiles[m['id'].toString()] = m;
         }
       });
+      await OfflineCache.save(_k('profiles'), _profiles);
     } catch (_) {}
   }
 
@@ -217,6 +309,54 @@ class _CommunityScreenState extends State<CommunityScreen> {
         '${t.minute.toString().padLeft(2, '0')}';
   }
 
+  Future<void> _flushOutbox() async {
+    if (_flushing || _offline) return;
+    _flushing = true;
+    try {
+      final actions = await OfflineCache.outbox();
+      for (final a in actions) {
+        final type = a['type']?.toString();
+        if (type != 'community_message' && type != 'community_voice') continue;
+        final payloadRaw = a['payload'];
+        if (payloadRaw is! Map) continue;
+        final payload = <String, dynamic>{};
+        for (final e in payloadRaw.entries) {
+          if (!e.key.toString().startsWith('_')) payload[e.key.toString()] = e.value;
+        }
+        final lid = a['_local_id']?.toString() ?? '';
+        try {
+          if (type == 'community_voice') {
+            final path = a['local_media_path']?.toString();
+            if (path == null || path.isEmpty || !File(path).existsSync()) {
+              await OfflineCache.removeAction(lid);
+              if (mounted) {
+                setState(() => _optimistic
+                    .removeWhere((o) => o['_local_id']?.toString() == lid));
+              }
+              continue;
+            }
+            final url = await vUploadVoice(path);
+            await _sb.from('community_messages').insert({
+              ...payload,
+              'audio_url': url,
+            });
+          } else {
+            await _sb.from('community_messages').insert(payload);
+          }
+          await OfflineCache.removeAction(lid);
+          if (mounted) {
+            setState(() =>
+                _optimistic.removeWhere((o) => o['_local_id']?.toString() == lid));
+          }
+        } catch (_) {
+          break;
+        }
+      }
+    } finally {
+      _flushing = false;
+    }
+  }
+
   Future<void> _send() async {
     if (!_isAdmin) return;
     final text = _ctrl.text.trim();
@@ -225,15 +365,30 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
     _ctrl.clear();
     setState(() => _announce = false);
+    final payload = {
+      'community_id': _cid,
+      'sender_id': _me,
+      'body': text,
+      'is_announcement': isAnn,
+    };
     try {
-      await _sb.from('community_messages').insert({
-        'community_id': widget.communityId,
-        'sender_id': _me,
-        'body': text,
-        'is_announcement': isAnn,
-      });
+      await _sb.from('community_messages').insert(payload);
     } catch (_) {
-      _toast('Could not send.');
+      final lid = await OfflineCache.queueAction(
+        type: 'community_message',
+        payload: payload,
+      );
+      final local = {
+        ...payload,
+        'id': lid,
+        '_local_id': lid,
+        '_pending': true,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      };
+      if (mounted) {
+        setState(() => _optimistic = [local, ..._optimistic]);
+      }
+      _toast('No connection. Message will send when online.');
     }
   }
 
@@ -245,7 +400,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
     try {
       final url = await vUploadVoice(path);
       await _sb.from('community_messages').insert({
-        'community_id': widget.communityId,
+        'community_id': _cid,
         'sender_id': _me,
         'body': kVoiceText,
         'audio_url': url,
@@ -253,7 +408,18 @@ class _CommunityScreenState extends State<CommunityScreen> {
         'is_announcement': false,
       });
     } catch (_) {
-      _toast('Could not send the voice message.');
+      await OfflineCache.queueAction(
+        type: 'community_voice',
+        payload: {
+          'community_id': _cid,
+          'sender_id': _me,
+          'body': kVoiceText,
+          'audio_ms': ms,
+          'is_announcement': false,
+        },
+        localMediaPath: path,
+      );
+      _toast('No connection. Voice note will send when online.');
     } finally {
       if (mounted) setState(() => _recording = false);
     }
@@ -274,7 +440,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       if (!same) {
         _reactions.add({
           'message_id': messageId,
-          'community_id': widget.communityId,
+          'community_id': _cid,
           'user_id': _me,
           'emoji': emoji,
         });
@@ -290,7 +456,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       if (!same) {
         await _sb.from('community_reactions').insert({
           'message_id': messageId,
-          'community_id': widget.communityId,
+          'community_id': _cid,
           'user_id': _me,
           'emoji': emoji,
         });
@@ -362,7 +528,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
     try {
       final res = await _sb
-          .rpc('request_delete_community', params: {'p_cid': widget.communityId});
+          .rpc('request_delete_community', params: {'p_cid': _cid});
       if (!mounted) return;
       if (res == 'scheduled') {
         _toast('Community will delete in 24h (>50 members).');
@@ -379,7 +545,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   Future<void> _openInfo() async {
     final left = await Navigator.of(context).push<bool>(MaterialPageRoute(
-      builder: (_) => CommunityInfoScreen(communityId: widget.communityId),
+      builder: (_) => CommunityInfoScreen(communityId: _cid),
     ));
     if (!mounted) return;
     if (left == true) {
@@ -390,6 +556,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
   }
 
   void _actions(Map<String, dynamic> m) {
+    if (m['_pending'] == true) {
+      _toast('Still sending...');
+      return;
+    }
     final id = m['id'].toString();
     final sender = m['sender_id'].toString();
     final mine = sender == _me;
@@ -462,8 +632,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               ),
             if (!mine)
               ListTile(
-                leading:
-                    const Icon(Icons.block_outlined, color: Colors.white),
+                leading: const Icon(Icons.block_outlined, color: Colors.white),
                 title: const Text('Block user',
                     style: TextStyle(color: Colors.white)),
                 onTap: () async {
@@ -473,8 +642,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               ),
             if (!mine)
               ListTile(
-                leading:
-                    const Icon(Icons.flag_outlined, color: Colors.white),
+                leading: const Icon(Icons.flag_outlined, color: Colors.white),
                 title: const Text('Report',
                     style: TextStyle(color: Colors.white)),
                 onTap: () {
@@ -547,9 +715,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final p = _profiles[sid];
     final badge = verifiedBadgeFor(p, size: 12);
     final maxW = MediaQuery.of(context).size.width * 0.76;
+    final pending = m['_pending'] == true;
+    final mid = m['id'].toString();
 
     final reacts = _reactions
-        .where((r) => r['message_id'].toString() == m['id'].toString())
+        .where((r) => r['message_id'].toString() == mid)
         .toList();
     final counts = <String, int>{};
     final myR = <String>{};
@@ -621,10 +791,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
                             padding: const EdgeInsets.only(bottom: 6),
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(12),
-                              child: Image.network(
-                                m['attachment_url'].toString(),
+                              child: _LocalOrNetworkImage(
+                                url: m['attachment_url'].toString(),
                                 width: 220,
-                                fit: BoxFit.cover,
                               ),
                             ),
                           ),
@@ -643,9 +812,19 @@ class _CommunityScreenState extends State<CommunityScreen> {
                         const SizedBox(height: 2),
                         Align(
                           alignment: Alignment.centerRight,
-                          child: Text(_hm(m['created_at'].toString()),
-                              style: const TextStyle(
-                                  color: _grey, fontSize: 9.5)),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (pending) ...[
+                                const Icon(Icons.schedule_rounded,
+                                    color: _grey, size: 10),
+                                const SizedBox(width: 3),
+                              ],
+                              Text(_hm(m['created_at'].toString()),
+                                  style: const TextStyle(
+                                      color: _grey, fontSize: 9.5)),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -657,7 +836,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       child: VWhatsAppReactionBadge(
                         counts: counts,
                         mine: myR,
-                        onTap: (e) => _toggleReact(m['id'].toString(), e),
+                        onTap: (e) => _toggleReact(mid, e),
                       ),
                     ),
                 ],
@@ -670,7 +849,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
   }
 
   Widget _composer() {
-    // Clean WhatsApp channel style: nothing at the bottom for non-admins.
     if (!_isAdmin) return const SizedBox.shrink();
 
     return SafeArea(
@@ -765,9 +943,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final roots = _messages
+    final combined = [..._optimistic, ..._messages];
+    final roots = combined
         .where((m) => !_hidden.contains(m['id'].toString()))
-        .toList();
+        .toList()
+      ..sort((a, b) =>
+          '${b['created_at']}'.compareTo('${a['created_at']}'));
+
     final c = _community;
     return Scaffold(
       backgroundColor: Colors.black,
@@ -805,8 +987,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                         ]),
                         Text(
                           _members == 1 ? '1 member' : '$_members members',
-                          style:
-                              const TextStyle(color: _grey, fontSize: 12),
+                          style: const TextStyle(color: _grey, fontSize: 12),
                         ),
                       ],
                     ),
@@ -820,8 +1001,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             onSelected: (v) async {
               if (v == 'info') _openInfo();
               if (v == 'leave') {
-                await _sb.rpc('leave_community',
-                    params: {'cid': widget.communityId});
+                await _sb.rpc('leave_community', params: {'cid': _cid});
                 if (mounted) Navigator.of(context).pop();
               }
               if (v == 'delete') _deleteCommunity();
@@ -829,8 +1009,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
             itemBuilder: (_) => [
               const PopupMenuItem(
                 value: 'info',
-                child: Text('Community info',
-                    style: TextStyle(color: Colors.white)),
+                child:
+                    Text('Community info', style: TextStyle(color: Colors.white)),
               ),
               if (!_isOwner)
                 const PopupMenuItem(
@@ -854,9 +1034,24 @@ class _CommunityScreenState extends State<CommunityScreen> {
             )
           : Column(children: [
               _pinnedBar(),
+              if (_offline)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(16, 7, 16, 7),
+                  color: const Color(0xFF101216),
+                  child: const Row(children: [
+                    Icon(Icons.cloud_off_rounded, size: 14, color: _grey),
+                    SizedBox(width: 8),
+                    Text("You're offline. Showing saved messages.",
+                        style: TextStyle(color: _grey, fontSize: 12)),
+                  ]),
+                ),
               Expanded(
                 child: roots.isEmpty
-                    ? const SizedBox.shrink()
+                    ? const Center(
+                        child: Text('No messages yet.',
+                            style: TextStyle(color: _grey)),
+                      )
                     : ListView.builder(
                         reverse: true,
                         padding: const EdgeInsets.symmetric(vertical: 10),
@@ -866,6 +1061,32 @@ class _CommunityScreenState extends State<CommunityScreen> {
               ),
               _composer(),
             ]),
+    );
+  }
+}
+
+class _LocalOrNetworkImage extends StatelessWidget {
+  const _LocalOrNetworkImage({required this.url, this.width});
+  final String url;
+  final double? width;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<String?>(
+      future: OfflineCache.localPathForMedia(url),
+      builder: (context, snap) {
+        final local = snap.data;
+        if (local != null && local.isNotEmpty && File(local).existsSync()) {
+          return Image.file(
+            File(local),
+            width: width,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) =>
+                Image.network(url, width: width, fit: BoxFit.cover),
+          );
+        }
+        return Image.network(url, width: width, fit: BoxFit.cover);
+      },
     );
   }
 }

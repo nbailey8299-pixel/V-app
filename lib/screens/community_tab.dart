@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../offline_cache.dart';
 import 'community_screen.dart';
 import 'community_widgets.dart';
 
@@ -22,6 +23,7 @@ class _CommunityTabState extends State<CommunityTab> {
   final _searchCtrl = TextEditingController();
 
   bool _loading = true;
+  bool _offline = false;
   String _query = '';
   List<Map<String, dynamic>> _mine = [];
   List<Map<String, dynamic>> _discover = [];
@@ -51,12 +53,50 @@ class _CommunityTabState extends State<CommunityTab> {
       ));
   }
 
+  Future<void> _hydrateFromCache() async {
+    final cachedMine = await OfflineCache.loadList('comm_mine');
+    final cachedDiscover = await OfflineCache.loadList('comm_discover');
+    final cachedMuted = await OfflineCache.load('comm_muted');
+    final cachedRoles = await OfflineCache.load('comm_roles');
+
+    if (!mounted) return;
+    if (cachedMuted is Map) {
+      _muted
+        ..clear()
+        ..addAll({
+          for (final e in cachedMuted.entries)
+            e.key.toString(): e.value == true,
+        });
+    }
+    if (cachedRoles is Map) {
+      _roles
+        ..clear()
+        ..addAll({
+          for (final e in cachedRoles.entries) e.key.toString(): '${e.value}',
+        });
+    }
+    if (cachedMine.isNotEmpty || cachedDiscover.isNotEmpty) {
+      setState(() {
+        _mine = cachedMine;
+        _discover = cachedDiscover;
+        _loading = false;
+      });
+    }
+  }
+
   Future<void> _load() async {
     final uid = _sb.auth.currentUser?.id;
     if (uid == null) {
+      await _hydrateFromCache();
       if (mounted) setState(() => _loading = false);
       return;
     }
+
+    await _hydrateFromCache();
+    if (mounted && (_mine.isNotEmpty || _discover.isNotEmpty)) {
+      _loading = false;
+    }
+
     try {
       final mem = await _sb
           .from('community_members')
@@ -85,14 +125,26 @@ class _CommunityTabState extends State<CommunityTab> {
       final other =
           list.where((c) => !ids.contains(c['id'].toString())).toList();
 
+      await OfflineCache.save('comm_mine', mine);
+      await OfflineCache.save('comm_discover', other);
+      await OfflineCache.save('comm_muted', _muted);
+      await OfflineCache.save('comm_roles', _roles);
+
       if (!mounted) return;
       setState(() {
         _mine = mine;
         _discover = other;
         _loading = false;
+        _offline = false;
       });
     } catch (e) {
-      if (mounted) {
+      if (!mounted) return;
+      if (_mine.isNotEmpty || _discover.isNotEmpty) {
+        setState(() {
+          _loading = false;
+          _offline = true;
+        });
+      } else {
         setState(() => _loading = false);
         _toast('Could not load communities: $e', secs: 8);
       }
@@ -154,6 +206,7 @@ class _CommunityTabState extends State<CommunityTab> {
     setState(() => _muted[id] = next);
     try {
       await _sb.rpc('set_community_muted', params: {'cid': id, 'p_muted': next});
+      await OfflineCache.save('comm_muted', _muted);
     } catch (_) {
       if (mounted) setState(() => _muted[id] = !next);
       _toast('Could not update.');
@@ -559,6 +612,16 @@ class _CommunityTabState extends State<CommunityTab> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.only(bottom: 96),
             children: [
+              if (_offline)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(18, 8, 18, 0),
+                  child: Row(children: [
+                    Icon(Icons.cloud_off_rounded, size: 15, color: _grey),
+                    SizedBox(width: 8),
+                    Text("You're offline. Showing saved communities.",
+                        style: TextStyle(color: _grey, fontSize: 12.5)),
+                  ]),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                 child: Container(

@@ -1,14 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../offline_cache.dart';
+import '../widgets/v_bubble.dart';
+import '../widgets/v_voice.dart';
 import 'chat_screen.dart' show ChatAvatar;
 import 'group_info_screen.dart';
 import 'tournament_room_screen.dart';
 import 'verified_badge.dart';
-import '../widgets/v_bubble.dart';
-import '../widgets/v_voice.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _line = Color(0xFF1E1E1E);
@@ -34,14 +36,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   final _input = TextEditingController();
   final _focus = FocusNode();
 
-  late final Stream<List<Map<String, dynamic>>> _stream = _sb
-      .from('messages')
-      .stream(primaryKey: ['id'])
-      .eq('conversation_id', widget.conversationId)
-      .order('created_at', ascending: false)
-      .limit(100);
-
+  StreamSubscription<List<Map<String, dynamic>>>? _msgSub;
   StreamSubscription<dynamic>? _reactSub;
+
+  List<Map<String, dynamic>> _messages = [];
+  List<Map<String, dynamic>> _optimistic = [];
   List<Map<String, dynamic>> _reactions = [];
   Map<String, dynamic>? _replyTo;
   Map<String, dynamic> _settings = {};
@@ -53,23 +52,31 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   bool _sending = false;
   bool _left = false;
   bool _recording = false;
+  bool _messagesLoaded = false;
+  bool _offline = false;
+  bool _flushing = false;
   Timer? _poll;
 
   String get _me => _sb.auth.currentUser?.id ?? '';
+  String get _cid => widget.conversationId;
   bool get _isAdmin => _state?['my_role'] == 'admin';
   bool get _canPin => _isAdmin || _settings['members_can_pin'] == true;
+
+  String _k(String prefix) => 'group_${prefix}_$_cid';
 
   @override
   void initState() {
     super.initState();
     _setActive(true);
+    _loadLocal();
+    _hydrateCache();
+    _watchMessages();
+    _watchReactions();
     _loadState();
     _loadPeople();
     _loadSettings();
     _loadRooms();
-    _watchReactions();
     _markRead();
-    _loadLocal();
 
     _poll = Timer.periodic(const Duration(seconds: 6), (_) {
       _loadState();
@@ -82,6 +89,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   void dispose() {
     _poll?.cancel();
     _setActive(false);
+    _msgSub?.cancel();
     _reactSub?.cancel();
     _markRead();
     _input.dispose();
@@ -89,10 +97,166 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     super.dispose();
   }
 
+  Future<void> _hydrateCache() async {
+    final cachedMsgs = await OfflineCache.loadList(_k('msgs'));
+    final cachedReacts = await OfflineCache.loadList(_k('reacts'));
+    final cachedState = await OfflineCache.load(_k('state'));
+    final cachedSettings = await OfflineCache.load(_k('settings'));
+    final cachedPeople = await OfflineCache.load(_k('people'));
+    final pending = await OfflineCache.pending();
+
+    final pendingThis = <Map<String, dynamic>>[
+      for (final m in pending)
+        if (m['conversation_id']?.toString() == _cid)
+          {
+            ...m,
+            'id': (m['_client_id'] ?? m['_local_id']).toString(),
+            '_local_id': (m['_client_id'] ?? m['_local_id']).toString(),
+            '_pending': true,
+            'created_at': (m['created_at'] ??
+                    m['_queued_at'] ??
+                    DateTime.now().toUtc().toIso8601String())
+                .toString(),
+          }
+    ];
+
+    if (!mounted) return;
+    setState(() {
+      _messages = cachedMsgs;
+      _reactions = cachedReacts;
+      if (cachedState is Map) {
+        _state = Map<String, dynamic>.from(cachedState);
+        _title = (_state?['name'] ?? _title).toString();
+      }
+      if (cachedSettings is Map) {
+        _settings = Map<String, dynamic>.from(cachedSettings);
+      }
+      if (cachedPeople is Map) {
+        final out = <String, Map<String, dynamic>>{};
+        for (final e in cachedPeople.entries) {
+          if (e.value is Map) {
+            out[e.key.toString()] = Map<String, dynamic>.from(e.value as Map);
+          }
+        }
+        _people = out;
+      }
+      _optimistic = pendingThis;
+      _messagesLoaded = true;
+    });
+  }
+
+  void _watchMessages() {
+    _msgSub = _sb
+        .from('messages')
+        .stream(primaryKey: ['id'])
+        .eq('conversation_id', _cid)
+        .order('created_at', ascending: false)
+        .limit(100)
+        .listen((rows) {
+      if (!mounted) return;
+      final list = List<Map<String, dynamic>>.from(rows);
+      setState(() {
+        _messages = list;
+        _messagesLoaded = true;
+        _offline = false;
+      });
+      OfflineCache.save(_k('msgs'), list);
+      unawaited(_flushPending());
+      unawaited(_flushOutbox());
+    }, onError: (_) {
+      if (mounted) {
+        setState(() {
+          _offline = true;
+          _messagesLoaded = true;
+        });
+      }
+    });
+  }
+
+  Future<void> _flushPending() async {
+    if (_flushing || _optimistic.isEmpty) return;
+    _flushing = true;
+    try {
+      final list = await OfflineCache.pending();
+      for (final m in list) {
+        if (m['conversation_id']?.toString() != _cid) continue;
+        final payload = <String, dynamic>{};
+        m.forEach((k, v) {
+          if (!k.toString().startsWith('_')) payload[k.toString()] = v;
+        });
+        try {
+          final res =
+              await _sb.from('messages').insert(payload).select().single();
+          await OfflineCache.removePending(m['_local_id'].toString());
+          final lid = (m['_client_id'] ?? m['_local_id']).toString();
+          if (mounted) {
+            setState(() {
+              _optimistic.removeWhere((o) => o['_local_id'].toString() == lid);
+              final row = Map<String, dynamic>.from(res as Map);
+              if (!_messages.any((x) => x['id'].toString() == row['id'].toString())) {
+                _messages = [row, ..._messages];
+              }
+            });
+          }
+        } catch (_) {
+          break;
+        }
+      }
+    } finally {
+      _flushing = false;
+    }
+  }
+
+  Future<void> _flushOutbox() async {
+    if (_offline) return;
+    try {
+      final actions = await OfflineCache.outbox();
+      for (final a in actions) {
+        if (a['type'] != 'group_voice') continue;
+        final payloadRaw = a['payload'];
+        if (payloadRaw is! Map) continue;
+        if (payloadRaw['conversation_id']?.toString() != _cid) continue;
+        final payload = <String, dynamic>{};
+        for (final e in payloadRaw.entries) {
+          if (!e.key.toString().startsWith('_')) payload[e.key.toString()] = e.value;
+        }
+        final lid = a['_local_id']?.toString() ?? '';
+        try {
+          final path = a['local_media_path']?.toString();
+          if (path == null || path.isEmpty || !File(path).existsSync()) {
+            await OfflineCache.removeAction(lid);
+            continue;
+          }
+          final url = await vUploadVoice(path);
+          await _sb.from('messages').insert({
+            ...payload,
+            'audio_url': url,
+          });
+          await OfflineCache.removeAction(lid);
+        } catch (_) {
+          break;
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _watchReactions() {
+    _reactSub = _sb
+        .from('message_reactions')
+        .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
+        .eq('conversation_id', _cid)
+        .listen((rows) {
+      final list = List<Map<String, dynamic>>.from(rows);
+      if (!mounted) return;
+      setState(() => _reactions = list);
+      OfflineCache.save(_k('reacts'), list);
+    }, onError: (_) {});
+  }
+
   Future<void> _setActive(bool active) async {
     try {
       await _sb.rpc('chat_set_active', params: {
-        'p_cid': widget.conversationId,
+        'p_cid': _cid,
         'p_active': active,
       });
     } catch (_) {}
@@ -101,8 +265,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   Future<void> _loadRooms() async {
     try {
       await _sb.rpc('process_expired_rooms');
-      final r = await _sb.rpc('active_tournament_rooms',
-          params: {'p_group': widget.conversationId});
+      final r = await _sb.rpc('active_tournament_rooms', params: {'p_group': _cid});
       if (!mounted) return;
       setState(() {
         _rooms = [
@@ -125,28 +288,18 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   Future<void> _markRead() async {
     try {
-      await _sb.rpc('group_mark_read', params: {'p_cid': widget.conversationId});
+      await _sb.rpc('group_mark_read', params: {'p_cid': _cid});
     } catch (_) {}
-  }
-
-  void _watchReactions() {
-    _reactSub = _sb
-        .from('message_reactions')
-        .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
-        .eq('conversation_id', widget.conversationId)
-        .listen((rows) {
-      if (!mounted) return;
-      setState(() => _reactions = List<Map<String, dynamic>>.from(rows));
-    }, onError: (_) {});
   }
 
   Future<void> _loadSettings() async {
     try {
-      final r = await _sb
-          .rpc('group_get_settings', params: {'p_cid': widget.conversationId});
+      final r = await _sb.rpc('group_get_settings', params: {'p_cid': _cid});
       final list = r as List;
       if (list.isNotEmpty && mounted) {
-        setState(() => _settings = Map<String, dynamic>.from(list.first as Map));
+        final s = Map<String, dynamic>.from(list.first as Map);
+        setState(() => _settings = s);
+        await OfflineCache.save(_k('settings'), s);
       }
     } catch (_) {}
   }
@@ -157,12 +310,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         await _sb.rpc('process_due_removals');
       } catch (_) {}
 
-      final r = await _sb
-          .rpc('group_state', params: {'p_cid': widget.conversationId});
+      final r = await _sb.rpc('group_state', params: {'p_cid': _cid});
       final list = r as List;
 
       if (list.isEmpty) {
-        if (mounted && !_left) {
+        if (mounted && !_left && !_offline) {
           _left = true;
           _toast('You are no longer in this group.');
           Navigator.of(context).pop();
@@ -172,17 +324,20 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
       if (!mounted) return;
       final s = Map<String, dynamic>.from(list.first as Map);
+      await OfflineCache.save(_k('state'), s);
       setState(() {
         _state = s;
         _title = (s['name'] ?? _title).toString();
+        _offline = false;
       });
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _offline = true);
+    }
   }
 
   Future<void> _loadPeople() async {
     try {
-      final r = await _sb
-          .rpc('group_members', params: {'p_cid': widget.conversationId});
+      final r = await _sb.rpc('group_members', params: {'p_cid': _cid});
       final list = [
         for (final x in (r as List)) Map<String, dynamic>.from(x as Map),
       ];
@@ -207,15 +362,15 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       }
 
       if (!mounted) return;
-      setState(() {
-        _people = {
-          for (final m in list)
-            m['user_id'].toString(): {
-              ...m,
-              ...?profMap[m['user_id'].toString()],
-            },
-        };
-      });
+      final merged = <String, Map<String, dynamic>>{
+        for (final m in list)
+          m['user_id'].toString(): {
+            ...m,
+            ...?profMap[m['user_id'].toString()],
+          },
+      };
+      setState(() => _people = merged);
+      await OfflineCache.save(_k('people'), merged);
     } catch (_) {}
   }
 
@@ -241,22 +396,54 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final text = _input.text.trim();
     if (text.isEmpty || _sending || !_canSend) return;
     final reply = _replyTo;
-    setState(() => _sending = true);
+    _input.clear();
+    if (mounted) setState(() => _replyTo = null);
+
+    final localId = 'local_${DateTime.now().microsecondsSinceEpoch}';
+    final payload = <String, dynamic>{
+      'conversation_id': _cid,
+      'sender_id': _me,
+      'body': text,
+      if (reply != null) 'reply_to': reply['id'],
+    };
+    final optimistic = <String, dynamic>{
+      ...payload,
+      'id': localId,
+      '_local_id': localId,
+      '_pending': true,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+    };
+
+    setState(() {
+      _sending = true;
+      _optimistic = [optimistic, ..._optimistic];
+    });
 
     try {
-      await _sb.from('messages').insert({
-        'conversation_id': widget.conversationId,
-        'sender_id': _me,
-        'body': text,
-        if (reply != null) 'reply_to': reply['id'],
-      });
-      _input.clear();
-      if (mounted) setState(() => _replyTo = null);
+      final res = await _sb.from('messages').insert(payload).select().single();
+      if (mounted) {
+        setState(() {
+          _optimistic
+              .removeWhere((o) => o['_local_id']?.toString() == localId);
+          final row = Map<String, dynamic>.from(res as Map);
+          if (!_messages.any((m) => m['id'].toString() == row['id'].toString())) {
+            _messages = [row, ..._messages];
+          }
+        });
+      }
     } on PostgrestException catch (e) {
+      if (mounted) {
+        setState(() => _optimistic
+            .removeWhere((o) => o['_local_id']?.toString() == localId));
+      }
       _toast(e.message);
       _loadState();
     } catch (_) {
-      _toast('Could not send. Try again.');
+      await OfflineCache.queueMessage({
+        ...payload,
+        '_client_id': localId,
+      });
+      _toast('No connection. Message will send when online.');
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -271,7 +458,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     try {
       final url = await vUploadVoice(path);
       await _sb.from('messages').insert({
-        'conversation_id': widget.conversationId,
+        'conversation_id': _cid,
         'sender_id': _me,
         'body': kVoiceText,
         'audio_url': url,
@@ -283,7 +470,18 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       _toast(e.message);
       _loadState();
     } catch (_) {
-      _toast('Could not send the voice message.');
+      await OfflineCache.queueAction(
+        type: 'group_voice',
+        payload: {
+          'conversation_id': _cid,
+          'sender_id': _me,
+          'body': kVoiceText,
+          'audio_ms': ms,
+          if (reply != null) 'reply_to': reply['id'],
+        },
+        localMediaPath: path,
+      );
+      _toast('No connection. Voice note will send when online.');
     } finally {
       if (mounted) setState(() => _recording = false);
     }
@@ -316,6 +514,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   bool _canUnsend(Map<String, dynamic> m) =>
+      m['_pending'] != true &&
       m['sender_id'].toString() == _me &&
       DateTime.now().difference(DateTime.parse(m['created_at'].toString())) <
           const Duration(minutes: 10);
@@ -335,7 +534,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       if (!same) {
         _reactions.add({
           'message_id': mid,
-          'conversation_id': widget.conversationId,
+          'conversation_id': _cid,
           'user_id': _me,
           'emoji': emoji,
         });
@@ -351,7 +550,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       if (!same) {
         await _sb.from('message_reactions').insert({
           'message_id': mid,
-          'conversation_id': widget.conversationId,
+          'conversation_id': _cid,
           'user_id': _me,
           'emoji': emoji,
         });
@@ -392,7 +591,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   Future<void> _openInfo() async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => GroupInfoScreen(conversationId: widget.conversationId),
+        builder: (_) => GroupInfoScreen(conversationId: _cid),
       ),
     );
     if (mounted) {
@@ -434,7 +633,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
     try {
       await _sb.rpc('leave_group_or_delete', params: {
-        'p_cid': widget.conversationId,
+        'p_cid': _cid,
         'p_delete': delete,
       });
       if (mounted) Navigator.of(context).pop();
@@ -462,8 +661,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   Future<void> _openTournamentCreator() async {
     if (!_isAdmin) return;
 
-    final gm = await _sb
-        .rpc('group_members', params: {'p_cid': widget.conversationId});
+    final gm = await _sb.rpc('group_members', params: {'p_cid': _cid});
     final busy = await _usersInActiveRooms();
 
     final candidates = [
@@ -521,10 +719,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                         final id = p['user_id'].toString();
                         final on = picked.contains(id);
                         final isHost = hostId == id;
-                        final name = (p['display_name'] ??
-                                p['username'] ??
-                                'Member')
-                            .toString();
+                        final name =
+                            (p['display_name'] ?? p['username'] ?? 'Member')
+                                .toString();
                         return CheckboxListTile(
                           value: on,
                           activeColor: Colors.white,
@@ -575,8 +772,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                               } else {
                                 picked.remove(id);
                                 if (hostId == id) {
-                                  hostId =
-                                      picked.isEmpty ? null : picked.first;
+                                  hostId = picked.isEmpty ? null : picked.first;
                                 }
                               }
                             });
@@ -598,7 +794,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                                   final cid = await _sb.rpc(
                                     'create_tournament_room',
                                     params: {
-                                      'p_group': widget.conversationId,
+                                      'p_group': _cid,
                                       'p_members': picked.toList(),
                                       'p_host': hostId ?? picked.first,
                                       'p_topic': 'Tournament',
@@ -610,7 +806,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                                     MaterialPageRoute(
                                       builder: (_) => TournamentRoomScreen(
                                         roomId: cid.toString(),
-                                        groupId: widget.conversationId,
+                                        groupId: _cid,
                                       ),
                                     ),
                                   );
@@ -660,7 +856,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                   MaterialPageRoute(
                     builder: (_) => TournamentRoomScreen(
                       roomId: r['conversation_id'].toString(),
-                      groupId: widget.conversationId,
+                      groupId: _cid,
                     ),
                   ),
                 );
@@ -703,6 +899,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   void _actions(Map<String, dynamic> m) {
     if (m['deleted_at'] != null) return;
+    if (m['_pending'] == true) {
+      _toast('Still sending...');
+      return;
+    }
     final id = m['id'].toString();
 
     showModalBottomSheet(
@@ -793,6 +993,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final sender = m['sender_id'].toString();
     final mine = sender == _me;
     final deleted = m['deleted_at'] != null;
+    final pending = m['_pending'] == true;
 
     final older = i + 1 < msgs.length ? msgs[i + 1] : null;
     final firstOfRun = older == null || older['sender_id'].toString() != sender;
@@ -813,7 +1014,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       counts[e] = (counts[e] ?? 0) + 1;
       if (r['user_id'].toString() == _me) myR.add(e);
     }
-    final hasBadge = counts.isNotEmpty;
+    final hasBadge = counts.isNotEmpty && !pending;
 
     return Padding(
       padding: EdgeInsets.only(top: firstOfRun ? 8 : 2),
@@ -828,7 +1029,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           ],
           VHold(
             onHold: () => _actions(m),
-            onSwipe: (_canSend && !deleted) ? () => _startReply(m) : null,
+            onSwipe: (_canSend && !deleted && !pending) ? () => _startReply(m) : null,
             child: Container(
               margin: EdgeInsets.only(bottom: hasBadge ? 10 : 0),
               constraints: BoxConstraints(maxWidth: maxW),
@@ -865,7 +1066,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                               ],
                             ),
                           ),
-                        if (quoted.isNotEmpty && !deleted)
+                        if (quoted.isNotEmpty && !deleted && !pending)
                           vQuoteBox(
                             name: quoted.first['sender_id'].toString() == _me
                                 ? 'You'
@@ -894,10 +1095,20 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                         const SizedBox(height: 2),
                         Align(
                           alignment: Alignment.centerRight,
-                          child: Text(
-                            '${m['pinned_at'] != null ? '\u{1F4CC} ' : ''}${_hm(m['created_at'])}',
-                            style:
-                                const TextStyle(color: _grey, fontSize: 9.5),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (pending) ...[
+                                const Icon(Icons.schedule_rounded,
+                                    color: _grey, size: 10),
+                                const SizedBox(width: 3),
+                              ],
+                              Text(
+                                '${m['pinned_at'] != null ? '\u{1F4CC} ' : ''}${_hm(m['created_at'])}',
+                                style: const TextStyle(
+                                    color: _grey, fontSize: 9.5),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -924,7 +1135,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   Widget _pinnedBar(List<Map<String, dynamic>> msgs) {
     final p = msgs.firstWhere(
-      (x) => x['pinned_at'] != null && x['deleted_at'] == null,
+      (x) =>
+          x['pinned_at'] != null &&
+          x['deleted_at'] == null &&
+          x['_pending'] != true,
       orElse: () => <String, dynamic>{},
     );
     if (p.isEmpty) return const SizedBox.shrink();
@@ -952,46 +1166,51 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   Widget _messages() {
-    return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: _stream,
-      builder: (context, snap) {
-        if (snap.hasError) {
-          return Center(
-            child: Text('Could not load messages.\n\n${snap.error}',
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: _grey, fontSize: 12)),
-          );
-        }
-        if (!snap.hasData) return const SizedBox.shrink();
+    if (!_messagesLoaded && _messages.isEmpty && _optimistic.isEmpty) {
+      return const Center(
+        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+      );
+    }
 
-        final msgs = snap.data!
-            .where((x) => !_hidden.contains(x['id'].toString()))
-            .toList()
-          ..sort(
-            (a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'),
-          );
+    final combined = [..._optimistic, ..._messages];
+    final msgs = combined
+        .where((x) => !_hidden.contains(x['id'].toString()))
+        .toList()
+      ..sort(
+        (a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'),
+      );
 
-        if (msgs.isEmpty) {
-          return const Center(
-            child: Text('No messages yet. Say hi.',
-                style: TextStyle(color: _grey)),
-          );
-        }
+    if (msgs.isEmpty) {
+      return const Center(
+        child: Text('No messages yet. Say hi.',
+            style: TextStyle(color: _grey)),
+      );
+    }
 
-        return Column(
-          children: [
-            _pinnedBar(msgs),
-            Expanded(
-              child: ListView.builder(
-                reverse: true,
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-                itemCount: msgs.length,
-                itemBuilder: (context, i) => _bubble(msgs, i),
-              ),
-            ),
-          ],
-        );
-      },
+    return Column(
+      children: [
+        _pinnedBar(msgs),
+        if (_offline)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(16, 7, 16, 7),
+            color: const Color(0xFF101216),
+            child: const Row(children: [
+              Icon(Icons.cloud_off_rounded, size: 14, color: _grey),
+              SizedBox(width: 8),
+              Text("You're offline. Showing saved messages.",
+                  style: TextStyle(color: _grey, fontSize: 12)),
+            ]),
+          ),
+        Expanded(
+          child: ListView.builder(
+            reverse: true,
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+            itemCount: msgs.length,
+            itemBuilder: (context, i) => _bubble(msgs, i),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1121,8 +1340,30 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         height: 34,
         color: const Color(0xFF1C1C1C),
         child: (url != null && url.isNotEmpty)
-            ? Image.network(url, fit: BoxFit.cover,
-                errorBuilder: (c, e, s) => fallback)
+            ? FutureBuilder<String?>(
+                future: OfflineCache.localPathForMedia(url),
+                builder: (context, snap) {
+                  final local = snap.data;
+                  if (local != null &&
+                      local.isNotEmpty &&
+                      File(local).existsSync()) {
+                    return Image.file(
+                      File(local),
+                      fit: BoxFit.cover,
+                      errorBuilder: (c, e, s) => Image.network(
+                        url,
+                        fit: BoxFit.cover,
+                        errorBuilder: (c2, e2, s2) => fallback,
+                      ),
+                    );
+                  }
+                  return Image.network(
+                    url,
+                    fit: BoxFit.cover,
+                    errorBuilder: (c, e, s) => fallback,
+                  );
+                },
+              )
             : fallback,
       ),
     );
