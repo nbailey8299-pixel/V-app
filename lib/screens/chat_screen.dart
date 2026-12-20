@@ -105,7 +105,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _loadOtherProfile();
     _reactSub = _sb
         .from('message_reactions')
-        .stream(primaryKey: ['message_id', 'user_id'])
+        .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
         .eq('conversation_id', widget.conversationId)
         .listen((rows) {
       if (mounted) setState(() => _reactions = rows);
@@ -274,6 +274,22 @@ class _ChatScreenState extends State<ChatScreen> {
             r['user_id'].toString() == _me)
         .toList();
     final same = existing.any((r) => r['emoji'] == emoji);
+
+    // Optimistic local update: remove all my old reactions, add new one if different
+    setState(() {
+      _reactions.removeWhere((r) =>
+          r['message_id'].toString() == mid &&
+          r['user_id'].toString() == _me);
+      if (!same) {
+        _reactions.add({
+          'message_id': mid,
+          'conversation_id': widget.conversationId,
+          'user_id': _me,
+          'emoji': emoji,
+        });
+      }
+    });
+
     try {
       await _sb
           .from('message_reactions')
@@ -657,26 +673,28 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       ),
                     const SizedBox(height: 2),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          edited && !deleted ? 'Edited · $time' : time,
-                          style: TextStyle(
-                            color: mine && !deleted ? Colors.white70 : _grey,
-                            fontSize: 9.5,
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            edited && !deleted ? 'Edited · $time' : time,
+                            style: TextStyle(
+                              color: mine && !deleted ? Colors.white70 : _grey,
+                              fontSize: 9.5,
+                            ),
                           ),
-                        ),
-                        if (mine && !deleted) ...[
-                          const SizedBox(width: 4),
-                          VReceipt(
-                            online: online,
-                            viewed: viewed,
-                            inChat: nowInChat,
-                          ),
+                          if (mine && !deleted) ...[
+                            const SizedBox(width: 4),
+                            VReceipt(
+                              online: online,
+                              viewed: viewed,
+                              inChat: nowInChat,
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ],
                 ),

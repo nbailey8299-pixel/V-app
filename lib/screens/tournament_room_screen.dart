@@ -173,7 +173,7 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
   void _watchReactions() {
     _reactSub = _sb
         .from('message_reactions')
-        .stream(primaryKey: ['message_id', 'user_id'])
+        .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
         .eq('conversation_id', widget.roomId)
         .listen((rows) {
       if (mounted) {
@@ -240,6 +240,21 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
             r['user_id'].toString() == _me)
         .toList();
     final same = existing.any((r) => r['emoji'] == emoji);
+
+    setState(() {
+      _reactions.removeWhere((r) =>
+          r['message_id'].toString() == mid &&
+          r['user_id'].toString() == _me);
+      if (!same) {
+        _reactions.add({
+          'message_id': mid,
+          'conversation_id': widget.roomId,
+          'user_id': _me,
+          'emoji': emoji,
+        });
+      }
+    });
+
     try {
       await _sb
           .from('message_reactions')
@@ -479,6 +494,14 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
     return h > 0 ? '${h}h ${m}m' : '${m}m';
   }
 
+  String _hm(dynamic iso) {
+    final t = DateTime.tryParse('$iso')?.toLocal();
+    if (t == null) return '';
+    final h = t.hour.toString().padLeft(2, '0');
+    final m = t.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
   @override
   Widget build(BuildContext context) {
     final hostId = _room?['room_host_id']?.toString() ?? '';
@@ -707,14 +730,6 @@ class _TournamentRoomScreenState extends State<TournamentRoomScreen> {
         );
       },
     );
-  }
-
-  String _hm(dynamic iso) {
-    final t = DateTime.tryParse('$iso')?.toLocal();
-    if (t == null) return '';
-    final h = t.hour.toString().padLeft(2, '0');
-    final m = t.minute.toString().padLeft(2, '0');
-    return '$h:$m';
   }
 
   void _actions(Map<String, dynamic> m) {

@@ -102,11 +102,7 @@ BoxDecoration vBubbleDecoration(bool mine) => BoxDecoration(
       ),
     );
 
-/// Ring-only receipt (hollow circles, small).
-/// offline / sent -> single grey ring
-/// online & unread -> double grey ring (ring inside ring)
-/// viewed & in chat -> blue rings
-/// viewed & left -> black/dark ring
+/// Hollow ring receipt, small, grey when sent.
 class VReceipt extends StatelessWidget {
   const VReceipt({
     super.key,
@@ -121,21 +117,18 @@ class VReceipt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const grey = Color(0xFF9E9E9E);
+    const grey = Color(0xFF9A9A9A);
     const blue = Color(0xFF4DA3FF);
-    const dark = Color(0xFF111111);
+    const dark = Color(0xFF0D0D0D);
 
-    Widget ring({
-      required double size,
-      required Color color,
-    }) {
+    Widget ring({required double size, required Color color}) {
       return Container(
         width: size,
         height: size,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: Colors.transparent,
-          border: Border.all(color: color, width: 1.15),
+          border: Border.all(color: color, width: 1.1),
         ),
       );
     }
@@ -145,16 +138,15 @@ class VReceipt extends StatelessWidget {
     }
 
     if (!viewed) {
-      // online, not yet viewed: two concentric grey rings
       return Container(
         width: 10.5,
         height: 10.5,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          border: Border.all(color: grey, width: 1.15),
+          border: Border.all(color: grey, width: 1.1),
         ),
-        child: ring(size: 4.6, color: grey),
+        child: ring(size: 4.5, color: grey),
       );
     }
 
@@ -166,14 +158,13 @@ class VReceipt extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        border: Border.all(color: color, width: 1.15),
+        border: Border.all(color: color, width: 1.1),
       ),
-      child: ring(size: 4.6, color: color),
+      child: ring(size: 4.5, color: color),
     );
   }
 }
 
-/// WhatsApp-style overlapping reaction badge.
 class VWhatsAppReactionBadge extends StatelessWidget {
   const VWhatsAppReactionBadge({
     super.key,
@@ -195,15 +186,15 @@ class VWhatsAppReactionBadge extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: () => onTap(entries.first.key),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
         decoration: BoxDecoration(
           color: const Color(0xFF20262E),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(11),
           border: Border.all(color: const Color(0xFF303842), width: 0.8),
           boxShadow: const [
             BoxShadow(
                 color: Color(0x66000000),
-                blurRadius: 4,
+                blurRadius: 3,
                 offset: Offset(0, 1)),
           ],
         ),
@@ -212,7 +203,7 @@ class VWhatsAppReactionBadge extends StatelessWidget {
           children: [
             for (var i = 0; i < entries.length && i < 2; i++) ...[
               Text(entries[i].key,
-                  style: const TextStyle(fontSize: 12.5, height: 1.0)),
+                  style: const TextStyle(fontSize: 12, height: 1.0)),
               if (entries[i].value > 1)
                 Padding(
                   padding: const EdgeInsets.only(left: 2),
@@ -222,7 +213,7 @@ class VWhatsAppReactionBadge extends StatelessWidget {
                       color: mine.contains(entries[i].key)
                           ? const Color(0xFF4DA3FF)
                           : Colors.white70,
-                      fontSize: 10,
+                      fontSize: 9.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -281,7 +272,6 @@ Widget vReactionPills(
   );
 }
 
-/// WhatsApp-style reply quote box.
 Widget vQuoteBox({
   required String name,
   required String text,

@@ -122,7 +122,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
       _reactSub = _sb
           .from('community_reactions')
-          .stream(primaryKey: ['message_id', 'user_id'])
+          .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
           .eq('community_id', widget.communityId)
           .listen((rows) {
         if (!mounted) return;
@@ -263,6 +263,21 @@ class _CommunityScreenState extends State<CommunityScreen> {
             r['user_id'].toString() == _me)
         .toList();
     final same = existing.any((r) => r['emoji'] == emoji);
+
+    setState(() {
+      _reactions.removeWhere((r) =>
+          r['message_id'].toString() == messageId &&
+          r['user_id'].toString() == _me);
+      if (!same) {
+        _reactions.add({
+          'message_id': messageId,
+          'community_id': widget.communityId,
+          'user_id': _me,
+          'emoji': emoji,
+        });
+      }
+    });
+
     try {
       await _sb
           .from('community_reactions')

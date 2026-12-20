@@ -132,7 +132,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   void _watchReactions() {
     _reactSub = _sb
         .from('message_reactions')
-        .stream(primaryKey: ['message_id', 'user_id'])
+        .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
         .eq('conversation_id', widget.conversationId)
         .listen((rows) {
       if (!mounted) return;
@@ -327,6 +327,21 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             r['user_id'].toString() == _me)
         .toList();
     final same = existing.any((r) => r['emoji'] == emoji);
+
+    setState(() {
+      _reactions.removeWhere((r) =>
+          r['message_id'].toString() == mid &&
+          r['user_id'].toString() == _me);
+      if (!same) {
+        _reactions.add({
+          'message_id': mid,
+          'conversation_id': widget.conversationId,
+          'user_id': _me,
+          'emoji': emoji,
+        });
+      }
+    });
+
     try {
       await _sb
           .from('message_reactions')
