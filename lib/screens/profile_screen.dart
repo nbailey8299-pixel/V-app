@@ -1,8 +1,12 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../offline_cache.dart';
 import '../v_block.dart';
 import '../v_links.dart';
 import 'chat_screen.dart';
@@ -50,9 +54,9 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
   final _sb = Supabase.instance.client;
   late final String _uid = widget.userId ?? _sb.auth.currentUser!.id;
   late final bool _mine = _uid == _sb.auth.currentUser?.id;
-  late Future<Map<String, dynamic>?> _profile = _loadProfile();
-  late Future<List<Map<String, dynamic>>> _posts = loadProfilePosts(_uid);
-  late Future<bool> _hasStatus = loadHasStatus(_uid);
+  late Future<Map<String, dynamic>?> _profile = _loadProfileWithCache();
+  late Future<List<Map<String, dynamic>>> _posts = _loadPostsWithCache();
+  late Future<bool> _hasStatus = _loadHasStatusWithCache();
 
   String get _me => _sb.auth.currentUser!.id;
 
@@ -71,20 +75,38 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
 
   Future<void> _loadBlock() async {
     if (_mine) return;
-    final b = await vIsBlocked(_uid);
-    if (mounted) setState(() => _blocked = b);
+    final key = 'profile_blocked_$_uid';
+    try {
+      final b = await vIsBlocked(_uid);
+      await OfflineCache.save(key, b);
+      if (mounted) setState(() => _blocked = b);
+    } catch (_) {
+      final cached = await OfflineCache.load(key);
+      if (cached is bool && mounted) setState(() => _blocked = cached);
+    }
   }
 
   Future<void> _loadConn() async {
     if (_mine) return;
+    final key = 'profile_conn_$_uid';
     try {
       final row = await _sb
           .from('connections')
           .select('id, requester, addressee, status')
           .or('and(requester.eq.$_me,addressee.eq.$_uid),and(requester.eq.$_uid,addressee.eq.$_me)')
           .maybeSingle();
+      if (row != null) {
+        await OfflineCache.save(key, row);
+      } else {
+        await OfflineCache.save(key, <String, dynamic>{});
+      }
       if (mounted) setState(() => _conn = row);
-    } catch (_) {}
+    } catch (_) {
+      final cached = await OfflineCache.load(key);
+      if (cached is Map && cached.isNotEmpty && mounted) {
+        setState(() => _conn = Map<String, dynamic>.from(cached));
+      }
+    }
   }
 
   String get _connLabel {
@@ -180,8 +202,8 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     }
   }
 
-  Future<Map<String, dynamic>?> _loadProfile() async {
-    return await _sb
+  Future<Map<String, dynamic>?> _fetchProfileNetwork() {
+    return _sb
         .from('profiles')
         .select(
             'username, display_name, avatar_url, banner_url, bio, game_tags, is_verified, account_type, paid_verified_until, game_uid, game_uid_game, links')
@@ -189,11 +211,111 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
         .maybeSingle();
   }
 
+  Future<Map<String, dynamic>?> _loadProfile() async {
+    final key = 'profile_$_uid';
+    try {
+      final row = await _fetchProfileNetwork();
+      if (row != null) await OfflineCache.save(key, row);
+      return row;
+    } catch (_) {
+      final cached = await OfflineCache.load(key);
+      if (cached is Map) return Map<String, dynamic>.from(cached);
+      rethrow;
+    }
+  }
+
+  Future<void> _refreshProfileInBackground() async {
+    try {
+      final fresh = await _fetchProfileNetwork();
+      if (fresh == null) return;
+      await OfflineCache.save('profile_$_uid', fresh);
+      if (mounted) {
+        setState(() => _profile = Future.value(fresh));
+      }
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>?> _loadProfileWithCache() async {
+    final key = 'profile_$_uid';
+    final cached = await OfflineCache.load(key);
+    if (cached is Map) {
+      unawaited(_refreshProfileInBackground());
+      return Map<String, dynamic>.from(cached);
+    }
+    return await _loadProfile();
+  }
+
+  Future<List<Map<String, dynamic>>> _loadPosts() async {
+    final key = 'profile_posts_$_uid';
+    try {
+      final list = await loadProfilePosts(_uid);
+      await OfflineCache.save(key, list);
+      return list;
+    } catch (_) {
+      final cached = await OfflineCache.loadList(key);
+      if (cached.isNotEmpty) return cached;
+      rethrow;
+    }
+  }
+
+  Future<void> _refreshPostsInBackground() async {
+    try {
+      final fresh = await loadProfilePosts(_uid);
+      await OfflineCache.save('profile_posts_$_uid', fresh);
+      if (mounted) {
+        setState(() => _posts = Future.value(fresh));
+      }
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> _loadPostsWithCache() async {
+    final key = 'profile_posts_$_uid';
+    final cached = await OfflineCache.loadList(key);
+    if (cached.isNotEmpty) {
+      unawaited(_refreshPostsInBackground());
+      return cached;
+    }
+    return await _loadPosts();
+  }
+
+  Future<bool> _loadHasStatus() async {
+    final key = 'profile_status_$_uid';
+    try {
+      final v = await loadHasStatus(_uid);
+      await OfflineCache.save(key, v);
+      return v;
+    } catch (_) {
+      final cached = await OfflineCache.load(key);
+      if (cached is bool) return cached;
+      return false;
+    }
+  }
+
+  Future<void> _refreshStatusInBackground() async {
+    try {
+      final fresh = await loadHasStatus(_uid);
+      await OfflineCache.save('profile_status_$_uid', fresh);
+      if (mounted) {
+        setState(() => _hasStatus = Future.value(fresh));
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> _loadHasStatusWithCache() async {
+    final key = 'profile_status_$_uid';
+    final cached = await OfflineCache.load(key);
+    if (cached is bool) {
+      unawaited(_refreshStatusInBackground());
+      return cached;
+    }
+    return await _loadHasStatus();
+  }
+
   Future<void> _reload() async {
     setState(() {
       _profile = _loadProfile();
-      _posts = loadProfilePosts(_uid);
-      _hasStatus = loadHasStatus(_uid);
+      _posts = _loadPosts();
+      _hasStatus = _loadHasStatus();
     });
     _loadConn();
     _loadBlock();
@@ -320,13 +442,15 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             const SizedBox(height: 8),
             ListTile(
-              leading: const Icon(Icons.circle, color: Color(0xFF4F8FE8), size: 18),
+              leading:
+                  const Icon(Icons.circle, color: Color(0xFF4F8FE8), size: 18),
               title: const Text('View status',
                   style: TextStyle(color: Colors.white, fontSize: 16)),
               onTap: () => Navigator.of(sheet).pop('status'),
             ),
             ListTile(
-              leading: const Icon(Icons.person_outline, color: Colors.white, size: 20),
+              leading: const Icon(Icons.person_outline,
+                  color: Colors.white, size: 20),
               title: const Text('View profile picture',
                   style: TextStyle(color: Colors.white, fontSize: 16)),
               onTap: () => Navigator.of(sheet).pop('photo'),
@@ -369,7 +493,21 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
             child: SizedBox(
               width: 230,
               height: 230,
-              child: Image.network(url, fit: BoxFit.cover),
+              child: FutureBuilder<String?>(
+                future: OfflineCache.localPathForMedia(url),
+                builder: (context, snap) {
+                  final local = snap.data;
+                  if (local != null && local.isNotEmpty) {
+                    return Image.file(
+                      File(local),
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) =>
+                          Image.network(url, fit: BoxFit.cover),
+                    );
+                  }
+                  return Image.network(url, fit: BoxFit.cover);
+                },
+              ),
             ),
           ),
         ),
@@ -487,10 +625,29 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
               if (banner.isEmpty)
                 const ColoredBox(color: _dark)
               else
-                Image.network(
-                  banner,
-                  fit: BoxFit.cover,
-                  errorBuilder: (c, e, s) => const ColoredBox(color: _dark),
+                FutureBuilder<String?>(
+                  future: OfflineCache.localPathForMedia(banner),
+                  builder: (context, snap) {
+                    final local = snap.data;
+                    if (local != null && local.isNotEmpty) {
+                      return Image.file(
+                        File(local),
+                        fit: BoxFit.cover,
+                        errorBuilder: (c, e, s) => Image.network(
+                          banner,
+                          fit: BoxFit.cover,
+                          errorBuilder: (c2, e2, s2) =>
+                              const ColoredBox(color: _dark),
+                        ),
+                      );
+                    }
+                    return Image.network(
+                      banner,
+                      fit: BoxFit.cover,
+                      errorBuilder: (c, e, s) =>
+                          const ColoredBox(color: _dark),
+                    );
+                  },
                 ),
               // Blended bottom into black
               const DecoratedBox(
@@ -749,7 +906,8 @@ class _ProfileHeaderSkeletonState extends State<_ProfileHeaderSkeleton>
         width: w,
         height: h,
         decoration: BoxDecoration(
-          color: Color.lerp(const Color(0xFF121212), const Color(0xFF1F1F1F), _c.value),
+          color: Color.lerp(
+              const Color(0xFF121212), const Color(0xFF1F1F1F), _c.value),
           borderRadius: BorderRadius.circular(r),
         ),
       ),
@@ -784,7 +942,11 @@ class _ProfileHeaderSkeletonState extends State<_ProfileHeaderSkeleton>
               const SizedBox(height: 8),
               _box(90, 13),
               const SizedBox(height: 14),
-              Row(children: [_box(66, 28, r: 16), const SizedBox(width: 8), _box(110, 28, r: 16)]),
+              Row(children: [
+                _box(66, 28, r: 16),
+                const SizedBox(width: 8),
+                _box(110, 28, r: 16)
+              ]),
               const SizedBox(height: 12),
               _box(200, 12),
             ],
@@ -822,7 +984,8 @@ class _PostSkeletonState extends State<_PostSkeleton>
         width: w,
         height: h,
         decoration: BoxDecoration(
-          color: Color.lerp(const Color(0xFF121212), const Color(0xFF1E1E1E), _c.value),
+          color: Color.lerp(
+              const Color(0xFF121212), const Color(0xFF1E1E1E), _c.value),
           borderRadius: BorderRadius.circular(r),
         ),
       ),

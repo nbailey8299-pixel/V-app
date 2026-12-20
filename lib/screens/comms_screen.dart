@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../offline_cache.dart';
 import 'chat_screen.dart';
 import 'community_tab.dart';
 import 'group_chat_screen.dart';
@@ -28,9 +31,11 @@ class _CommsScreenState extends State<CommsScreen> {
   String get _me => _sb.auth.currentUser!.id;
 
   List<Map<String, dynamic>>? _cachedChats;
+  List<Map<String, dynamic>>? _cachedGroups;
   bool _offline = false;
+  bool _groupsOffline = false;
 
-  Future<List<Map<String, dynamic>>> _loadChats() async {
+  Future<List<Map<String, dynamic>>> _fetchChatsNetwork() async {
     try {
       final rows = await _sb.rpc('my_chats');
       final list = [
@@ -38,10 +43,13 @@ class _CommsScreenState extends State<CommsScreen> {
       ];
       _cachedChats = list;
       _offline = false;
+      await OfflineCache.save('comms_chats', list);
       return list;
     } catch (_) {
-      final cached = _cachedChats;
-      if (cached != null) {
+      final cached =
+          _cachedChats ?? await OfflineCache.loadList('comms_chats');
+      if (cached.isNotEmpty) {
+        _cachedChats = cached;
         _offline = true;
         return cached;
       }
@@ -49,26 +57,103 @@ class _CommsScreenState extends State<CommsScreen> {
     }
   }
 
+  Future<void> _refreshChatsInBackground() async {
+    try {
+      final fresh = await _fetchChatsNetwork();
+      if (mounted) {
+        setState(() {
+          _cachedChats = fresh;
+          _chats = Future.value(fresh);
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _offline = true);
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _loadChats() async {
+    final cached = await OfflineCache.loadList('comms_chats');
+    if (cached.isNotEmpty) {
+      _cachedChats = cached;
+      unawaited(_refreshChatsInBackground());
+      return cached;
+    }
+    return await _fetchChatsNetwork();
+  }
+
   Future<void> _reload() async {
-    setState(() => _chats = _loadChats());
+    final cached = await OfflineCache.loadList('comms_chats');
+    if (mounted && cached.isNotEmpty) {
+      setState(() {
+        _cachedChats = cached;
+        _chats = Future.value(cached);
+      });
+    }
+    setState(() => _chats = _fetchChatsNetwork());
     try {
       await _chats;
     } catch (_) {}
   }
 
-  Future<List<Map<String, dynamic>>> _loadGroups() async {
+  Future<List<Map<String, dynamic>>> _fetchGroupsNetwork() async {
     try {
-      await _sb.rpc('process_due_removals');
-    } catch (_) {}
+      try {
+        await _sb.rpc('process_due_removals');
+      } catch (_) {}
 
-    final rows = await _sb.rpc('my_groups');
-    return [
-      for (final r in (rows as List)) Map<String, dynamic>.from(r as Map),
-    ];
+      final rows = await _sb.rpc('my_groups');
+      final list = [
+        for (final r in (rows as List)) Map<String, dynamic>.from(r as Map),
+      ];
+      _cachedGroups = list;
+      _groupsOffline = false;
+      await OfflineCache.save('comms_groups', list);
+      return list;
+    } catch (_) {
+      final cached =
+          _cachedGroups ?? await OfflineCache.loadList('comms_groups');
+      if (cached.isNotEmpty) {
+        _cachedGroups = cached;
+        _groupsOffline = true;
+        return cached;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _refreshGroupsInBackground() async {
+    try {
+      final fresh = await _fetchGroupsNetwork();
+      if (mounted) {
+        setState(() {
+          _cachedGroups = fresh;
+          _groups = Future.value(fresh);
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _groupsOffline = true);
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _loadGroups() async {
+    final cached = await OfflineCache.loadList('comms_groups');
+    if (cached.isNotEmpty) {
+      _cachedGroups = cached;
+      unawaited(_refreshGroupsInBackground());
+      return cached;
+    }
+    return await _fetchGroupsNetwork();
   }
 
   Future<void> _reloadGroups() async {
-    setState(() => _groups = _loadGroups());
+    final cached = await OfflineCache.loadList('comms_groups');
+    if (mounted && cached.isNotEmpty) {
+      setState(() {
+        _cachedGroups = cached;
+        _groups = Future.value(cached);
+      });
+    }
+    setState(() => _groups = _fetchGroupsNetwork());
     try {
       await _groups;
     } catch (_) {}
@@ -104,13 +189,15 @@ class _CommsScreenState extends State<CommsScreen> {
               onTap: () async {
                 Navigator.pop(sheet);
                 try {
-                  await _sb.rpc('mute_chat', params: {'p_cid': cid, 'p_muted': true});
+                  await _sb.rpc('mute_chat',
+                      params: {'p_cid': cid, 'p_muted': true});
                   _toast('Chat muted');
                 } catch (_) {}
               },
             ),
             ListTile(
-              leading: const Icon(Icons.delete_outline, color: Color(0xFFFF5A67)),
+              leading: const Icon(Icons.delete_outline,
+                  color: Color(0xFFFF5A67)),
               title: const Text('Delete chat',
                   style: TextStyle(color: Color(0xFFFF5A67))),
               onTap: () async {
@@ -148,7 +235,8 @@ class _CommsScreenState extends State<CommsScreen> {
               onTap: () async {
                 Navigator.pop(sheet);
                 try {
-                  await _sb.rpc('mute_chat', params: {'p_cid': cid, 'p_muted': true});
+                  await _sb.rpc('mute_chat',
+                      params: {'p_cid': cid, 'p_muted': true});
                   _toast('Group muted');
                 } catch (_) {}
               },
@@ -497,8 +585,21 @@ class _CommsScreenState extends State<CommsScreen> {
           }
           return ListView.builder(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 76),
-            itemCount: groups.length,
-            itemBuilder: (context, i) => _groupCard(groups[i]),
+            itemCount: groups.length + (_groupsOffline ? 1 : 0),
+            itemBuilder: (context, i) {
+              if (_groupsOffline && i == 0) {
+                return const Padding(
+                  padding: EdgeInsets.only(bottom: 10),
+                  child: Row(children: [
+                    Icon(Icons.wifi_off_rounded, size: 16, color: _grey),
+                    SizedBox(width: 8),
+                    Text("You're offline. Showing saved groups.",
+                        style: TextStyle(color: _grey, fontSize: 13)),
+                  ]),
+                );
+              }
+              return _groupCard(groups[_groupsOffline ? i - 1 : i]);
+            },
           );
         },
       ),
@@ -945,8 +1046,8 @@ class _NewGroupSheetState extends State<_NewGroupSheet> {
                       activeColor: Colors.white,
                       checkColor: Colors.black,
                       controlAffinity: ListTileControlAffinity.trailing,
-                      secondary:
-                          ChatAvatar(url: p['avatar_url']?.toString(), size: 42),
+                      secondary: ChatAvatar(
+                          url: p['avatar_url']?.toString(), size: 42),
                       title: Text(name,
                           style: const TextStyle(color: Colors.white)),
                       subtitle: Text('@${p['username'] ?? ''}',

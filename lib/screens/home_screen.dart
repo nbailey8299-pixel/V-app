@@ -554,33 +554,45 @@ class _HomeFeedState extends State<_HomeFeed>
   }
 
   Future<void> _loadInitial() async {
-    if (mounted) {
+    // 1. Instant cache hydration so offline cold start shows saved feed
+    final cached = await OfflineCache.loadList('home_posts');
+    if (mounted && cached.isNotEmpty && _posts.isEmpty) {
+      setState(() {
+        _posts = cached;
+        _initialLoading = false;
+        _hasMore = cached.length >= 30;
+      });
+    }
+
+    if (mounted && _posts.isEmpty) {
       setState(() {
         _initialLoading = true;
         _error = null;
       });
     }
+
+    // 2. Quiet network refresh
     try {
       final posts = await _fetchPage(0);
-      _offline = false;
-      OfflineCache.save('home_posts', posts);
+      await OfflineCache.save('home_posts', posts);
       if (!mounted) return;
       setState(() {
         _posts = posts;
         _hasMore = posts.length >= 30;
         _initialLoading = false;
+        _offline = false;
+        _error = null;
       });
     } catch (e) {
-      final saved = await OfflineCache.load('home_posts');
+      final saved = await OfflineCache.loadList('home_posts');
       if (!mounted) return;
-      if (saved is List) {
-        _offline = true;
+      if (_posts.isNotEmpty || saved.isNotEmpty) {
         setState(() {
-          _posts = [
-            for (final p in saved) Map<String, dynamic>.from(p as Map),
-          ];
+          if (_posts.isEmpty) _posts = saved;
+          _offline = true;
           _initialLoading = false;
           _hasMore = false;
+          _error = null;
         });
       } else {
         setState(() {
@@ -608,7 +620,12 @@ class _HomeFeedState extends State<_HomeFeed>
         _loadingMore = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted) {
+        setState(() {
+          _loadingMore = false;
+          _offline = true;
+        });
+      }
     }
   }
 
@@ -717,56 +734,82 @@ class _HomeFeedState extends State<_HomeFeed>
     return posts;
   }
 
-  Future<List<Map<String, dynamic>>> _loadStatuses() async {
-    try {
-      final rows = await _sb
-          .from('statuses')
-          .select(
-            'author_id, created_at, '
-            'profiles(username, display_name, avatar_url, is_verified, '
-            'account_type, paid_verified_until)',
-          )
-          .order('created_at', ascending: false)
-          .limit(30);
-      final seen = <String>{};
-      final out = <Map<String, dynamic>>[];
-      for (final r in rows) {
-        if (seen.add(r['author_id'].toString())) {
-          out.add(Map<String, dynamic>.from(r));
-        }
+  Future<List<Map<String, dynamic>>> _fetchStatusesNetwork() async {
+    final rows = await _sb
+        .from('statuses')
+        .select(
+          'author_id, created_at, '
+          'profiles(username, display_name, avatar_url, is_verified, '
+          'account_type, paid_verified_until)',
+        )
+        .order('created_at', ascending: false)
+        .limit(30);
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+    for (final r in rows) {
+      if (seen.add(r['author_id'].toString())) {
+        out.add(Map<String, dynamic>.from(r));
       }
-      OfflineCache.save('home_statuses', out);
-      return out;
-    } catch (_) {
-      final saved = await OfflineCache.load('home_statuses');
-      if (saved is List) {
-        final since = DateTime.now().subtract(const Duration(hours: 24));
-        return [
-          for (final s in saved)
-            if ((DateTime.tryParse('${(s as Map)['created_at']}') ?? since)
-                .isAfter(since))
-              Map<String, dynamic>.from(s),
-        ];
-      }
-      return [];
     }
+    await OfflineCache.save('home_statuses', out);
+    return out;
+  }
+
+  Future<void> _refreshStatusesInBackground() async {
+    try {
+      final fresh = await _fetchStatusesNetwork();
+      if (mounted) {
+        setState(() => _statuses = Future.value(fresh));
+      }
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> _loadStatuses() async {
+    final saved = await OfflineCache.load('home_statuses');
+    if (saved is List) {
+      final since = DateTime.now().subtract(const Duration(hours: 24));
+      final cached = [
+        for (final s in saved)
+          if ((DateTime.tryParse('${(s as Map)['created_at']}') ?? since)
+              .isAfter(since))
+            Map<String, dynamic>.from(s),
+      ];
+      if (cached.isNotEmpty) {
+        unawaited(_refreshStatusesInBackground());
+        return cached;
+      }
+    }
+    return await _fetchStatusesNetwork();
+  }
+
+  Future<Map<String, dynamic>?> _fetchMeNetwork() async {
+    final user = _sb.auth.currentUser;
+    if (user == null) return null;
+    final me = await _sb
+        .from('profiles')
+        .select('avatar_url, display_name, username')
+        .eq('id', user.id)
+        .maybeSingle();
+    if (me != null) await OfflineCache.save('home_me', me);
+    return me;
+  }
+
+  Future<void> _refreshMeInBackground() async {
+    try {
+      final fresh = await _fetchMeNetwork();
+      if (mounted) {
+        setState(() => _me = Future.value(fresh));
+      }
+    } catch (_) {}
   }
 
   Future<Map<String, dynamic>?> _loadMe() async {
-    try {
-      final user = _sb.auth.currentUser;
-      if (user == null) return null;
-      final me = await _sb
-          .from('profiles')
-          .select('avatar_url, display_name, username')
-          .eq('id', user.id)
-          .maybeSingle();
-      if (me != null) OfflineCache.save('home_me', me);
-      return me;
-    } catch (_) {
-      final saved = await OfflineCache.load('home_me');
-      return saved is Map ? Map<String, dynamic>.from(saved) : null;
+    final saved = await OfflineCache.load('home_me');
+    if (saved is Map) {
+      unawaited(_refreshMeInBackground());
+      return Map<String, dynamic>.from(saved);
     }
+    return await _fetchMeNetwork();
   }
 
   Future<void> _reload() async {
