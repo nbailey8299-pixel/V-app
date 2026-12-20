@@ -40,7 +40,6 @@ Future<String> vUploadVoice(String path) async {
   return sb.storage.from('voice').getPublicUrl(name);
 }
 
-/// Recording bar: clean white/grey waveform, no red, tabular timer.
 class VRecordBar extends StatefulWidget {
   const VRecordBar({super.key, required this.onCancel, required this.onSend});
 
@@ -114,9 +113,7 @@ class _VRecordBarState extends State<VRecordBar> {
   Future<void> _start() async {
     try {
       var ok = await _rec.hasPermission();
-      if (!ok) {
-        ok = await _rec.hasPermission();
-      }
+      if (!ok) ok = await _rec.hasPermission();
       if (!ok) {
         _say('Microphone permission denied. Allow mic in settings.');
         widget.onCancel();
@@ -124,13 +121,15 @@ class _VRecordBarState extends State<VRecordBar> {
       }
 
       final dir = await getTemporaryDirectory();
+      final path =
+          '${dir.path}/v_${DateTime.now().millisecondsSinceEpoch}.wav';
+
       await _rec.start(
         const RecordConfig(
-          encoder: AudioEncoder.aacLc,
-          bitRate: 64000,
+          encoder: AudioEncoder.wav,
           sampleRate: 44100,
         ),
-        path: '${dir.path}/v_${DateTime.now().millisecondsSinceEpoch}.m4a',
+        path: path,
       );
 
       _ampSub =
@@ -156,7 +155,7 @@ class _VRecordBarState extends State<VRecordBar> {
 
       if (mounted) setState(() => _ready = true);
     } catch (e) {
-      _say('Could not start recording. Check microphone permission.');
+      _say('Could not start recording: $e');
       widget.onCancel();
     }
   }
@@ -176,6 +175,15 @@ class _VRecordBarState extends State<VRecordBar> {
     widget.onCancel();
   }
 
+  Future<bool> _waitFile(String path) async {
+    final f = File(path);
+    for (var i = 0; i < 12; i++) {
+      if (await f.exists()) return true;
+      await Future.delayed(const Duration(milliseconds: 120));
+    }
+    return await f.exists();
+  }
+
   Future<void> _send() async {
     if (_busy) return;
 
@@ -193,6 +201,13 @@ class _VRecordBarState extends State<VRecordBar> {
 
       if (path == null || ms < 600) {
         _say('Hold on a little longer to record.');
+        widget.onCancel();
+        return;
+      }
+
+      final exists = await _waitFile(path);
+      if (!exists) {
+        _say('Recording failed to save. Try again.');
         widget.onCancel();
         return;
       }
