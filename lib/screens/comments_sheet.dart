@@ -391,18 +391,51 @@ class _CommentsBodyState extends State<_CommentsBody> {
           if (shown < replies.length) {
             final remaining = replies.length - shown;
             children.add(Padding(
+              padding: const EdgeInsets.fromLTRB(58, 4, 16, 4),
+              child: Row(
+                children: [
+                  GestureDetector(
+                    onTap: () => setState(() {
+                      _shownReplies[cid] =
+                          (shown + 5).clamp(0, replies.length).toInt();
+                    }),
+                    child: Text(
+                      'View $remaining more ${remaining == 1 ? 'reply' : 'replies'}',
+                      style: const TextStyle(
+                          color: _grey,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  const Spacer(),
+                  GestureDetector(
+                    onTap: () => setState(() {
+                      _shownReplies[cid] = 0;
+                    }),
+                    child: const Text(
+                      'Hide',
+                      style: TextStyle(
+                          color: _grey,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                ],
+              ),
+            ));
+          } else {
+            children.add(Padding(
               padding: const EdgeInsets.fromLTRB(58, 4, 16, 8),
               child: GestureDetector(
                 onTap: () => setState(() {
-                  _shownReplies[cid] =
-                      (shown + 5).clamp(0, replies.length).toInt();
+                  _shownReplies[cid] = 0;
                 }),
-                child: Text(
-                  'View $remaining more ${remaining == 1 ? 'reply' : 'replies'}',
-                  style: const TextStyle(
+                child: const Text(
+                  'Hide replies',
+                  style: TextStyle(
                       color: _grey,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500),
                 ),
               ),
             ));

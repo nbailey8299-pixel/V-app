@@ -5,15 +5,14 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 
+import '../v_image_crop.dart';
+
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 const _line = Color(0xFF2A2A2A);
 const _maxVideoSeconds = 30;
 const _maxBytes = 25 * 1024 * 1024;
 
-/// Pick a photo or a short video, add an optional caption and post it as a
-/// status. A status disappears after 24 hours (the database does that).
-/// Pops with `true` when the status was posted.
 class CreateStatusScreen extends StatefulWidget {
   const CreateStatusScreen({super.key});
 
@@ -27,7 +26,10 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   final _caption = TextEditingController();
 
   XFile? _file;
-  Uint8List? _bytes; // photo bytes (videos are read when posting)
+  Uint8List? _origBytes;
+  Uint8List? _bytes;
+  double? _ratio;
+  double? _cropTarget;
   bool _isVideo = false;
   VideoPlayerController? _video;
   bool _posting = false;
@@ -49,7 +51,6 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
       ));
   }
 
-  /// Dispose the old video only after the screen stopped showing it.
   void _dropOld(VideoPlayerController? old) {
     if (old == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
@@ -62,15 +63,44 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
       imageQuality: 82,
     );
     if (f == null) return;
-    final bytes = await f.readAsBytes();
+    final orig = await f.readAsBytes();
+    final origRatio = await vImageRatio(orig);
+    var bytes = orig;
+    var ratio = origRatio;
+    if (_cropTarget != null) {
+      bytes = await vCropCenter(orig, _cropTarget!);
+      ratio = _cropTarget!;
+    }
     final old = _video;
     setState(() {
       _file = f;
+      _origBytes = orig;
       _bytes = bytes;
+      _ratio = ratio;
       _isVideo = false;
       _video = null;
     });
     _dropOld(old);
+  }
+
+  Future<void> _setCrop(double? target) async {
+    if (_isVideo || _origBytes == null) return;
+    setState(() => _cropTarget = target);
+    if (target == null) {
+      final r = await vImageRatio(_origBytes!);
+      if (!mounted) return;
+      setState(() {
+        _bytes = _origBytes;
+        _ratio = r;
+      });
+    } else {
+      final b = await vCropCenter(_origBytes!, target);
+      if (!mounted) return;
+      setState(() {
+        _bytes = b;
+        _ratio = target;
+      });
+    }
   }
 
   Future<void> _pickVideo() async {
@@ -83,7 +113,6 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
       _snack('That video is too big. Keep it under 25 MB.');
       return;
     }
-    // On the web the picked file path is a link the player can open.
     final c = VideoPlayerController.networkUrl(Uri.parse(f.path));
     try {
       await c.initialize();
@@ -102,7 +131,10 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     final old = _video;
     setState(() {
       _file = f;
+      _origBytes = null;
       _bytes = null;
+      _ratio = c.value.aspectRatio;
+      _cropTarget = null;
       _isVideo = true;
       _video = c;
     });
@@ -124,14 +156,14 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     setState(() => _posting = true);
     try {
       final me = _sb.auth.currentUser!.id;
-      final bytes = _bytes ?? await f.readAsBytes();
+      final bytes = _isVideo ? await f.readAsBytes() : _bytes!;
       if (bytes.length > _maxBytes) {
         _snack('That file is too big. Keep it under 25 MB.');
         return;
       }
       var mime = f.mimeType ?? '';
       if (!_allowed.containsKey(mime)) {
-        mime = _isVideo ? 'video/mp4' : 'image/jpeg';
+        mime = _isVideo ? 'video/mp4' : 'image/png';
       }
       final path =
           '$me/${DateTime.now().millisecondsSinceEpoch}.${_allowed[mime]}';
@@ -147,6 +179,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
         'media_url': url,
         'media_type': _isVideo ? 'video' : 'image',
         'caption': cap.isEmpty ? null : cap,
+        'media_ratio': _ratio,
       });
       if (mounted) Navigator.of(context).pop(true);
     } on StorageException catch (e) {
@@ -174,10 +207,27 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             Icon(icon, color: Colors.white, size: 34),
             const SizedBox(height: 10),
-            Text(label,
-                style: const TextStyle(color: Colors.white, fontSize: 15)),
+            Text(label, style: const TextStyle(color: Colors.white, fontSize: 15)),
           ]),
         ),
+      ),
+    );
+  }
+
+  Widget _ratioChip(String label, double? value) {
+    final on = _cropTarget == value;
+    return GestureDetector(
+      onTap: () => _setCrop(value),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: on ? Colors.white : _dark,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: on ? Colors.white : _line),
+        ),
+        child: Text(label,
+            style: TextStyle(
+                color: on ? Colors.black : _grey, fontSize: 12)),
       ),
     );
   }
@@ -193,7 +243,8 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
             _pickButton(Icons.videocam_outlined, 'Video', _pickVideo),
           ]),
           const SizedBox(height: 16),
-          const Text('Your status disappears after 24 hours.\nVideos can be up to 30 seconds.',
+          const Text(
+              'Your status disappears after 24 hours.\nVideos can be up to 30 seconds.',
               textAlign: TextAlign.center,
               style: TextStyle(color: _grey, fontSize: 13, height: 1.4)),
         ]),
@@ -252,6 +303,16 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
             ]),
           ),
           Expanded(child: _preview()),
+          if (hasFile && !_isVideo)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Wrap(spacing: 8, children: [
+                _ratioChip('Original', null),
+                _ratioChip('9:16', 9 / 16),
+                _ratioChip('1:1', 1.0),
+                _ratioChip('16:9', 16 / 9),
+              ]),
+            ),
           if (hasFile)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -260,15 +321,13 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
                   onPressed: _posting ? null : _pickPhoto,
                   icon: const Icon(Icons.photo_outlined,
                       color: Colors.white, size: 20),
-                  label: const Text('Photo',
-                      style: TextStyle(color: Colors.white)),
+                  label: const Text('Photo', style: TextStyle(color: Colors.white)),
                 ),
                 TextButton.icon(
                   onPressed: _posting ? null : _pickVideo,
                   icon: const Icon(Icons.videocam_outlined,
                       color: Colors.white, size: 20),
-                  label: const Text('Video',
-                      style: TextStyle(color: Colors.white)),
+                  label: const Text('Video', style: TextStyle(color: Colors.white)),
                 ),
               ]),
             ),
@@ -288,8 +347,8 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
                       counterText: '',
                       filled: true,
                       fillColor: _dark,
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 12),
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(24),
                         borderSide: const BorderSide(color: _line),

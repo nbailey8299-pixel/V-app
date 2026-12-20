@@ -19,11 +19,12 @@ class CommunityTab extends StatefulWidget {
 
 class _CommunityTabState extends State<CommunityTab> {
   final _sb = Supabase.instance.client;
+  final _searchCtrl = TextEditingController();
 
   bool _loading = true;
+  String _query = '';
   List<Map<String, dynamic>> _mine = [];
   List<Map<String, dynamic>> _discover = [];
-  List<Map<String, dynamic>> _featured = [];
   final Map<String, bool> _muted = {};
   final Map<String, String> _roles = {};
   bool _suppress = false;
@@ -32,6 +33,12 @@ class _CommunityTabState extends State<CommunityTab> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
   }
 
   void _toast(String msg, {int secs = 2}) {
@@ -69,8 +76,9 @@ class _CommunityTabState extends State<CommunityTab> {
       final all = await _sb
           .from('community_overview')
           .select()
+          .order('is_verified', ascending: false)
           .order('member_count', ascending: false)
-          .limit(80);
+          .limit(120);
 
       final list = [for (final r in all) Map<String, dynamic>.from(r as Map)];
       final mine = list.where((c) => ids.contains(c['id'].toString())).toList();
@@ -81,7 +89,6 @@ class _CommunityTabState extends State<CommunityTab> {
       setState(() {
         _mine = mine;
         _discover = other;
-        _featured = other.where((c) => c['is_featured'] == true).toList();
         _loading = false;
       });
     } catch (e) {
@@ -92,6 +99,17 @@ class _CommunityTabState extends State<CommunityTab> {
     }
   }
 
+  List<Map<String, dynamic>> _filter(List<Map<String, dynamic>> list) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return list;
+    return list.where((c) {
+      final name = (c['name'] ?? '').toString().toLowerCase();
+      final desc = (c['description'] ?? '').toString().toLowerCase();
+      final tags = (c['tags'] as List? ?? const []).join(' ').toLowerCase();
+      return name.contains(q) || desc.contains(q) || tags.contains(q);
+    }).toList();
+  }
+
   Future<void> _open(String id) async {
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => CommunityScreen(communityId: id),
@@ -100,16 +118,34 @@ class _CommunityTabState extends State<CommunityTab> {
   }
 
   Future<void> _join(Map<String, dynamic> c) async {
+    final id = c['id'].toString();
+    if (c['is_private'] == true) {
+      _toast('This community is private. You need to be added.');
+      return;
+    }
     try {
-      await _sb.rpc('join_community', params: {'cid': c['id']});
-      _open(c['id'].toString());
+      try {
+        await _sb.rpc('join_community', params: {'cid': id});
+      } catch (_) {
+        await _sb.from('community_members').insert({
+          'community_id': id,
+          'user_id': _sb.auth.currentUser!.id,
+          'role': 'member',
+          'status': 'active',
+        });
+      }
+      if (mounted) _open(id);
+    } on PostgrestException catch (e) {
+      if (e.code == '23505') {
+        if (mounted) _open(id);
+      } else {
+        _toast('Could not join: ${e.message}');
+      }
     } catch (e) {
       final t = e.toString();
       _toast(t.contains('removed')
-          ? 'You can\'t join this community.'
-          : t.contains('private')
-              ? 'This community is private. You need to be added.'
-              : 'Could not join. Try again.');
+          ? "You can't join this community."
+          : 'Could not join. Try again.');
     }
   }
 
@@ -177,8 +213,8 @@ class _CommunityTabState extends State<CommunityTab> {
     if (result == null || name.isEmpty) return;
 
     try {
-      final id =
-          (await _sb.rpc('create_community', params: {'p_name': name})).toString();
+      final id = (await _sb.rpc('create_community', params: {'p_name': name}))
+          .toString();
       if (result['private'] == true) {
         try {
           await _sb.from('communities').update({'is_private': true}).eq('id', id);
@@ -214,7 +250,6 @@ class _CommunityTabState extends State<CommunityTab> {
     return ok == true;
   }
 
-  /// Opens after holding a community card for 2 seconds.
   void _manage(Map<String, dynamic> c) {
     _suppress = true;
     final id = c['id'].toString();
@@ -253,8 +288,7 @@ class _CommunityTabState extends State<CommunityTab> {
             ),
             if (!owner)
               ListTile(
-                leading:
-                    const Icon(Icons.logout, color: Color(0xFFF43F5E)),
+                leading: const Icon(Icons.logout, color: Color(0xFFF43F5E)),
                 title: const Text('Exit community',
                     style: TextStyle(color: Color(0xFFF43F5E))),
                 onTap: () async {
@@ -286,7 +320,11 @@ class _CommunityTabState extends State<CommunityTab> {
                     return;
                   }
                   try {
-                    await _sb.rpc('delete_community', params: {'cid': id});
+                    final res = await _sb.rpc('request_delete_community',
+                        params: {'p_cid': id});
+                    if (res == 'scheduled') {
+                      _toast('Community will delete in 24h (>50 members).');
+                    }
                     _load();
                   } catch (_) {
                     _toast('Could not delete.');
@@ -300,21 +338,14 @@ class _CommunityTabState extends State<CommunityTab> {
     );
   }
 
-  // ----------------------------------------------------------- pieces
-
-  Widget _label(String t, {Widget? trailing}) => Padding(
+  Widget _label(String t) => Padding(
         padding: const EdgeInsets.fromLTRB(18, 16, 16, 10),
-        child: Row(children: [
-          Expanded(
-            child: Text(t,
-                style: const TextStyle(
-                    color: _grey,
-                    fontSize: 11.5,
-                    letterSpacing: 0.8,
-                    fontWeight: FontWeight.w600)),
-          ),
-          if (trailing != null) trailing,
-        ]),
+        child: Text(t,
+            style: const TextStyle(
+                color: _grey,
+                fontSize: 11.5,
+                letterSpacing: 0.8,
+                fontWeight: FontWeight.w600)),
       );
 
   Widget _pill(String label, VoidCallback onTap) => GestureDetector(
@@ -330,95 +361,6 @@ class _CommunityTabState extends State<CommunityTab> {
               style: const TextStyle(color: Colors.white, fontSize: 12.5)),
         ),
       );
-
-  Widget _featuredCard(Map<String, dynamic> c, bool first) {
-    final members = (c['member_count'] ?? 0) as int;
-    final online = (c['online_count'] ?? 0) as int;
-    return SizedBox(
-      width: 148,
-      child: Container(
-        padding: const EdgeInsets.all(1.2),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          color: first ? null : _line,
-          gradient: first
-              ? const LinearGradient(
-                  colors: [Color(0xFF4F8FE8), Color(0xFF8B5CF6)])
-              : null,
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(17),
-          child: Container(
-            color: const Color(0xFF0F1116),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  height: 74,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      CommunityBanner(
-                          url: c['banner_url']?.toString(), height: 74),
-                      Positioned(
-                        left: 10,
-                        bottom: 6,
-                        child: CommunityAvatar(
-                            url: c['avatar_url']?.toString(), size: 34),
-                      ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
-                  child: Row(children: [
-                    Flexible(
-                      child: Text(c['name'].toString(),
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700)),
-                    ),
-                    if (c['is_verified'] == true) ...[
-                      const SizedBox(width: 4),
-                      const VerifiedBadge(size: 12),
-                    ],
-                  ]),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 0),
-                  child: Text(
-                    '${fmtCount(members)} members \u2022 ${fmtCount(online)} online',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: _grey, fontSize: 10.5),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-                  child: GestureDetector(
-                    onTap: () => _join(c),
-                    child: Container(
-                      height: 28,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1B1F27),
-                        borderRadius: BorderRadius.circular(9),
-                        border: Border.all(color: const Color(0xFF2E3440)),
-                      ),
-                      child: const Text('Join',
-                          style: TextStyle(color: Colors.white, fontSize: 12)),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   Widget _card(Map<String, dynamic> c, {required bool joined}) {
     final id = c['id'].toString();
@@ -605,59 +547,108 @@ class _CommunityTabState extends State<CommunityTab> {
       );
     }
 
-    final nothing = _mine.isEmpty && _discover.isEmpty;
+    final mineFiltered = _filter(_mine);
+    final discoverFiltered = _filter(_discover);
+    final nothing = mineFiltered.isEmpty && discoverFiltered.isEmpty;
 
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.only(bottom: 90),
-        children: [
-          if (_featured.isNotEmpty) ...[
-            _label('FEATURED COMMUNITIES'),
-            SizedBox(
-              height: 172,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                itemCount: _featured.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 10),
-                itemBuilder: (_, i) => _featuredCard(_featured[i], i == 0),
+    return Stack(
+      children: [
+        RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 96),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Container(
+                  height: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF14161D),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: _line),
+                  ),
+                  child: Row(children: [
+                    const Icon(Icons.search, color: _grey, size: 19),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _searchCtrl,
+                        onChanged: (v) => setState(() => _query = v),
+                        style:
+                            const TextStyle(color: Colors.white, fontSize: 14),
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          hintText: 'Search communities',
+                          hintStyle: TextStyle(color: _grey, fontSize: 14),
+                        ),
+                      ),
+                    ),
+                    if (_query.isNotEmpty)
+                      GestureDetector(
+                        onTap: () {
+                          _searchCtrl.clear();
+                          setState(() => _query = '');
+                        },
+                        child: const Icon(Icons.close, color: _grey, size: 18),
+                      ),
+                  ]),
+                ),
               ),
-            ),
-          ],
-          _label(
-            'YOUR COMMUNITIES & DISCOVERIES',
-            trailing: GestureDetector(
-              onTap: _create,
-              child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.add, color: kCommAccent, size: 16),
-                SizedBox(width: 3),
-                Text('Create',
-                    style: TextStyle(
-                        color: kCommAccent,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600)),
-              ]),
-            ),
+              if (_mine.isEmpty && _discover.isNotEmpty && _query.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(18, 10, 18, 4),
+                  child: Text(
+                    "You haven't joined any community yet. Search or join a public community below.",
+                    style:
+                        TextStyle(color: _grey, fontSize: 12.5, height: 1.35),
+                  ),
+                ),
+              if (mineFiltered.isNotEmpty) ...[
+                _label('YOUR COMMUNITIES'),
+                for (final c in mineFiltered)
+                  HoldDetector(
+                    onDown: () => _suppress = false,
+                    onHold: () => _manage(c),
+                    child: _card(c, joined: true),
+                  ),
+              ],
+              if (discoverFiltered.isNotEmpty) ...[
+                _label(_mine.isEmpty ? 'SUGGESTED COMMUNITIES' : 'DISCOVER'),
+                for (final c in discoverFiltered) _card(c, joined: false),
+              ],
+              if (nothing)
+                Padding(
+                  padding: const EdgeInsets.all(48),
+                  child: Center(
+                    child: Text(
+                      _query.isEmpty
+                          ? 'No communities yet.'
+                          : 'No communities match "$_query".',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: _grey, fontSize: 13),
+                    ),
+                  ),
+                ),
+            ],
           ),
-          for (final c in _mine)
-            HoldDetector(
-              onDown: () => _suppress = false,
-              onHold: () => _manage(c),
-              child: _card(c, joined: true),
-            ),
-          for (final c in _discover) _card(c, joined: false),
-          if (nothing)
-            const Padding(
-              padding: EdgeInsets.all(48),
-              child: Center(
-                child: Text('No communities yet.',
-                    style: TextStyle(color: _grey, fontSize: 13)),
-              ),
-            ),
-        ],
-      ),
+        ),
+        Positioned(
+          right: 16,
+          bottom: 16,
+          child: FloatingActionButton(
+            mini: true,
+            backgroundColor: const Color(0xFF1A1A1A),
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(15)),
+            onPressed: _create,
+            child: const Icon(Icons.add, size: 22),
+          ),
+        ),
+      ],
     );
   }
 }

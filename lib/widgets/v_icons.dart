@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 double _rad(double deg) => deg * math.pi / 180;
 
-/// UNTOUCHED comment bubble (#1)
+/// UNTOUCHED comment bubble
 class VBubbleIcon extends StatelessWidget {
   const VBubbleIcon({
     super.key,
@@ -67,7 +67,7 @@ class _BubblePainter extends CustomPainter {
       old.color != color || old.filled != filled;
 }
 
-/// Comms icon (#3): two clean overlapping rounded bubbles
+/// Comms icon (#3): two overlapping round bubbles, smooth curves
 class VCommsIcon extends StatelessWidget {
   const VCommsIcon({
     super.key,
@@ -116,49 +116,66 @@ class _CommsPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
-    final stroke = s * 0.072;
+    final stroke = s * 0.062;
 
-    final paint = Paint()
+    final line = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = stroke
-      ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
 
     // Back bubble (top-right)
-    final back = RRect.fromRectAndRadius(
-      Rect.fromLTWH(s * 0.34, s * 0.14, s * 0.50, s * 0.40),
-      Radius.circular(s * 0.13),
+    final backRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(s * 0.36, s * 0.14, s * 0.48, s * 0.38),
+      Radius.circular(s * 0.16),
     );
-    canvas.drawRRect(back, paint);
+    final back = Path()..addRRect(backRect);
+    // smooth tail bottom-right of back bubble
+    final backTail = Path()
+      ..moveTo(s * 0.75, s * 0.50)
+      ..quadraticBezierTo(s * 0.80, s * 0.56, s * 0.86, s * 0.62)
+      ..quadraticBezierTo(s * 0.76, s * 0.58, s * 0.70, s * 0.52)
+      ..close();
+    back.addPath(backTail, Offset.zero);
 
-    // Front bubble (bottom-left) - clip back bubble behind it
-    final front = RRect.fromRectAndRadius(
-      Rect.fromLTWH(s * 0.14, s * 0.34, s * 0.54, s * 0.42),
-      Radius.circular(s * 0.14),
+    // Front bubble (bottom-left)
+    final frontRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(s * 0.14, s * 0.36, s * 0.52, s * 0.42),
+      Radius.circular(s * 0.17),
+    );
+    final front = Path()..addRRect(frontRect);
+    // smooth tail bottom-left of front bubble
+    final frontTail = Path()
+      ..moveTo(s * 0.26, s * 0.76)
+      ..quadraticBezierTo(s * 0.20, s * 0.82, s * 0.13, s * 0.90)
+      ..quadraticBezierTo(s * 0.24, s * 0.85, s * 0.34, s * 0.78)
+      ..close();
+    front.addPath(frontTail, Offset.zero);
+
+    // Expand front slightly to cut a gap into back bubble so they look separate
+    final frontCut = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(
+            s * 0.14 - stroke * 0.8,
+            s * 0.36 - stroke * 0.8,
+            s * 0.52 + stroke * 1.6,
+            s * 0.42 + stroke * 1.6,
+          ),
+          Radius.circular(s * 0.17 + stroke * 0.8),
+        ),
+      );
+
+    final backVisible = Path.combine(
+      PathOperation.difference,
+      back,
+      frontCut,
     );
 
-    // Fill front with background to hide overlap line behind
-    canvas.drawRRect(
-      front,
-      Paint()..color = const Color(0xFF0F1014),
-    );
-    canvas.drawRRect(front, paint);
-
-    // Small tail on front bubble (bottom-left)
-    final tail = Path()
-      ..moveTo(s * 0.22, s * 0.72)
-      ..lineTo(s * 0.16, s * 0.84)
-      ..lineTo(s * 0.32, s * 0.75);
-    canvas.drawPath(tail, paint);
-
-    // Small tail on back bubble (bottom-right)
-    final tail2 = Path()
-      ..moveTo(s * 0.76, s * 0.51)
-      ..lineTo(s * 0.85, s * 0.60)
-      ..lineTo(s * 0.72, s * 0.56);
-    canvas.drawPath(tail2, paint);
+    canvas.drawPath(backVisible, line);
+    canvas.drawPath(front, line);
   }
 
   @override

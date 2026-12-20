@@ -3,7 +3,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart';
 import 'home_screen.dart';
-import 'profile_setup_screen.dart';
 
 /// Used twice:
 ///  - after the sign-up code is verified (reset = false)
@@ -12,7 +11,7 @@ class SetPasswordScreen extends StatefulWidget {
   const SetPasswordScreen({super.key, this.reset = false, this.email = ''});
 
   final bool reset;
-  final String email; // not used any more, kept so older calls still compile
+  final String email; // kept so older calls still compile
 
   @override
   State<SetPasswordScreen> createState() => _SetPasswordScreenState();
@@ -44,11 +43,7 @@ class _SetPasswordScreenState extends State<SetPasswordScreen> {
           .updateUser(UserAttributes(password: _pw.text));
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(
-          builder: (_) => widget.reset
-              ? const HomeScreen()
-              : const ProfileSetupScreen(),
-        ),
+        MaterialPageRoute(builder: (_) => const HomeScreen()),
         (route) => false,
       );
     } on AuthException catch (e) {

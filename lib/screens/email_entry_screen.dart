@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart';
 import 'login_screen.dart';
@@ -14,6 +15,7 @@ class EmailEntryScreen extends StatefulWidget {
 
 class _EmailEntryScreenState extends State<EmailEntryScreen> {
   final _email = TextEditingController();
+  bool _googleBusy = false;
 
   static final _valid = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
   bool get _ok => _valid.hasMatch(_email.text.trim());
@@ -31,6 +33,25 @@ class _EmailEntryScreenState extends State<EmailEntryScreen> {
         purpose: CodePurpose.signup,
       ),
     ));
+  }
+
+  Future<void> _google() async {
+    if (_googleBusy) return;
+    setState(() => _googleBusy = true);
+    try {
+      await Supabase.instance.client.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: 'io.supabase.vapp://login-callback',
+      );
+    } on AuthException catch (e) {
+      if (mounted) showAuthError(context, e.message);
+    } catch (_) {
+      if (mounted) {
+        showAuthError(context, 'Google login could not start.');
+      }
+    } finally {
+      if (mounted) setState(() => _googleBusy = false);
+    }
   }
 
   @override
@@ -54,9 +75,16 @@ class _EmailEntryScreenState extends State<EmailEntryScreen> {
       const OrDivider(),
       const SizedBox(height: 22),
       DarkButton(
-        icon: const GoogleG(),
+        icon: _googleBusy
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: Colors.white),
+              )
+            : const GoogleG(),
         label: 'Continue with Google',
-        onTap: () => showAuthError(context, 'Google sign-in is coming soon'),
+        onTap: _google,
       ),
       const SizedBox(height: 24),
       SwitchLink(

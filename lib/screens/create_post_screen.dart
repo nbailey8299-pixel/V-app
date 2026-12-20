@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io' show Directory;
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -10,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../v_image_crop.dart';
 import '../widgets/auth_kit.dart' show showAuthError;
 
 const _grey = Color(0xFF8A939D);
@@ -18,9 +18,16 @@ const _border = Color(0xFF303943);
 const _blue = Color(0xFF39B9FF);
 
 class _Pic {
-  _Pic(this.bytes, this.ratio);
-  final Uint8List bytes;
-  final double ratio;
+  _Pic({
+    required this.origBytes,
+    required this.origRatio,
+    required this.bytes,
+    required this.ratio,
+  });
+  final Uint8List origBytes;
+  final double origRatio;
+  Uint8List bytes;
+  double ratio;
 }
 
 class CreatePostScreen extends StatefulWidget {
@@ -39,6 +46,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   final _text = TextEditingController();
   final List<_Pic> _pics = [];
   final _rec = AudioRecorder();
+
+  double? _cropTarget; // null = original
 
   List<String> _gameTags = [];
   Uint8List? _audio;
@@ -77,9 +86,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           .select('display_name, username, avatar_url')
           .eq('id', _sb.auth.currentUser!.id)
           .maybeSingle();
-
       if (p == null || !mounted) return;
-
       setState(() {
         _name = (p['display_name'] ?? p['username'] ?? '').toString();
         _avatar = p['avatar_url']?.toString();
@@ -94,32 +101,65 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
   Future<void> _addPhotos() async {
     final room = 4 - _pics.length;
-
     if (room <= 0) {
       showAuthError(context, 'You can add up to 4 photos.');
       return;
     }
-
     try {
       final files = await _picker.pickMultiImage(
         maxWidth: 1600,
         imageQuality: 80,
       );
-
       for (final f in files.take(room)) {
-        final bytes = await f.readAsBytes();
-        final img = await decodeImageFromList(bytes);
-        final ratio = img.width / img.height;
-        img.dispose();
-
+        final orig = await f.readAsBytes();
+        final origRatio = await vImageRatio(orig);
+        var bytes = orig;
+        var ratio = origRatio;
+        if (_cropTarget != null) {
+          bytes = await vCropCenter(orig, _cropTarget!);
+          ratio = _cropTarget!;
+        }
         if (!mounted) return;
-
-        setState(() => _pics.add(_Pic(bytes, ratio)));
+        setState(() => _pics.add(_Pic(
+              origBytes: orig,
+              origRatio: origRatio,
+              bytes: bytes,
+              ratio: ratio,
+            )));
       }
     } catch (_) {
-      if (mounted) {
-        showAuthError(context, 'Could not open your photos.');
+      if (mounted) showAuthError(context, 'Could not open your photos.');
+    }
+  }
+
+  Future<void> _setCrop(double? target) async {
+    setState(() => _cropTarget = target);
+    if (_pics.isEmpty) return;
+    final updated = <_Pic>[];
+    for (final p in _pics) {
+      if (target == null) {
+        updated.add(_Pic(
+          origBytes: p.origBytes,
+          origRatio: p.origRatio,
+          bytes: p.origBytes,
+          ratio: p.origRatio,
+        ));
+      } else {
+        final b = await vCropCenter(p.origBytes, target);
+        updated.add(_Pic(
+          origBytes: p.origBytes,
+          origRatio: p.origRatio,
+          bytes: b,
+          ratio: target,
+        ));
       }
+    }
+    if (mounted) {
+      setState(() {
+        _pics
+          ..clear()
+          ..addAll(updated);
+      });
     }
   }
 
@@ -152,16 +192,13 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         if (mounted) showAuthError(context, 'Allow the microphone first.');
         return;
       }
-      final opus =
-          kIsWeb && await _rec.isEncoderSupported(AudioEncoder.opus);
+      final opus = kIsWeb && await _rec.isEncoderSupported(AudioEncoder.opus);
       _audioExt = opus ? 'webm' : 'm4a';
       await _rec.start(
-        RecordConfig(
-            encoder: opus ? AudioEncoder.opus : AudioEncoder.aacLc),
+        RecordConfig(encoder: opus ? AudioEncoder.opus : AudioEncoder.aacLc),
         path: kIsWeb
             ? ''
-            : '${Directory.systemTemp.path}/voice_'
-                '${DateTime.now().millisecondsSinceEpoch}.m4a',
+            : '${Directory.systemTemp.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a',
       );
       if (!mounted) return;
       setState(() {
@@ -266,8 +303,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                         activeColor: _blue,
                         checkColor: Colors.black,
                         value: selected.contains(g),
-                        title: Text(g,
-                            style: const TextStyle(color: Colors.white)),
+                        title:
+                            Text(g, style: const TextStyle(color: Colors.white)),
                         onChanged: (v) {
                           setLocal(() {
                             if (v == true) {
@@ -290,8 +327,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                       backgroundColor: _blue,
                       foregroundColor: Colors.black,
                     ),
-                    onPressed: () =>
-                        Navigator.of(sheet).pop(selected.toList()),
+                    onPressed: () => Navigator.of(sheet).pop(selected.toList()),
                     child: const Text('Done'),
                   ),
                 ),
@@ -308,7 +344,6 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
   Future<void> _post() async {
     setState(() => _posting = true);
-
     try {
       final uid = _sb.auth.currentUser!.id;
       final stamp = DateTime.now().millisecondsSinceEpoch;
@@ -317,22 +352,17 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       final ratios = <double>[];
 
       for (var i = 0; i < _pics.length; i++) {
-        final path = '$uid/${stamp}_$i.jpg';
-
+        final path = '$uid/${stamp}_$i.png';
         await _sb.storage.from('post-images').uploadBinary(
               path,
               _pics[i].bytes,
-              fileOptions: const FileOptions(
-                contentType: 'image/jpeg',
-              ),
+              fileOptions: const FileOptions(contentType: 'image/png'),
             );
-
         urls.add(_sb.storage.from('post-images').getPublicUrl(path));
         ratios.add(double.parse(_pics[i].ratio.toStringAsFixed(3)));
       }
 
       final body = _text.text.trim();
-
       String? audioUrl;
       final audio = _audio;
       if (audio != null) {
@@ -356,18 +386,13 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       });
 
       if (!mounted) return;
-
       Navigator.of(context).pop(true);
     } on StorageException catch (e) {
-      if (mounted) {
-        showAuthError(context, 'Upload failed: ${e.message}');
-      }
+      if (mounted) showAuthError(context, 'Upload failed: ${e.message}');
     } on PostgrestException catch (e) {
       if (mounted) showAuthError(context, e.message);
     } catch (_) {
-      if (mounted) {
-        showAuthError(context, 'Could not post. Try again.');
-      }
+      if (mounted) showAuthError(context, 'Could not post. Try again.');
     } finally {
       if (mounted) setState(() => _posting = false);
     }
@@ -474,13 +499,26 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           ),
           if (dropdown) ...[
             const SizedBox(width: 7),
-            const Icon(
-              Icons.keyboard_arrow_down,
-              color: _grey,
-              size: 18,
-            ),
+            const Icon(Icons.keyboard_arrow_down, color: _grey, size: 18),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _ratioChip(String label, double? value) {
+    final on = _cropTarget == value;
+    return GestureDetector(
+      onTap: () => _setCrop(value),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: on ? _blue.withAlpha(40) : _dark,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: on ? _blue : _border),
+        ),
+        child: Text(label,
+            style: TextStyle(color: on ? _blue : _grey, fontSize: 12)),
       ),
     );
   }
@@ -497,10 +535,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
             Positioned.fill(
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(10),
-                child: Image.memory(
-                  _pics[i].bytes,
-                  fit: BoxFit.cover,
-                ),
+                child: Image.memory(_pics[i].bytes, fit: BoxFit.cover),
               ),
             ),
             Positioned(
@@ -514,16 +549,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                   decoration: BoxDecoration(
                     color: Colors.black,
                     shape: BoxShape.circle,
-                    border: Border.all(
-                      color: Colors.white,
-                      width: 1.5,
-                    ),
+                    border: Border.all(color: Colors.white, width: 1.5),
                   ),
-                  child: const Icon(
-                    Icons.close,
-                    size: 14,
-                    color: Colors.white,
-                  ),
+                  child:
+                      const Icon(Icons.close, size: 14, color: Colors.white),
                 ),
               ),
             ),
@@ -548,19 +577,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           child: const Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(
-                Icons.photo_library_outlined,
-                color: Color(0xFFB5C0CA),
-                size: 28,
-              ),
+              Icon(Icons.photo_library_outlined,
+                  color: Color(0xFFB5C0CA), size: 28),
               SizedBox(height: 6),
-              Text(
-                'Add media',
-                style: TextStyle(
-                  color: _grey,
-                  fontSize: 12,
-                ),
-              ),
+              Text('Add media', style: TextStyle(color: _grey, fontSize: 12)),
             ],
           ),
         ),
@@ -581,11 +601,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                 children: [
                   IconButton(
                     onPressed: () => Navigator.of(context).pop(false),
-                    icon: const Icon(
-                      Icons.close,
-                      color: Colors.white,
-                      size: 27,
-                    ),
+                    icon:
+                        const Icon(Icons.close, color: Colors.white, size: 27),
                   ),
                   const Expanded(
                     child: Center(
@@ -610,25 +627,20 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                             ? const Color(0xFF34404B)
                             : const Color(0xFF202932),
                         borderRadius: BorderRadius.circular(22),
-                        border: Border.all(
-                          color: const Color(0xFF46525E),
-                        ),
+                        border: Border.all(color: const Color(0xFF46525E)),
                       ),
                       child: _posting
                           ? const SizedBox(
                               width: 17,
                               height: 17,
                               child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
+                                  strokeWidth: 2, color: Colors.white),
                             )
                           : Text(
                               'Post',
                               style: TextStyle(
-                                color: _ok
-                                    ? Colors.white
-                                    : const Color(0xFF9BA6B0),
+                                color:
+                                    _ok ? Colors.white : const Color(0xFF9BA6B0),
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -639,12 +651,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                 ],
               ),
             ),
-
-            Container(
-              height: 1,
-              color: const Color(0xFF20252D),
-            ),
-
+            Container(height: 1, color: const Color(0xFF20252D)),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
@@ -660,25 +667,15 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                           padding: const EdgeInsets.all(2),
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            border: Border.all(
-                              color: _blue,
-                              width: 1.5,
-                            ),
+                            border: Border.all(color: _blue, width: 1.5),
                           ),
                           child: ClipOval(
                             child: Container(
                               color: const Color(0xFF202832),
-                              child: (_avatar != null &&
-                                      _avatar!.isNotEmpty)
-                                  ? Image.network(
-                                      _avatar!,
-                                      fit: BoxFit.cover,
-                                    )
-                                  : const Icon(
-                                      Icons.person,
-                                      color: _grey,
-                                      size: 30,
-                                    ),
+                              child: (_avatar != null && _avatar!.isNotEmpty)
+                                  ? Image.network(_avatar!, fit: BoxFit.cover)
+                                  : const Icon(Icons.person,
+                                      color: _grey, size: 30),
                             ),
                           ),
                         ),
@@ -701,10 +698,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                                 child: Row(
                                   children: [
                                     _pill(
-                                      icon: Icons.public,
-                                      label: 'Public',
-                                      dropdown: true,
-                                    ),
+                                        icon: Icons.public,
+                                        label: 'Public',
+                                        dropdown: true),
                                     const SizedBox(width: 8),
                                     GestureDetector(
                                       onTap: _pickCommunity,
@@ -722,9 +718,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                         ),
                       ],
                     ),
-
                     const SizedBox(height: 15),
-
                     Container(
                       height: 206,
                       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -732,9 +726,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                         color: const Color(0xFF10171F),
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: const Color(0xFF303943),
-                          width: 1,
-                        ),
+                            color: const Color(0xFF303943), width: 1),
                       ),
                       child: TextField(
                         controller: _text,
@@ -745,31 +737,21 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                         textAlignVertical: TextAlignVertical.top,
                         cursorColor: _blue,
                         onChanged: (_) => setState(() {}),
-                        buildCounter: (
-                          context, {
-                          required currentLength,
-                          required isFocused,
-                          maxLength,
-                        }) =>
+                        buildCounter: (context,
+                                {required currentLength,
+                                required isFocused,
+                                maxLength}) =>
                             null,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                        ),
+                        style: const TextStyle(color: Colors.white, fontSize: 18),
                         decoration: const InputDecoration(
                           border: InputBorder.none,
                           contentPadding: EdgeInsets.zero,
                           hintText: 'Wagwan?',
-                          hintStyle: TextStyle(
-                            color: _grey,
-                            fontSize: 18,
-                          ),
+                          hintStyle: TextStyle(color: _grey, fontSize: 18),
                         ),
                       ),
                     ),
-
                     const SizedBox(height: 10),
-
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
@@ -785,21 +767,13 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          _pill(
-                            icon: Icons.people,
-                            label: 'Tag Friends',
-                          ),
+                          _pill(icon: Icons.people, label: 'Tag Friends'),
                           const SizedBox(width: 8),
-                          _pill(
-                            icon: Icons.location_on,
-                            label: 'Location',
-                          ),
+                          _pill(icon: Icons.location_on, label: 'Location'),
                         ],
                       ),
                     ),
-
                     const SizedBox(height: 22),
-
                     SizedBox(
                       height: 88,
                       child: ListView(
@@ -807,14 +781,20 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                         clipBehavior: Clip.none,
                         children: [
                           if (_pics.length < 4) _addMedia(),
-                          for (var i = 0; i < _pics.length; i++)
-                            _thumb(i),
+                          for (var i = 0; i < _pics.length; i++) _thumb(i),
                         ],
                       ),
                     ),
-
+                    if (_pics.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Wrap(spacing: 8, runSpacing: 6, children: [
+                        _ratioChip('Original', null),
+                        _ratioChip('4:5', 4 / 5),
+                        _ratioChip('1:1', 1.0),
+                        _ratioChip('16:9', 16 / 9),
+                      ]),
+                    ],
                     const SizedBox(height: 14),
-
                     Row(children: [
                       GestureDetector(
                         onTap: _toggleRecord,
@@ -868,18 +848,12 @@ class _DashedBorderPainter extends CustomPainter {
       Rect.fromLTWH(0.6, 0.6, size.width - 1.2, size.height - 1.2),
       const Radius.circular(10),
     );
-
     final path = Path()..addRRect(rect);
-
     for (final metric in path.computeMetrics()) {
       double distance = 0;
-
       while (distance < metric.length) {
         final end = (distance + 6).clamp(0.0, metric.length);
-        canvas.drawPath(
-          metric.extractPath(distance, end),
-          paint,
-        );
+        canvas.drawPath(metric.extractPath(distance, end), paint);
         distance += 10;
       }
     }
