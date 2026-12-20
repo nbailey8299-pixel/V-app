@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart';
+import 'sending_code_screen.dart';
 import 'set_password_screen.dart';
 
 const int kCodeSeconds = 3000;
