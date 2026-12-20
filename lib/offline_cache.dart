@@ -3,9 +3,6 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Saves copies of what the app loaded, so a screen can still show something
-/// when there is no data. Every copy belongs to the signed-in account, so one
-/// account never sees another account's saved data.
 class OfflineCache {
   OfflineCache._();
 
@@ -16,7 +13,6 @@ class OfflineCache {
     return '$_prefix:$uid:$name';
   }
 
-  /// Save [data] (anything jsonEncode accepts) under [name].
   static Future<void> save(String name, Object data) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -27,7 +23,6 @@ class OfflineCache {
     } catch (_) {}
   }
 
-  /// The saved copy, or null if there is none.
   static Future<dynamic> load(String name) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -39,7 +34,6 @@ class OfflineCache {
     }
   }
 
-  /// Remove every saved copy (for example when someone signs out).
   static Future<void> clearAll() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -47,5 +41,45 @@ class OfflineCache {
         if (k.startsWith('$_prefix:')) await prefs.remove(k);
       }
     } catch (_) {}
+  }
+
+  // ---------------- Pending messages (offline send queue) ----------------
+
+  static Future<List<Map<String, dynamic>>> pending() async {
+    final raw = await load('pending_messages');
+    if (raw is List) {
+      return [
+        for (final x in raw) Map<String, dynamic>.from(x as Map),
+      ];
+    }
+    return [];
+  }
+
+  static Future<void> queueMessage(Map<String, dynamic> msg) async {
+    final list = await pending();
+    list.add({
+      ...msg,
+      '_local_id':
+          'local_${DateTime.now().microsecondsSinceEpoch}_${msg.hashCode}',
+      '_queued_at': DateTime.now().toIso8601String(),
+    });
+    await save('pending_messages', list);
+  }
+
+  static Future<void> removePending(String localId) async {
+    final list = await pending();
+    list.removeWhere((m) => m['_local_id'] == localId);
+    await save('pending_messages', list);
+  }
+
+  static Future<void> updatePending(String localId, Map<String, dynamic> data) async {
+    final list = await pending();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i]['_local_id'] == localId) {
+        list[i] = {...list[i], ...data};
+        break;
+      }
+    }
+    await save('pending_messages', list);
   }
 }

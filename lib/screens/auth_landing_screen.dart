@@ -1,23 +1,40 @@
+// lib/screens/auth_landing_screen.dart
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart';
 import 'email_entry_screen.dart';
 import 'login_screen.dart';
 
-/// Welcome screen: Google and Email only (phone login was removed).
-/// [isSignup] is kept so older files that pass it still compile.
-class AuthLandingScreen extends StatelessWidget {
+class AuthLandingScreen extends StatefulWidget {
   const AuthLandingScreen({super.key, this.isSignup = false});
 
   final bool isSignup;
 
-  void _soon(BuildContext context, String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(message),
-        backgroundColor: const Color(0xFF1A1A1A),
-      ));
+  @override
+  State<AuthLandingScreen> createState() => _AuthLandingScreenState();
+}
+
+class _AuthLandingScreenState extends State<AuthLandingScreen> {
+  bool _googleBusy = false;
+
+  Future<void> _google() async {
+    if (_googleBusy) return;
+    setState(() => _googleBusy = true);
+    try {
+      await Supabase.instance.client.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: 'io.supabase.vapp://login-callback',
+      );
+    } on AuthException catch (e) {
+      if (mounted) showAuthError(context, e.message);
+    } catch (_) {
+      if (mounted) {
+        showAuthError(context, 'Google login could not start.');
+      }
+    } finally {
+      if (mounted) setState(() => _googleBusy = false);
+    }
   }
 
   @override
@@ -38,9 +55,16 @@ class AuthLandingScreen extends StatelessWidget {
           right: size.width * 0.15,
           child: Column(children: [
             DarkButton(
-              icon: const GoogleG(),
+              icon: _googleBusy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const GoogleG(),
               label: 'Continue with Google',
-              onTap: () => _soon(context, 'Google sign-in is coming soon'),
+              onTap: _google,
             ),
             const SizedBox(height: 12),
             DarkButton(

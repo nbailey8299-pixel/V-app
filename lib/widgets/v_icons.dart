@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 double _rad(double deg) => deg * math.pi / 180;
 
+/// UNTOUCHED comment bubble (#1)
 class VBubbleIcon extends StatelessWidget {
   const VBubbleIcon({
     super.key,
@@ -36,7 +37,6 @@ class _BubblePainter extends CustomPainter {
     final c = Offset(0.5 * s, 0.47 * s);
     final r = 0.40 * s;
     final rect = Rect.fromCircle(center: c, radius: r);
-
     const gapStart = 62.74;
     const sweep = 334.03;
     final start = Offset(
@@ -67,7 +67,7 @@ class _BubblePainter extends CustomPainter {
       old.color != color || old.filled != filled;
 }
 
-/// Polished overlapping Comms bubbles + optional tiny unread badge.
+/// Comms icon (#3): two clean overlapping rounded bubbles
 class VCommsIcon extends StatelessWidget {
   const VCommsIcon({
     super.key,
@@ -86,9 +86,7 @@ class VCommsIcon extends StatelessWidget {
       size: Size.square(size),
       painter: _CommsPainter(color),
     );
-
     if (!badge) return icon;
-
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -118,46 +116,49 @@ class _CommsPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
+    final stroke = s * 0.072;
 
-    final big = Path()
-      ..moveTo(s * 0.18, s * 0.58)
-      ..arcToPoint(
-        Offset(s * 0.33, s * 0.65),
-        radius: Radius.elliptical(s * 0.36, s * 0.29),
-        largeArc: true,
-      )
-      ..lineTo(s * 0.14, s * 0.72)
-      ..close();
-
-    final small = Path()
-      ..moveTo(s * 0.72, s * 0.88)
-      ..arcToPoint(
-        Offset(s * 0.81, s * 0.85),
-        radius: Radius.elliptical(s * 0.25, s * 0.20),
-        largeArc: true,
-      )
-      ..lineTo(s * 0.87, s * 0.93)
-      ..close();
-
-    final line = Paint()
+    final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = s * 0.062
+      ..strokeWidth = stroke
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round
       ..isAntiAlias = true;
 
-    final outsideBig = Path()
-      ..fillType = PathFillType.evenOdd
-      ..addRect(Rect.fromLTWH(-s, -s, s * 3, s * 3))
-      ..addPath(big, Offset.zero);
+    // Back bubble (top-right)
+    final back = RRect.fromRectAndRadius(
+      Rect.fromLTWH(s * 0.34, s * 0.14, s * 0.50, s * 0.40),
+      Radius.circular(s * 0.13),
+    );
+    canvas.drawRRect(back, paint);
 
-    canvas.save();
-    canvas.clipPath(outsideBig);
-    canvas.drawPath(small, line);
-    canvas.restore();
+    // Front bubble (bottom-left) - clip back bubble behind it
+    final front = RRect.fromRectAndRadius(
+      Rect.fromLTWH(s * 0.14, s * 0.34, s * 0.54, s * 0.42),
+      Radius.circular(s * 0.14),
+    );
 
-    canvas.drawPath(big, line);
+    // Fill front with background to hide overlap line behind
+    canvas.drawRRect(
+      front,
+      Paint()..color = const Color(0xFF0F1014),
+    );
+    canvas.drawRRect(front, paint);
+
+    // Small tail on front bubble (bottom-left)
+    final tail = Path()
+      ..moveTo(s * 0.22, s * 0.72)
+      ..lineTo(s * 0.16, s * 0.84)
+      ..lineTo(s * 0.32, s * 0.75);
+    canvas.drawPath(tail, paint);
+
+    // Small tail on back bubble (bottom-right)
+    final tail2 = Path()
+      ..moveTo(s * 0.76, s * 0.51)
+      ..lineTo(s * 0.85, s * 0.60)
+      ..lineTo(s * 0.72, s * 0.56);
+    canvas.drawPath(tail2, paint);
   }
 
   @override

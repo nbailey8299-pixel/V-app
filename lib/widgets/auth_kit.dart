@@ -7,8 +7,6 @@ import 'package:flutter/services.dart';
 
 import 'v_mark_image.dart';
 
-// Pure black / white / grey look.
-// (kTeal keeps its old name so older files still compile, but it is white now.)
 const kTeal = Colors.white;
 const kMuted = Color(0xFF9A9A9A);
 const kFieldFill = Color(0xFF111111);
@@ -16,9 +14,6 @@ const kFieldBorder = Color(0xFF2A2A2A);
 
 final Uint8List _logoBytes = base64Decode(kVLogoBase64);
 
-// ---------------------------------------------------------------------------
-// The V logo
-// ---------------------------------------------------------------------------
 class VMark extends StatelessWidget {
   const VMark({super.key, this.width = 74});
   final double width;
@@ -32,9 +27,6 @@ class VMark extends StatelessWidget {
       );
 }
 
-// ---------------------------------------------------------------------------
-// Page frame: pure black, logo, plain back arrow
-// ---------------------------------------------------------------------------
 class AuthScaffold extends StatelessWidget {
   const AuthScaffold({super.key, required this.children, this.showBack = true});
   final List<Widget> children;
@@ -79,9 +71,6 @@ class AuthScaffold extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Centered title + subtitle (+ optional highlighted line)
-// ---------------------------------------------------------------------------
 class AuthTitle extends StatelessWidget {
   const AuthTitle({
     super.key,
@@ -119,9 +108,6 @@ class AuthTitle extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Pill text field: dark fill, no border until focused
-// ---------------------------------------------------------------------------
 class AuthField extends StatefulWidget {
   const AuthField({
     super.key,
@@ -195,7 +181,9 @@ class _AuthFieldState extends State<AuthField> {
           GestureDetector(
             onTap: () => setState(() => _hidden = !_hidden),
             child: Icon(
-              _hidden ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+              _hidden
+                  ? Icons.visibility_off_outlined
+                  : Icons.visibility_outlined,
               color: kMuted,
               size: 24,
             ),
@@ -205,33 +193,66 @@ class _AuthFieldState extends State<AuthField> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 6 code boxes
-// ---------------------------------------------------------------------------
+/// Fixed 6-box OTP input that never freezes after copy/return.
 class CodeBoxes extends StatefulWidget {
-  const CodeBoxes({super.key, required this.onChanged});
+  const CodeBoxes({super.key, required this.onChanged, this.autoSubmit});
+
   final ValueChanged<String> onChanged;
+  final ValueChanged<String>? autoSubmit;
 
   @override
   State<CodeBoxes> createState() => _CodeBoxesState();
 }
 
-class _CodeBoxesState extends State<CodeBoxes> {
+class _CodeBoxesState extends State<CodeBoxes> with WidgetsBindingObserver {
   final _c = TextEditingController();
   final _f = FocusNode();
 
   @override
   void initState() {
     super.initState();
-    _f.addListener(() => setState(() {}));
-    WidgetsBinding.instance.addPostFrameCallback((_) => _f.requestFocus());
+    WidgetsBinding.instance.addObserver(this);
+    _f.addListener(_onFocusChange);
+    _c.addListener(_onTextChange);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _safeFocus());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _f.removeListener(_onFocusChange);
+    _c.removeListener(_onTextChange);
     _c.dispose();
     _f.dispose();
     super.dispose();
+  }
+
+  void _onFocusChange() {
+    if (mounted) setState(() {});
+  }
+
+  void _onTextChange() {
+    final v = _c.text;
+    widget.onChanged(v);
+    if (mounted) setState(() {});
+    if (v.length == 6) {
+      widget.autoSubmit?.call(v);
+    }
+  }
+
+  void _safeFocus() {
+    if (!mounted) return;
+    _f.requestFocus();
+    final v = _c.text;
+    _c.selection = TextSelection.collapsed(offset: v.length);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _safeFocus());
+      if (mounted) setState(() {});
+    }
   }
 
   @override
@@ -240,7 +261,7 @@ class _CodeBoxesState extends State<CodeBoxes> {
     return Stack(children: [
       GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => _f.requestFocus(),
+        onTap: _safeFocus,
         child: Row(
           children: List.generate(11, (k) {
             if (k.isOdd) return const SizedBox(width: 10);
@@ -274,25 +295,22 @@ class _CodeBoxesState extends State<CodeBoxes> {
           }),
         ),
       ),
-      Opacity(
-        opacity: 0,
-        child: SizedBox(
-          width: 1,
-          height: 1,
+      Positioned.fill(
+        child: Opacity(
+          opacity: 0.01,
           child: TextField(
             controller: _c,
             focusNode: _f,
             keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
             autofillHints: const [AutofillHints.oneTimeCode],
+            showCursor: false,
+            enableInteractiveSelection: false,
             inputFormatters: [
               FilteringTextInputFormatter.digitsOnly,
               LengthLimitingTextInputFormatter(6),
             ],
             decoration: const InputDecoration(counterText: ''),
-            onChanged: (v) {
-              setState(() {});
-              widget.onChanged(v);
-            },
           ),
         ),
       ),
@@ -300,9 +318,6 @@ class _CodeBoxesState extends State<CodeBoxes> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Main button: dark when off, white when ready
-// ---------------------------------------------------------------------------
 class GlowButton extends StatelessWidget {
   const GlowButton({
     super.key,
@@ -344,9 +359,6 @@ class GlowButton extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Dark pill with an icon (Google, Email...) that is always "on"
-// ---------------------------------------------------------------------------
 class DarkButton extends StatelessWidget {
   const DarkButton({
     super.key,
@@ -423,9 +435,6 @@ class SwitchLink extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Google "G"
-// ---------------------------------------------------------------------------
 class GoogleG extends StatelessWidget {
   const GoogleG({super.key, this.size = 22});
   final double size;

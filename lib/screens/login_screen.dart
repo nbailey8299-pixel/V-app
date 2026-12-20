@@ -1,3 +1,4 @@
+// lib/screens/login_screen.dart
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -6,7 +7,6 @@ import 'email_entry_screen.dart';
 import 'forgot_password_screen.dart';
 import 'home_screen.dart';
 
-/// Log in with email + password.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -18,6 +18,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _loading = false;
+  bool _googleBusy = false;
   bool _remember = false;
 
   static final _valid = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
@@ -54,6 +55,28 @@ class _LoginScreenState extends State<LoginScreen> {
       if (mounted) showAuthError(context, 'Something went wrong. Try again.');
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _googleLogin() async {
+    if (_googleBusy) return;
+    setState(() => _googleBusy = true);
+    try {
+      await Supabase.instance.client.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: 'io.supabase.vapp://login-callback',
+      );
+    } on AuthException catch (e) {
+      if (mounted) showAuthError(context, e.message);
+    } catch (_) {
+      if (mounted) {
+        showAuthError(
+          context,
+          'Google login could not start. Check internet & redirect URL.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _googleBusy = false);
     }
   }
 
@@ -121,9 +144,16 @@ class _LoginScreenState extends State<LoginScreen> {
       const OrDivider(),
       const SizedBox(height: 22),
       DarkButton(
-        icon: const GoogleG(),
+        icon: _googleBusy
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: Colors.white),
+              )
+            : const GoogleG(),
         label: 'Continue with Google',
-        onTap: () => showAuthError(context, 'Google sign-in is coming soon'),
+        onTap: _googleLogin,
       ),
       const SizedBox(height: 24),
       SwitchLink(

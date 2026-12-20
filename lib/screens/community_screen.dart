@@ -4,11 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../v_block.dart';
 import '../widgets/v_bubble.dart';
+import '../widgets/v_skeleton.dart';
 import '../widgets/v_voice.dart';
 import 'community_info_screen.dart';
 import 'community_widgets.dart' hide VerifiedBadge;
 import 'home_widgets.dart' show VAvatar;
+import 'profile_screen.dart';
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -45,7 +48,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
   final Set<String> _admins = {};
 
   final Set<String> _hidden = {};
-  final Set<String> _open = {};
   List<String> _favs = [];
 
   String get _me => _sb.auth.currentUser?.id ?? '';
@@ -69,6 +71,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   }
 
   void _toast(String msg) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
@@ -203,7 +206,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   }
 
   String _snip(Map<String, dynamic> m) {
-    final t = m['body'].toString().replaceAll('\n', ' ');
+    final t = (m['body'] ?? '').toString().replaceAll('\n', ' ');
     return t.length > 80 ? '${t.substring(0, 80)}...' : t;
   }
 
@@ -319,17 +322,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
         DateTime.now().difference(t) < const Duration(minutes: 10);
   }
 
-  Map<String, dynamic> _rootOf(Map<String, dynamic> m) {
-    var cur = m;
-    final seen = <dynamic>{};
-    while (cur['reply_to'] != null && seen.add(cur['id'])) {
-      final p = _messages.where((x) => x['id'] == cur['reply_to']);
-      if (p.isEmpty) break;
-      cur = p.first;
-    }
-    return cur;
-  }
-
   Future<void> _pin(Map<String, dynamic> m) async {
     try {
       await _sb.rpc('pin_community_message', params: {
@@ -399,6 +391,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   void _actions(Map<String, dynamic> m) {
     final id = m['id'].toString();
+    final sender = m['sender_id'].toString();
+    final mine = sender == _me;
+
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF14171B),
@@ -465,6 +460,28 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   _sb.from('community_messages').delete().eq('id', id);
                 },
               ),
+            if (!mine)
+              ListTile(
+                leading:
+                    const Icon(Icons.block_outlined, color: Colors.white),
+                title: const Text('Block user',
+                    style: TextStyle(color: Colors.white)),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await vToggleBlock(context, sender);
+                },
+              ),
+            if (!mine)
+              ListTile(
+                leading:
+                    const Icon(Icons.flag_outlined, color: Colors.white),
+                title: const Text('Report',
+                    style: TextStyle(color: Colors.white)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _toast('Reported');
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.visibility_off_outlined,
                   color: Colors.white),
@@ -529,9 +546,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final mine = sid == _me;
     final p = _profiles[sid];
     final badge = verifiedBadgeFor(p, size: 12);
-    final maxW = MediaQuery.of(context).size.width * 0.74;
+    final maxW = MediaQuery.of(context).size.width * 0.76;
 
-    final quoted = _messages.where((x) => x['id'] == m['reply_to']);
     final reacts = _reactions
         .where((r) => r['message_id'].toString() == m['id'].toString())
         .toList();
@@ -551,7 +567,12 @@ class _CommunityScreenState extends State<CommunityScreen> {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           if (!mine) ...[
-            VAvatar(url: p?['avatar_url']?.toString(), size: 30),
+            GestureDetector(
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => ProfileScreen(userId: sid),
+              )),
+              child: VAvatar(url: p?['avatar_url']?.toString(), size: 30),
+            ),
             const SizedBox(width: 8),
           ],
           VHold(
@@ -594,12 +615,18 @@ class _CommunityScreenState extends State<CommunityScreen> {
                               ],
                             ),
                           ),
-                        if (m['reply_to'] != null && quoted.isNotEmpty)
-                          vQuoteBox(
-                            name: _nameOf(
-                                quoted.first['sender_id'].toString()),
-                            text: (quoted.first['body'] ?? '').toString(),
-                            accent: kCommAccent,
+                        if ((m['attachment_url'] ?? '').toString().isNotEmpty &&
+                            (m['attachment_type'] ?? '') == 'image')
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.network(
+                                m['attachment_url'].toString(),
+                                width: 220,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
                           ),
                         if ((m['audio_url'] ?? '').toString().isNotEmpty)
                           VVoicePlayer(
@@ -642,71 +669,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
-  Widget _thread(Map<String, dynamic> root) {
-    final id = root['id'].toString();
-    final replies = _messages.reversed
-        .where((x) =>
-            x['id'] != root['id'] &&
-            !_hidden.contains(x['id'].toString()) &&
-            _rootOf(x)['id'] == root['id'])
-        .toList();
-    final open = _open.contains(id);
-    return Column(
-      key: ValueKey(id),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _bubble(root),
-        if (replies.isNotEmpty)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 48),
-              child: TextButton(
-                onPressed: () =>
-                    setState(() => open ? _open.remove(id) : _open.add(id)),
-                child: Text(
-                  open
-                      ? 'Hide replies'
-                      : '${replies.length} ${replies.length == 1 ? 'reply' : 'replies'}',
-                  style: const TextStyle(color: kCommAccent, fontSize: 12.5),
-                ),
-              ),
-            ),
-          ),
-        if (open)
-          for (final r in replies)
-            Padding(
-              padding: const EdgeInsets.only(left: 26),
-              child: _bubble(r),
-            ),
-      ],
-    );
-  }
-
   Widget _composer() {
-    if (!_isAdmin) {
-      return SafeArea(
-        top: false,
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-          decoration: const BoxDecoration(
-            color: Color(0xFF0B0D10),
-            border: Border(top: BorderSide(color: Color(0xFF1C2127))),
-          ),
-          child: const Row(children: [
-            Icon(Icons.lock_outline, color: _grey, size: 16),
-            SizedBox(width: 9),
-            Expanded(
-              child: Text(
-                'Only admins can talk in this community.',
-                style: TextStyle(color: _grey, fontSize: 13),
-              ),
-            ),
-          ]),
-        ),
-      );
-    }
+    // Clean WhatsApp channel style: nothing at the bottom for non-admins.
+    if (!_isAdmin) return const SizedBox.shrink();
 
     return SafeArea(
       top: false,
@@ -801,9 +766,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   @override
   Widget build(BuildContext context) {
     final roots = _messages
-        .where((m) =>
-            _rootOf(m)['id'] == m['id'] &&
-            !_hidden.contains(m['id'].toString()))
+        .where((m) => !_hidden.contains(m['id'].toString()))
         .toList();
     final c = _community;
     return Scaffold(
@@ -886,27 +849,19 @@ class _CommunityScreenState extends State<CommunityScreen> {
         ],
       ),
       body: !_ready
-          ? const Center(
-              child: CircularProgressIndicator(
-                  strokeWidth: 2, color: Colors.white),
+          ? const Column(
+              children: [VSkeletonRow(), VSkeletonRow(), VSkeletonRow()],
             )
           : Column(children: [
               _pinnedBar(),
               Expanded(
-                child: _messages.isEmpty
-                    ? Center(
-                        child: Text(
-                          _isAdmin
-                              ? 'Post the first announcement.'
-                              : 'No messages yet.',
-                          style: const TextStyle(color: _grey),
-                        ),
-                      )
+                child: roots.isEmpty
+                    ? const SizedBox.shrink()
                     : ListView.builder(
                         reverse: true,
                         padding: const EdgeInsets.symmetric(vertical: 10),
                         itemCount: roots.length,
-                        itemBuilder: (context, i) => _thread(roots[i]),
+                        itemBuilder: (context, i) => _bubble(roots[i]),
                       ),
               ),
               _composer(),

@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../offline_cache.dart';
 import '../widgets/auth_kit.dart' show VMark;
 import '../widgets/v_icons.dart';
+import '../widgets/v_skeleton.dart';
 import 'comms_screen.dart';
 import 'create_post_screen.dart';
 import 'home_widgets.dart';
@@ -17,7 +18,6 @@ import 'verified_badge.dart';
 import 'verified_create_post_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
-
 const _navBar = Color(0xFF0F1014);
 const _navLine = Color(0xFF242529);
 const _navIdle = Color(0xFF9B9DA9);
@@ -69,7 +69,6 @@ class _HomeScreenState extends State<HomeScreen> {
   void _watchNotifications() {
     final uid = Supabase.instance.client.auth.currentUser?.id;
     if (uid == null) return;
-
     _notifSub = Supabase.instance.client
         .from('notifications')
         .stream(primaryKey: ['id'])
@@ -91,7 +90,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final sb = Supabase.instance.client;
     final uid = sb.auth.currentUser?.id;
     if (uid == null) return false;
-
     try {
       final me = await sb
           .from('profiles')
@@ -100,16 +98,7 @@ class _HomeScreenState extends State<HomeScreen> {
           .maybeSingle();
       return verifiedBadgeFor(me) != null;
     } catch (_) {
-      try {
-        final me = await sb
-            .from('profiles')
-            .select('account_type, is_verified')
-            .eq('id', uid)
-            .maybeSingle();
-        return verifiedBadgeFor(me) != null;
-      } catch (_) {
-        return false;
-      }
+      return false;
     }
   }
 
@@ -117,7 +106,6 @@ class _HomeScreenState extends State<HomeScreen> {
     HapticFeedback.selectionClick();
     final verified = await _isVerified();
     if (!mounted) return;
-
     final posted = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => verified
@@ -125,7 +113,6 @@ class _HomeScreenState extends State<HomeScreen> {
             : const CreatePostScreen(),
       ),
     );
-
     if (posted == true && mounted) {
       setState(() {
         _index = 0;
@@ -157,12 +144,12 @@ class _HomeScreenState extends State<HomeScreen> {
             width: 20.5,
             height: 20.5,
             decoration: BoxDecoration(
-              border: Border.all(color: _navIdle, width: 1.3),
+              border: Border.all(color: _navIdle, width: 1.4),
               borderRadius: BorderRadius.circular(6.5),
             ),
             child: const Icon(
               Icons.add_rounded,
-              size: 13,
+              size: 13.5,
               color: _navIdle,
             ),
           )
@@ -258,14 +245,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _openNotifications() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => const NotificationsPage(),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -275,7 +254,9 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           _HomeFeed(
             key: ValueKey(_refresh),
-            onNotifications: _openNotifications,
+            onNotifications: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const NotificationsPage()),
+            ),
             hasUnread: _hasUnread,
           ),
           const CommsScreen(),
@@ -349,29 +330,20 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 class _BigCircleSearchIcon extends StatelessWidget {
-  const _BigCircleSearchIcon({
-    this.size = 30,
-    this.color = Colors.white,
-  });
-
+  const _BigCircleSearchIcon({this.size = 30, this.color = Colors.white});
   final double size;
   final Color color;
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(
-        painter: _BigCircleSearchPainter(color),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(painter: _BigCircleSearchPainter(color)),
+      );
 }
 
 class _BigCircleSearchPainter extends CustomPainter {
   const _BigCircleSearchPainter(this.color);
-
   final Color color;
 
   @override
@@ -382,50 +354,42 @@ class _BigCircleSearchPainter extends CustomPainter {
       ..strokeWidth = size.width * 0.065
       ..strokeCap = StrokeCap.round
       ..isAntiAlias = true;
-
     canvas.drawCircle(
       Offset(size.width * 0.43, size.height * 0.42),
       size.width * 0.31,
       paint,
     );
-
     final handle = Path()
       ..moveTo(size.width * 0.66, size.height * 0.65)
       ..lineTo(size.width * 0.79, size.height * 0.78);
-
     canvas.drawPath(handle, paint);
   }
 
   @override
-  bool shouldRepaint(covariant _BigCircleSearchPainter oldDelegate) =>
-      oldDelegate.color != color;
+  bool shouldRepaint(covariant _BigCircleSearchPainter old) =>
+      old.color != color;
 }
 
 class _ThinStoreIcon extends StatelessWidget {
   const _ThinStoreIcon({this.size = 25, this.color = Colors.white});
-
   final double size;
   final Color color;
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(painter: _ThinStorePainter(color)),
-    );
-  }
+  Widget build(BuildContext context) => SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(painter: _ThinStorePainter(color)),
+      );
 }
 
 class _ThinStorePainter extends CustomPainter {
   const _ThinStorePainter(this.color);
-
   final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
-
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
@@ -433,7 +397,6 @@ class _ThinStorePainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
-
     final r = Radius.circular(s * 0.14);
     final awning = Path()
       ..moveTo(s * 0.20, s * 0.16)
@@ -443,7 +406,6 @@ class _ThinStorePainter extends CustomPainter {
       ..arcToPoint(Offset(s * 0.36, s * 0.42), radius: r, clockwise: true)
       ..arcToPoint(Offset(s * 0.08, s * 0.42), radius: r, clockwise: true)
       ..close();
-
     final body = Path()
       ..moveTo(s * 0.14, s * 0.47)
       ..lineTo(s * 0.14, s * 0.86)
@@ -453,41 +415,35 @@ class _ThinStorePainter extends CustomPainter {
       ..lineTo(s * 0.40, s * 0.68)
       ..lineTo(s * 0.60, s * 0.68)
       ..lineTo(s * 0.60, s * 0.86);
-
     canvas.drawPath(awning, paint);
     canvas.drawPath(body, paint);
   }
 
   @override
-  bool shouldRepaint(covariant _ThinStorePainter oldDelegate) =>
-      oldDelegate.color != color;
+  bool shouldRepaint(covariant _ThinStorePainter old) =>
+      old.color != color;
 }
 
 class _ThinBellIcon extends StatelessWidget {
   const _ThinBellIcon({this.size = 25, this.color = Colors.white});
-
   final double size;
   final Color color;
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(painter: _ThinBellPainter(color)),
-    );
-  }
+  Widget build(BuildContext context) => SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(painter: _ThinBellPainter(color)),
+      );
 }
 
 class _ThinBellPainter extends CustomPainter {
   const _ThinBellPainter(this.color);
-
   final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
-
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
@@ -495,7 +451,6 @@ class _ThinBellPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
-
     final bell = Path()
       ..moveTo(s * 0.17, s * 0.73)
       ..cubicTo(s * 0.26, s * 0.65, s * 0.27, s * 0.54, s * 0.27, s * 0.43)
@@ -503,7 +458,6 @@ class _ThinBellPainter extends CustomPainter {
       ..cubicTo(s * 0.63, s * 0.22, s * 0.73, s * 0.30, s * 0.73, s * 0.43)
       ..cubicTo(s * 0.73, s * 0.54, s * 0.74, s * 0.65, s * 0.83, s * 0.73)
       ..close();
-
     final extras = Path()
       ..moveTo(s * 0.50, s * 0.22)
       ..lineTo(s * 0.50, s * 0.14)
@@ -513,19 +467,17 @@ class _ThinBellPainter extends CustomPainter {
         radius: Radius.circular(s * 0.09),
         clockwise: false,
       );
-
     canvas.drawPath(bell, paint);
     canvas.drawPath(extras, paint);
   }
 
   @override
-  bool shouldRepaint(covariant _ThinBellPainter oldDelegate) =>
-      oldDelegate.color != color;
+  bool shouldRepaint(covariant _ThinBellPainter old) =>
+      old.color != color;
 }
 
 class _OfflineNotice extends StatelessWidget {
   const _OfflineNotice();
-
   @override
   Widget build(BuildContext context) {
     return const Padding(
@@ -538,80 +490,6 @@ class _OfflineNotice extends StatelessWidget {
           style: TextStyle(color: _grey, fontSize: 12.5),
         ),
       ]),
-    );
-  }
-}
-
-class _SkeletonPost extends StatefulWidget {
-  const _SkeletonPost();
-
-  @override
-  State<_SkeletonPost> createState() => _SkeletonPostState();
-}
-
-class _SkeletonPostState extends State<_SkeletonPost>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1100),
-  )..repeat(reverse: true);
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  Widget _box(double w, double h, {double radius = 6}) {
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (context, _) {
-        final v = Color.lerp(
-          const Color(0xFF121212),
-          const Color(0xFF1E1E1E),
-          _c.value,
-        )!;
-        return Container(
-          width: w,
-          height: h,
-          decoration: BoxDecoration(
-            color: v,
-            borderRadius: BorderRadius.circular(radius),
-          ),
-        );
-      },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _box(40, 40, radius: 20),
-              const SizedBox(width: 11),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _box(120, 12),
-                  const SizedBox(height: 6),
-                  _box(70, 10),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _box(double.infinity, 12),
-          const SizedBox(height: 8),
-          _box(200, 12),
-          const SizedBox(height: 14),
-          _box(double.infinity, 260, radius: 10),
-        ],
-      ),
     );
   }
 }
@@ -630,9 +508,15 @@ class _HomeFeed extends StatefulWidget {
   State<_HomeFeed> createState() => _HomeFeedState();
 }
 
-class _HomeFeedState extends State<_HomeFeed> {
+class _HomeFeedState extends State<_HomeFeed>
+    with SingleTickerProviderStateMixin {
   final _sb = Supabase.instance.client;
   final _scroll = ScrollController();
+
+  late final AnimationController _shimmer = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  );
 
   late Future<List<Map<String, dynamic>>> _statuses = _loadStatuses();
   late Future<Map<String, dynamic>?> _me = _loadMe();
@@ -657,6 +541,7 @@ class _HomeFeedState extends State<_HomeFeed> {
 
   @override
   void dispose() {
+    _shimmer.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -729,7 +614,6 @@ class _HomeFeedState extends State<_HomeFeed> {
 
   Future<List<Map<String, dynamic>>> _fetchPage(int offset) async {
     List<Map<String, dynamic>> posts;
-
     try {
       final raw = await _sb.rpc(
         'get_v_feed',
@@ -751,11 +635,9 @@ class _HomeFeedState extends State<_HomeFeed> {
         for (final r in rows) Map<String, dynamic>.from(r as Map),
       ];
     }
-
     if (posts.isEmpty) return posts;
 
     final ids = [for (final p in posts) p['id'].toString()];
-
     final authorIds = {
       for (final p in posts)
         if (p['author_id'] != null) p['author_id'].toString()
@@ -783,7 +665,6 @@ class _HomeFeedState extends State<_HomeFeed> {
       for (final p in posts)
         if (p['community_id'] != null) p['community_id'].toString()
     }.toList();
-
     if (commIds.isNotEmpty) {
       try {
         final comms = await _sb
@@ -833,7 +714,6 @@ class _HomeFeedState extends State<_HomeFeed> {
       p['like_count'] = (s?['like_count'] as num?)?.toInt() ?? 0;
       p['comment_count'] = (s?['comment_count'] as num?)?.toInt() ?? 0;
     }
-
     return posts;
   }
 
@@ -848,16 +728,13 @@ class _HomeFeedState extends State<_HomeFeed> {
           )
           .order('created_at', ascending: false)
           .limit(30);
-
       final seen = <String>{};
       final out = <Map<String, dynamic>>[];
-
       for (final r in rows) {
         if (seen.add(r['author_id'].toString())) {
           out.add(Map<String, dynamic>.from(r));
         }
       }
-
       OfflineCache.save('home_statuses', out);
       return out;
     } catch (_) {
@@ -879,7 +756,6 @@ class _HomeFeedState extends State<_HomeFeed> {
     try {
       final user = _sb.auth.currentUser;
       if (user == null) return null;
-
       final me = await _sb
           .from('profiles')
           .select('avatar_url, display_name, username')
@@ -906,10 +782,15 @@ class _HomeFeedState extends State<_HomeFeed> {
 
   Future<void> _doRefresh() async {
     if (_refreshing) return;
-    setState(() => _refreshing = true);
+    setState(() {
+      _refreshing = true;
+    });
+    _shimmer.repeat();
     await _reload();
-    await Future.delayed(const Duration(milliseconds: 350));
+    await Future.delayed(const Duration(milliseconds: 500));
     if (mounted) {
+      _shimmer.stop();
+      _shimmer.value = 0;
       setState(() {
         _refreshing = false;
         _pulling = false;
@@ -919,9 +800,7 @@ class _HomeFeedState extends State<_HomeFeed> {
 
   bool _onScrollNotification(ScrollNotification n) {
     if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
-
     final over = n.metrics.pixels < 0 ? -n.metrics.pixels : 0.0;
-
     if (n is ScrollUpdateNotification) {
       if (n.dragDetails != null) {
         _armed = over >= 80;
@@ -937,14 +816,53 @@ class _HomeFeedState extends State<_HomeFeed> {
       _armed = false;
       if (_pulling && mounted) setState(() => _pulling = false);
     }
-
     return false;
   }
 
-  Widget _header() {
+  Widget _flowingV() {
     final active = _pulling || _refreshing;
-    final color = active ? const Color(0xFF4DA3FF) : Colors.white;
+    if (!active) return const VMark(width: 28);
 
+    return SizedBox(
+      width: 30,
+      height: 30,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          AnimatedBuilder(
+            animation: _shimmer,
+            builder: (_, __) {
+              final t = _shimmer.value;
+              return ShaderMask(
+                blendMode: BlendMode.srcIn,
+                shaderCallback: (rect) => LinearGradient(
+                  begin: Alignment(-1.5 + t * 3, 0),
+                  end: Alignment(-0.5 + t * 3, 0),
+                  colors: const [
+                    Color(0xFF4DA3FF),
+                    Colors.white,
+                    Color(0xFF4DA3FF),
+                  ],
+                  stops: const [0.25, 0.5, 0.75],
+                ).createShader(rect),
+                child: const VMark(width: 28),
+              );
+            },
+          ),
+          const SizedBox(
+            width: 26,
+            height: 26,
+            child: CircularProgressIndicator(
+              strokeWidth: 1.4,
+              color: Color(0x664DA3FF),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _header() {
     return FutureBuilder<Map<String, dynamic>?>(
       future: _me,
       builder: (context, snap) => Padding(
@@ -964,7 +882,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                     child: Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        const _ThinBellIcon(size: 25, color: _navIdle),
+                        const _ThinBellIcon(size: 25, color: Colors.white),
                         if (widget.hasUnread)
                           Positioned(
                             right: 1,
@@ -987,11 +905,7 @@ class _HomeFeedState extends State<_HomeFeed> {
                   ),
                 ),
               ),
-              // Static V — no rolling/waving. Just turns blue on pull/refresh.
-              ColorFiltered(
-                colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-                child: const VMark(width: 28),
-              ),
+              _flowingV(),
               Align(
                 alignment: Alignment.centerRight,
                 child: GestureDetector(
@@ -1017,13 +931,12 @@ class _HomeFeedState extends State<_HomeFeed> {
     if (_initialLoading) {
       return const Column(
         children: [
-          _SkeletonPost(),
-          _SkeletonPost(),
-          _SkeletonPost(),
+          VSkeletonPost(),
+          VSkeletonPost(),
+          VSkeletonPost(),
         ],
       );
     }
-
     if (_error != null) {
       return Padding(
         padding: const EdgeInsets.all(32),
@@ -1036,7 +949,6 @@ class _HomeFeedState extends State<_HomeFeed> {
         ),
       );
     }
-
     if (_posts.isEmpty) {
       return const Padding(
         padding: EdgeInsets.all(32),

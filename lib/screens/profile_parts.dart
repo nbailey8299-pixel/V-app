@@ -68,9 +68,7 @@ Future<List<Map<String, dynamic>>> _withExtras(
     List<Map<String, dynamic>> posts) async {
   final sb = Supabase.instance.client;
   if (posts.isEmpty) return posts;
-
   final ids = [for (final p in posts) p['id'].toString()];
-
   var mine = <String>{};
   try {
     final me = sb.auth.currentUser?.id;
@@ -152,6 +150,7 @@ Widget linkIcon(String url, {Color color = _grey}) {
   return Icon(Icons.link, size: 24, color: color);
 }
 
+/// Avatar with status ring ONLY when [live] is true.
 class PAvatar extends StatelessWidget {
   const PAvatar({
     super.key,
@@ -170,35 +169,55 @@ class PAvatar extends StatelessWidget {
       color: Colors.black,
       child: Center(child: VLogo(width: 46)),
     );
+
+    final image = ClipOval(
+      child: SizedBox(
+        width: 85,
+        height: 85,
+        child: url.isEmpty
+            ? empty
+            : Image.network(url,
+                fit: BoxFit.cover, errorBuilder: (c, e, s) => empty),
+      ),
+    );
+
+    if (!live) {
+      return GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(1.5),
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.black,
+          ),
+          child: image,
+        ),
+      );
+    }
+
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: EdgeInsets.all(live ? 2.5 : 1.5),
-        decoration: BoxDecoration(
+        padding: const EdgeInsets.all(2.5),
+        decoration: const BoxDecoration(
           shape: BoxShape.circle,
-          color: live ? Colors.white : const Color(0xFF8A8A8A),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF4F8FE8), Color(0xFF8E6BE8)],
+          ),
         ),
         child: Container(
           padding: const EdgeInsets.all(3),
           decoration: const BoxDecoration(
               color: Colors.black, shape: BoxShape.circle),
-          child: ClipOval(
-            child: SizedBox(
-              width: 85,
-              height: 85,
-              child: url.isEmpty
-                  ? empty
-                  : Image.network(url,
-                      fit: BoxFit.cover, errorBuilder: (c, e, s) => empty),
-            ),
-          ),
+          child: image,
         ),
       ),
     );
   }
 }
 
-/// Untouched game tag chip (same spacing/size)
 class PChip extends StatelessWidget {
   const PChip(this.label, {super.key});
   final String label;
@@ -221,7 +240,6 @@ class PChip extends StatelessWidget {
   }
 }
 
-/// Same colours as before, slightly smaller and more compact.
 class PUidLine extends StatelessWidget {
   const PUidLine({
     super.key,
@@ -270,7 +288,6 @@ class PUidLine extends StatelessWidget {
   }
 }
 
-/// Clean, aligned Message button.
 class PMessageButton extends StatelessWidget {
   const PMessageButton({super.key, required this.onTap, this.busy = false});
 
@@ -468,7 +485,6 @@ class _PConnectButtonState extends State<PConnectButton> {
   }
 }
 
-/// Untouched profile photo post (keeps its own overlay + ratio).
 class ProfilePhotoPost extends StatelessWidget {
   const ProfilePhotoPost({
     super.key,

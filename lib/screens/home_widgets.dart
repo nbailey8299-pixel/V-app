@@ -27,7 +27,6 @@ void vToast(BuildContext context, String msg) {
 
 class VAvatar extends StatelessWidget {
   const VAvatar({super.key, required this.url, required this.size});
-
   final String? url;
   final double size;
 
@@ -272,13 +271,126 @@ String _timeAgo(String iso) {
 
 class _FadeDivider extends StatelessWidget {
   const _FadeDivider();
-
   @override
   Widget build(BuildContext context) {
     return Container(
       height: 1,
       margin: const EdgeInsets.only(top: 6),
       color: const Color(0x33FFFFFF),
+    );
+  }
+}
+
+class _FollowPill extends StatefulWidget {
+  const _FollowPill({required this.profile});
+  final Map? profile;
+
+  @override
+  State<_FollowPill> createState() => _FollowPillState();
+}
+
+class _FollowPillState extends State<_FollowPill> {
+  bool _following = false;
+  bool _busy = false;
+  bool _loaded = false;
+
+  String? get _uid => widget.profile?['id']?.toString();
+  bool get _official => widget.profile?['account_type'] == 'official';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final uid = _uid;
+    if (uid == null) return;
+    final sb = Supabase.instance.client;
+    final me = sb.auth.currentUser?.id;
+    if (me == null || me == uid) return;
+    try {
+      if (_official) {
+        final r = await sb.rpc('official_follow_info', params: {'p_user': uid});
+        final list = r as List;
+        if (list.isNotEmpty) {
+          _following = (list.first as Map)['i_follow'] == true;
+        }
+      } else {
+        final r = await sb
+            .from('follows')
+            .select('follower_id')
+            .eq('follower_id', me)
+            .eq('followee_id', uid)
+            .maybeSingle();
+        _following = r != null;
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _loaded = true);
+  }
+
+  Future<void> _toggle() async {
+    if (_busy) return;
+    final uid = _uid;
+    if (uid == null) return;
+    final sb = Supabase.instance.client;
+    final me = sb.auth.currentUser?.id;
+    if (me == null) return;
+    setState(() => _busy = true);
+    final want = !_following;
+    setState(() => _following = want);
+    try {
+      if (_official) {
+        await sb.rpc('follow_official', params: {
+          'p_user': uid,
+          'p_follow': want,
+        });
+      } else {
+        if (want) {
+          await sb.from('follows').insert({
+            'follower_id': me,
+            'followee_id': uid,
+          });
+        } else {
+          await sb
+              .from('follows')
+              .delete()
+              .eq('follower_id', me)
+              .eq('followee_id', uid);
+        }
+      }
+    } catch (_) {
+      if (mounted) setState(() => _following = !want);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_loaded) return const SizedBox.shrink();
+    return GestureDetector(
+      onTap: _toggle,
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: _following ? Colors.transparent : Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: _following ? const Color(0xFF444444) : Colors.white,
+          ),
+        ),
+        child: Text(
+          _following ? 'Following' : 'Follow',
+          style: TextStyle(
+            color: _following ? Colors.white70 : Colors.black,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -362,13 +474,23 @@ class PostCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final profile = post['profiles'] as Map?;
-    final name =
-        (profile?['display_name'] ?? profile?['username'] ?? 'V user').toString();
+    final profileMap = post['profiles'] as Map?;
+    final profile = profileMap == null
+        ? null
+        : {
+            ...Map<String, dynamic>.from(profileMap),
+            'id': post['author_id'],
+          };
+    final name = (profile?['display_name'] ??
+            profile?['username'] ??
+            'V user')
+        .toString();
     final community = post['communities'] as Map?;
     final shownName = community != null ? community['name'].toString() : name;
     final Widget? badge = community != null
-        ? (community['is_verified'] == true ? const VerifiedBadge(size: 15) : null)
+        ? (community['is_verified'] == true
+            ? const VerifiedBadge(size: 15)
+            : null)
         : verifiedBadgeFor(profile, size: 15);
     final body = (post['body'] ?? '').toString();
     final urls = List<String>.from(post['image_urls'] ?? const []);
@@ -377,6 +499,7 @@ class PostCard extends StatelessWidget {
       for (final t in (post['game_tags'] as List? ?? const [])) t.toString()
     ];
     final timeAgo = _timeAgo((post['created_at'] ?? '').toString());
+    final isVerifiedAuthor = verifiedBadgeFor(profile) != null;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
@@ -431,6 +554,10 @@ class PostCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (isVerifiedAuthor && !mine) ...[
+                  _FollowPill(profile: profile),
+                  const SizedBox(width: 4),
+                ],
                 Text(
                   timeAgo,
                   style: const TextStyle(color: _grey, fontSize: 12),
@@ -510,22 +637,12 @@ class _PostTag extends StatelessWidget {
 }
 
 class _PostMedia extends StatelessWidget {
-  const _PostMedia({
-    required this.urls,
-    required this.wrap,
-  });
-
+  const _PostMedia({required this.urls, required this.wrap});
   final List<String> urls;
   final TileWrap wrap;
 
   static const double _ratio = 4 / 5;
-
-  // Only 3 good ratios — smallest 16/5 removed
-  static const _heights = [
-    4 / 5,
-    4 / 3,
-    16 / 9,
-  ];
+  static const _heights = [4 / 5, 4 / 3, 16 / 9];
 
   Widget _img(int i, double ratio) =>
       wrap(i, AspectRatio(aspectRatio: ratio, child: _NetImg(urls[i])));
@@ -541,7 +658,6 @@ class _PostMedia extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (urls.isEmpty) return const SizedBox.shrink();
-
     switch (urls.length) {
       case 1:
         final sum = urls[0].codeUnits.fold<int>(0, (a, b) => a + b);
@@ -570,7 +686,6 @@ class _PostMedia extends StatelessWidget {
 
 class _NetImg extends StatelessWidget {
   const _NetImg(this.url);
-
   final String url;
 
   @override

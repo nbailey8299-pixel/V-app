@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/v_rich_text.dart';
+import '../widgets/v_skeleton.dart';
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -76,7 +76,7 @@ class _CommentsBodyState extends State<_CommentsBody> {
   List<Map<String, dynamic>> _all = [];
   Set<String> _myLikes = {};
   Map<String, int> _likeCounts = {};
-  Map<String, int> _replyShown = {};
+  final Map<String, int> _shownReplies = {};
   bool _loading = true;
   bool _sending = false;
   String? _error;
@@ -185,7 +185,6 @@ class _CommentsBodyState extends State<_CommentsBody> {
   }
 
   Future<void> _toggleLike(String id) async {
-    HapticFeedback.lightImpact();
     final has = _myLikes.contains(id);
     setState(() {
       if (has) {
@@ -204,10 +203,7 @@ class _CommentsBodyState extends State<_CommentsBody> {
             .eq('comment_id', id)
             .eq('user_id', _sb.auth.currentUser!.id);
       } else {
-        await _sb.from('comment_likes').insert({
-          'comment_id': id,
-          'user_id': _sb.auth.currentUser!.id,
-        });
+        await _sb.from('comment_likes').insert({'comment_id': id});
       }
     } on PostgrestException catch (e) {
       if (e.code != '23505') _undoLike(id, has);
@@ -264,8 +260,10 @@ class _CommentsBodyState extends State<_CommentsBody> {
     final likes = _likeCounts[id] ?? 0;
     final mine = c['author_id'] == _sb.auth.currentUser?.id;
     final badge = verifiedBadgeFor(p, size: 14);
+
     return GestureDetector(
       onLongPress: mine ? () => _delete(c) : null,
+      onDoubleTap: () => _toggleLike(id),
       child: Padding(
         padding: EdgeInsets.fromLTRB(reply ? 58 : 16, 10, 8, 4),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -326,33 +324,12 @@ class _CommentsBodyState extends State<_CommentsBody> {
     );
   }
 
-  Widget _repliesControl(String cid, int total, int shown) {
-    final next = shown == 0 ? (total > 5 ? 5 : total) : (shown + 5 > total ? total : shown + 5);
-    final label = shown == 0
-        ? 'View $total ${total == 1 ? 'reply' : 'replies'}'
-        : 'View ${next - shown} more ${next - shown == 1 ? 'reply' : 'replies'}';
-    return Padding(
-      padding: const EdgeInsets.only(left: 62, top: 4, bottom: 4),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => setState(() => _replyShown[cid] = next),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(width: 24, height: 1, color: const Color(0xFF3A3A3A)),
-          const SizedBox(width: 8),
-          Text(label,
-              style: const TextStyle(
-                  color: _grey,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500)),
-        ]),
-      ),
-    );
-  }
-
   Widget _list() {
     if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+      return const SingleChildScrollView(
+        child: Column(
+          children: [VSkeletonRow(), VSkeletonRow(), VSkeletonRow()],
+        ),
       );
     }
     if (_error != null) {
@@ -378,26 +355,58 @@ class _CommentsBodyState extends State<_CommentsBody> {
     final children = <Widget>[];
     for (final c in top) {
       final cid = c['id'].toString();
-      final replies = [
-        for (final r in _all)
-          if (r['parent_id'] != null &&
-              r['parent_id'].toString() == cid)
-            r,
-      ];
+      final replies = _all
+          .where((r) =>
+              r['parent_id'] != null && r['parent_id'].toString() == cid)
+          .toList();
       children.add(_tile(c, reply: false));
+
       if (replies.length <= 2) {
         for (final r in replies) {
           children.add(_tile(r, reply: true));
         }
       } else {
-        final shown = _replyShown[cid] ?? 0;
-        if (shown > 0) {
-          for (final r in replies.take(shown)) {
+        final shown = _shownReplies[cid] ?? 0;
+        if (shown == 0) {
+          children.add(Padding(
+            padding: const EdgeInsets.fromLTRB(58, 4, 16, 8),
+            child: GestureDetector(
+              onTap: () => setState(() {
+                _shownReplies[cid] = 5.clamp(0, replies.length).toInt();
+              }),
+              child: Text(
+                'View ${replies.length} replies',
+                style: const TextStyle(
+                    color: _grey,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600),
+              ),
+            ),
+          ));
+        } else {
+          final visible = replies.take(shown).toList();
+          for (final r in visible) {
             children.add(_tile(r, reply: true));
           }
-        }
-        if (shown < replies.length) {
-          children.add(_repliesControl(cid, replies.length, shown));
+          if (shown < replies.length) {
+            final remaining = replies.length - shown;
+            children.add(Padding(
+              padding: const EdgeInsets.fromLTRB(58, 4, 16, 8),
+              child: GestureDetector(
+                onTap: () => setState(() {
+                  _shownReplies[cid] =
+                      (shown + 5).clamp(0, replies.length).toInt();
+                }),
+                child: Text(
+                  'View $remaining more ${remaining == 1 ? 'reply' : 'replies'}',
+                  style: const TextStyle(
+                      color: _grey,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600),
+                ),
+              ),
+            ));
+          }
         }
       }
     }

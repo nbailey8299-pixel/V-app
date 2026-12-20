@@ -41,6 +41,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
   int _index = 0;
   int _token = 0;
   VideoPlayerController? _video;
+  int _views = 0;
 
   @override
   void initState() {
@@ -80,6 +81,92 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     if (_items.isNotEmpty) _start(0);
   }
 
+  Future<void> _markViewed(String statusId) async {
+    if (widget.mine) return;
+    try {
+      await _sb.from('status_views').upsert({
+        'status_id': statusId,
+        'viewer_id': _sb.auth.currentUser!.id,
+        'viewed_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _loadViewCount(String statusId) async {
+    if (!widget.mine) return;
+    try {
+      final rows = await _sb
+          .from('status_views')
+          .select('viewer_id')
+          .eq('status_id', statusId);
+      if (mounted) setState(() => _views = (rows as List).length);
+    } catch (_) {}
+  }
+
+  Future<void> _showViewers(String statusId) async {
+    try {
+      final rows = await _sb
+          .from('status_views')
+          .select('viewer_id, viewed_at')
+          .eq('status_id', statusId)
+          .order('viewed_at', ascending: false);
+      final ids = [for (final r in rows) r['viewer_id'].toString()];
+      if (ids.isEmpty) return;
+      final profs = await _sb
+          .from('profiles')
+          .select('id, username, display_name, avatar_url')
+          .inFilter('id', ids);
+      final map = {
+        for (final p in profs) p['id'].toString(): p,
+      };
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: const Color(0xFF14171B),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        builder: (_) => SafeArea(
+          child: SizedBox(
+            height: 420,
+            child: Column(
+              children: [
+                const SizedBox(height: 12),
+                Text('Viewed by ${ids.length}',
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView(
+                    children: [
+                      for (final id in ids)
+                        ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: const Color(0xFF1C1C1C),
+                            backgroundImage:
+                                (map[id]?['avatar_url'] ?? '').toString().isEmpty
+                                    ? null
+                                    : NetworkImage(
+                                        map[id]['avatar_url'].toString()),
+                          ),
+                          title: Text(
+                            '${map[id]?['display_name'] ?? map[id]?['username'] ?? 'V user'}',
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (_) {}
+  }
+
   Future<void> _start(int i) async {
     final token = ++_token;
     _anim.stop();
@@ -95,6 +182,10 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) => old?.dispose());
 
     final item = _items[i];
+    final id = item['id'].toString();
+    _markViewed(id);
+    _loadViewCount(id);
+
     var d = const Duration(seconds: 5);
     if (item['media_type'] == 'video') {
       final c = VideoPlayerController.networkUrl(
@@ -275,6 +366,8 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     );
   }
 
+  /// WhatsApp-style edge-to-edge status:
+  /// portrait fills screen (cover), landscape/square centered (contain).
   Widget _media() {
     const spinner = Center(
       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
@@ -283,8 +376,6 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
 
     final item = _items[_index];
     final size = MediaQuery.of(context).size;
-    final maxH = size.height * 0.68;
-    final maxW = size.width * 0.92;
 
     if (item['media_type'] == 'video') {
       final v = _video;
@@ -294,38 +385,39 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
         );
       }
       final ar = v.value.aspectRatio;
-      double w = maxW;
-      double h = w / ar;
-      if (h > maxH) {
-        h = maxH;
-        w = h * ar;
-      }
-      return Center(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(18),
-          child: SizedBox(
-            width: w,
-            height: h,
-            child: VideoPlayer(v),
+      if (ar <= 0.85) {
+        // portrait: fill screen
+        return SizedBox.expand(
+          child: FittedBox(
+            fit: BoxFit.cover,
+            child: SizedBox(
+              width: v.value.size.width,
+              height: v.value.size.height,
+              child: VideoPlayer(v),
+            ),
           ),
+        );
+      }
+      // landscape/square: centered full width
+      final w = size.width;
+      final h = w / ar;
+      return Center(
+        child: SizedBox(
+          width: w,
+          height: h,
+          child: VideoPlayer(v),
         ),
       );
     }
 
-    return Center(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxW, maxHeight: maxH),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(18),
-          child: Image.network(
-            item['media_url'].toString(),
-            fit: BoxFit.contain,
-            loadingBuilder: (c, child, p) => p == null ? child : spinner,
-            errorBuilder: (c, e, s) => const Center(
-              child: Icon(Icons.broken_image_outlined, color: _grey, size: 40),
-            ),
-          ),
-        ),
+    return Image.network(
+      item['media_url'].toString(),
+      width: double.infinity,
+      height: double.infinity,
+      fit: BoxFit.contain,
+      loadingBuilder: (c, child, p) => p == null ? child : spinner,
+      errorBuilder: (c, e, s) => const Center(
+        child: Icon(Icons.broken_image_outlined, color: _grey, size: 40),
       ),
     );
   }
@@ -382,6 +474,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
             style: const TextStyle(color: Colors.white),
             decoration: InputDecoration(
               hintText: 'Reply (swipe up)',
+              hintTextDirection: TextDirection.ltr,
               hintStyle: const TextStyle(color: Colors.white70),
               counterText: '',
               filled: true,
@@ -427,6 +520,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     final item = _items[_index];
     final caption = (item['caption'] ?? '').toString();
     final media = MediaQuery.of(context);
+    final statusId = item['id'].toString();
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -492,6 +586,35 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
                 ]),
               ),
             ),
+            if (widget.mine)
+              Positioned(
+                left: 16,
+                bottom: media.viewInsets.bottom > 0
+                    ? media.viewInsets.bottom + 12
+                    : media.padding.bottom + 76,
+                child: GestureDetector(
+                  onTap: () => _showViewers(statusId),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.visibility_outlined,
+                            color: Colors.white, size: 15),
+                        const SizedBox(width: 5),
+                        Text('$_views',
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 12.5)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
               left: 0,
               right: 0,

@@ -4,10 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart';
-import 'sending_code_screen.dart';
 import 'set_password_screen.dart';
 
-/// Supabase email codes last 3000 seconds (set in the dashboard).
 const int kCodeSeconds = 3000;
 
 class EmailVerifyScreen extends StatefulWidget {
@@ -75,12 +73,14 @@ class _EmailVerifyScreenState extends State<EmailVerifyScreen> {
     }
   }
 
-  Future<void> _verify() async {
+  Future<void> _verify([String? autoCode]) async {
+    final code = (autoCode ?? _code).trim();
+    if (code.length != 6 || _loading) return;
     setState(() => _loading = true);
     try {
       await Supabase.instance.client.auth.verifyOTP(
         email: widget.email,
-        token: _code,
+        token: code,
         type: widget.purpose == CodePurpose.reset
             ? OtpType.recovery
             : OtpType.email,
@@ -108,7 +108,10 @@ class _EmailVerifyScreenState extends State<EmailVerifyScreen> {
             "We've sent a verification code to your email address. Enter the code below.",
       ),
       const SizedBox(height: 30),
-      CodeBoxes(onChanged: (v) => setState(() => _code = v)),
+      CodeBoxes(
+        onChanged: (v) => setState(() => _code = v),
+        autoSubmit: (v) => _verify(v),
+      ),
       const SizedBox(height: 22),
       Center(
         child: _left > 0

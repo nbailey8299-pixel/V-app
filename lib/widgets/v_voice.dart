@@ -9,37 +9,42 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Text saved in the message body for a voice note (used in previews).
 const kVoiceText = '🎤 Voice message';
 
 String vDur(Duration d) =>
     '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
 
-/// Uploads a recording to the "voice" bucket and returns its public link.
 Future<String> vUploadVoice(String path) async {
   final sb = Supabase.instance.client;
+  final file = File(path);
+  if (!await file.exists()) {
+    throw Exception('Recording file missing');
+  }
+  final ext = path.split('.').last.toLowerCase();
+  final contentType = ext == 'wav'
+      ? 'audio/wav'
+      : ext == 'mp3'
+          ? 'audio/mpeg'
+          : 'audio/mp4';
   final name =
-      '${sb.auth.currentUser!.id}/${DateTime.now().millisecondsSinceEpoch}.m4a';
-  final bytes = await File(path).readAsBytes();
+      '${sb.auth.currentUser!.id}/${DateTime.now().millisecondsSinceEpoch}.$ext';
+  final bytes = await file.readAsBytes();
   await sb.storage.from('voice').uploadBinary(
         name,
         bytes,
-        fileOptions: const FileOptions(contentType: 'audio/mp4'),
+        fileOptions: FileOptions(contentType: contentType),
       );
   try {
-    await File(path).delete();
+    await file.delete();
   } catch (_) {}
   return sb.storage.from('voice').getPublicUrl(name);
 }
 
-/// Replaces the message box while recording: live waveform, timer, bin, send.
+/// Recording bar: clean white/grey waveform, no red, tabular timer.
 class VRecordBar extends StatefulWidget {
   const VRecordBar({super.key, required this.onCancel, required this.onSend});
 
   final VoidCallback onCancel;
-
-  /// Called with the file path and the length in milliseconds.
-  /// The parent should upload, send, then hide this bar.
   final Future<void> Function(String path, int ms) onSend;
 
   @override
@@ -47,15 +52,13 @@ class VRecordBar extends StatefulWidget {
 }
 
 class _VRecordBarState extends State<VRecordBar> {
-  static const _barCount = 24;
-  static const _accent = Color(0xFF20D58F);
+  static const _barCount = 28;
   static const _surface = Color(0xFF101714);
   static const _border = Color(0xFF1E2A24);
-  static const _red = Color(0xFFFF3B4F);
 
   final _rec = AudioRecorder();
   final _watch = Stopwatch();
-  final List<double> _levels = List<double>.filled(_barCount, 0.12);
+  final List<double> _levels = List<double>.filled(_barCount, 0.08);
 
   StreamSubscription<Amplitude>? _ampSub;
   Timer? _tick;
@@ -95,27 +98,31 @@ class _VRecordBarState extends State<VRecordBar> {
     if (!mounted) return;
     setState(() {
       _levels.removeAt(0);
-      _levels.add(v.clamp(0.08, 1.0));
+      _levels.add(v.clamp(0.05, 1.0));
     });
   }
 
-  double _normalizeAmplitude(Amplitude amp) {
-    // record returns dBFS (<= 0) on Android/iOS; guard other platforms too.
+  double _normalize(Amplitude amp) {
     if (amp.current <= 0) {
-      final db = amp.current.clamp(-55.0, 0.0);
-      return ((db + 55.0) / 55.0).clamp(0.08, 1.0);
+      final db = amp.current.clamp(-50.0, 0.0);
+      return ((db + 50.0) / 50.0).clamp(0.06, 1.0);
     }
     final maxAmp = amp.max > 0 ? amp.max : 1.0;
-    return (amp.current / maxAmp).clamp(0.08, 1.0);
+    return (amp.current / maxAmp).clamp(0.06, 1.0);
   }
 
   Future<void> _start() async {
     try {
-      if (!await _rec.hasPermission()) {
-        _say('Allow the microphone to record voice messages.');
+      var ok = await _rec.hasPermission();
+      if (!ok) {
+        ok = await _rec.hasPermission();
+      }
+      if (!ok) {
+        _say('Microphone permission denied. Allow mic in settings.');
         widget.onCancel();
         return;
       }
+
       final dir = await getTemporaryDirectory();
       await _rec.start(
         const RecordConfig(
@@ -126,32 +133,30 @@ class _VRecordBarState extends State<VRecordBar> {
         path: '${dir.path}/v_${DateTime.now().millisecondsSinceEpoch}.m4a',
       );
 
-      _ampSub = _rec
-          .onAmplitudeChanged(const Duration(milliseconds: 100))
-          .listen((amp) {
+      _ampSub =
+          _rec.onAmplitudeChanged(const Duration(milliseconds: 90)).listen((a) {
         _lastAmpAt = DateTime.now();
-        _pushLevel(_normalizeAmplitude(amp));
+        _pushLevel(_normalize(a));
       });
 
       _watch.start();
-      _tick = Timer.periodic(const Duration(milliseconds: 110), (_) {
+      _tick = Timer.periodic(const Duration(milliseconds: 100), (_) {
         if (!mounted) return;
         final now = DateTime.now();
-        // Fallback breathing waveform when platform pauses amplitude events.
         if (_lastAmpAt == null ||
-            now.difference(_lastAmpAt!).inMilliseconds > 260) {
+            now.difference(_lastAmpAt!).inMilliseconds > 240) {
           final t = _watch.elapsedMilliseconds / 1000.0;
-          final breath = 0.14 + 0.10 * (0.5 + 0.5 * sin(t * 6.0));
+          final breath = 0.08 + 0.06 * (0.5 + 0.5 * sin(t * 5.0));
           _pushLevel(breath);
         } else {
           setState(() {});
         }
-        if (_watch.elapsedMilliseconds >= 300000) _send(); // 5 min cap
+        if (_watch.elapsedMilliseconds >= 300000) _send();
       });
 
       if (mounted) setState(() => _ready = true);
-    } catch (_) {
-      _say('Could not start recording.');
+    } catch (e) {
+      _say('Could not start recording. Check microphone permission.');
       widget.onCancel();
     }
   }
@@ -186,7 +191,7 @@ class _VRecordBarState extends State<VRecordBar> {
         path = await _rec.stop();
       } catch (_) {}
 
-      if (path == null || ms < 700) {
+      if (path == null || ms < 600) {
         _say('Hold on a little longer to record.');
         widget.onCancel();
         return;
@@ -198,7 +203,6 @@ class _VRecordBarState extends State<VRecordBar> {
 
     try {
       await widget.onSend(_pendingPath!, _pendingMs);
-      // Parent should hide this bar after successful send.
     } catch (_) {
       _say('Could not send voice note. Tap send to retry.');
       if (mounted) setState(() => _busy = false);
@@ -207,7 +211,6 @@ class _VRecordBarState extends State<VRecordBar> {
 
   @override
   Widget build(BuildContext context) {
-    final blink = (_watch.elapsedMilliseconds ~/ 500).isEven;
     final elapsed = vDur(_watch.elapsed);
 
     return Padding(
@@ -223,41 +226,20 @@ class _VRecordBarState extends State<VRecordBar> {
           children: [
             IconButton(
               onPressed: _busy ? null : _cancel,
-              tooltip: 'Delete',
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
               icon: const Icon(
                 Icons.delete_outline_rounded,
-                color: Color(0xFFFF5A67),
-                size: 23,
+                color: Colors.white70,
+                size: 22,
               ),
             ),
-            const SizedBox(width: 2),
-            AnimatedOpacity(
-              duration: const Duration(milliseconds: 200),
-              opacity: blink ? 1 : 0.3,
-              child: Container(
-                width: 9,
-                height: 9,
-                decoration: const BoxDecoration(
-                  color: _red,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Color(0x66FF3B4F),
-                      blurRadius: 8,
-                      spreadRadius: 2,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 4),
             Text(
               elapsed,
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 14,
+                fontSize: 13.5,
                 fontWeight: FontWeight.w600,
                 fontFeatures: [FontFeature.tabularFigures()],
               ),
@@ -265,23 +247,23 @@ class _VRecordBarState extends State<VRecordBar> {
             const SizedBox(width: 10),
             Expanded(
               child: SizedBox(
-                height: 30,
+                height: 28,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: List.generate(_barCount, (i) {
                     final level = _levels[i];
-                    final h = 4.0 + level * 22.0;
+                    final h = 3.0 + level * 21.0;
                     return AnimatedContainer(
-                      duration: const Duration(milliseconds: 90),
+                      duration: const Duration(milliseconds: 80),
                       curve: Curves.easeOut,
-                      width: 2.6,
+                      width: 2.4,
                       height: h,
-                      margin: const EdgeInsets.symmetric(horizontal: 1.6),
+                      margin: const EdgeInsets.symmetric(horizontal: 1.4),
                       decoration: BoxDecoration(
                         color: Color.lerp(
-                          _accent.withOpacity(0.55),
-                          _accent,
+                          Colors.white.withOpacity(0.35),
+                          Colors.white,
                           level,
                         ),
                         borderRadius: BorderRadius.circular(2),
@@ -307,7 +289,7 @@ class _VRecordBarState extends State<VRecordBar> {
                         padding: EdgeInsets.all(11),
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: _accent,
+                          color: Colors.white,
                         ),
                       )
                     : const Icon(
@@ -324,8 +306,6 @@ class _VRecordBarState extends State<VRecordBar> {
   }
 }
 
-/// A voice note inside a bubble: play / pause, waveform progress and time.
-/// Only one voice note plays at a time.
 class VVoicePlayer extends StatefulWidget {
   const VVoicePlayer({super.key, required this.url, required this.ms});
 
@@ -361,8 +341,6 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
   @override
   void initState() {
     super.initState();
-
-    // Deterministic waveform shape per voice note.
     final seed = widget.url.hashCode ^ widget.ms;
     final rnd = Random(seed);
     _bars = List.generate(_barCount, (i) {
@@ -416,9 +394,7 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
     try {
       if (!_loaded) {
         setState(() => _loading = true);
-        await _p.setAudioSource(
-          AudioSource.uri(Uri.parse(widget.url)),
-        );
+        await _p.setAudioSource(AudioSource.uri(Uri.parse(widget.url)));
         _loaded = true;
       }
       if (_current != null && _current != _p) {
@@ -427,7 +403,6 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
         } catch (_) {}
       }
       _current = _p;
-      // Don't await play(): just_audio's play() completes when playback ends.
       unawaited(_p.play());
     } catch (_) {
       _snack('Could not play this voice message.');
@@ -522,7 +497,7 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
                       : vDur(total),
                   style: const TextStyle(
                     color: Colors.white70,
-                    fontSize: 11,
+                    fontSize: 10.5,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
