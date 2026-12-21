@@ -1380,7 +1380,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       );
     }
 
-    // 2) Compact voice pill
+    // 2) Compact voice pill with timestamp inside bottom-right
     if (hasVoice && quoted.isEmpty) {
       return Padding(
         padding: EdgeInsets.only(top: firstOfRun ? 6 : 2, bottom: 6),
@@ -1408,31 +1408,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                           padding: const EdgeInsets.only(bottom: 4, left: 2),
                           child: senderLine(),
                         ),
-                      Container(
-                        padding: const EdgeInsets.fromLTRB(8, 8, 11, 8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF181B26),
-                          borderRadius: BorderRadius.circular(22),
-                          border: Border.all(
-                              color: const Color(0xFF252A3B), width: 1),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            VVoicePlayer(
-                              key: ValueKey('voice_${m['id']}'),
-                              url: m['audio_url'].toString(),
-                              ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
-                              bare: true,
-                            ),
-                            const SizedBox(width: 10),
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 1),
-                              child: timestampRow(light: true),
-                            ),
-                          ],
-                        ),
+                      VVoicePlayer(
+                        key: ValueKey('voice_${m['id']}'),
+                        url: m['audio_url'].toString(),
+                        ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
+                        trailing: timestampRow(light: true),
                       ),
                     ],
                   ),
@@ -1518,7 +1498,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                             key: ValueKey('voice_${m['id']}'),
                             url: m['audio_url'].toString(),
                             ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
-                            bare: true,
+                            trailing: timestampRow(light: true),
                           ),
                         if (deleted || showCaption)
                           Row(
@@ -1542,7 +1522,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                               timestampRow(light: mine && !deleted),
                             ],
                           )
-                        else ...[
+                        else if (!hasVoice) ...[
                           const SizedBox(height: 3),
                           Row(
                             mainAxisSize: MainAxisSize.min,

@@ -983,31 +983,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
                           padding: const EdgeInsets.only(bottom: 4, left: 2),
                           child: senderLine(),
                         ),
-                      Container(
-                        padding: const EdgeInsets.fromLTRB(8, 8, 11, 8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF181B26),
-                          borderRadius: BorderRadius.circular(22),
-                          border: Border.all(
-                              color: const Color(0xFF252A3B), width: 1),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            VVoicePlayer(
-                              key: ValueKey('voice_$mid'),
-                              url: m['audio_url'].toString(),
-                              ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
-                              bare: true,
-                            ),
-                            const SizedBox(width: 10),
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 1),
-                              child: timestampRow(),
-                            ),
-                          ],
-                        ),
+                      VVoicePlayer(
+                        key: ValueKey('voice_$mid'),
+                        url: m['audio_url'].toString(),
+                        ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
+                        trailing: timestampRow(),
                       ),
                     ],
                   ),

@@ -11,10 +11,10 @@ import '../v_media_fast.dart';
 
 const String kVoiceText = '🎤 Voice message';
 const _grey = Color(0xFF8A8A8A);
-const _waveIdle = Color(0xFF5C6278);
+const _waveIdle = Color(0xFF6F7488);
 const _waveActive = Color(0xFFFFFFFF);
-const _pillBg = Color(0xFF181B26);
-const _pillBorder = Color(0xFF252A3B);
+const _pillBg = Color(0xFF1D1F29);
+const _pillBorder = Color(0xFF2A2D3A);
 
 Future<String> vUploadVoice(String path) async {
   final sb = Supabase.instance.client;
@@ -41,13 +41,29 @@ Future<String> vUploadVoice(String path) async {
   }
 }
 
-List<double> _barsFor(String seed, int count) {
-  final h = seed.hashCode;
+/// Unique waveform per voice note (seeded by url + duration), no sine clones
+List<double> _barsFor(String seed, int ms, int count) {
+  final fullSeed = '$seed|$ms';
+  var h = 0x811c9dc5;
+  for (final c in fullSeed.codeUnits) {
+    h ^= c;
+    h = (h * 0x01000193) & 0xFFFFFFFF;
+  }
   final rnd = math.Random(h);
+
+  // 2 random low-frequency envelopes + per-bar jitter
+  final f1 = 0.18 + rnd.nextDouble() * 0.22;
+  final f2 = 0.45 + rnd.nextDouble() * 0.35;
+  final p1 = rnd.nextDouble() * math.pi * 2;
+  final p2 = rnd.nextDouble() * math.pi * 2;
+
   return List<double>.generate(count, (i) {
-    final wave = math.sin(i * 0.52) * 0.34 + 0.66;
-    final rand = 0.55 + rnd.nextDouble() * 0.45;
-    return (wave * rand).clamp(0.22, 1.0);
+    final env =
+        (math.sin(i * f1 + p1) * 0.35 + math.sin(i * f2 + p2) * 0.25 + 0.5)
+            .clamp(0.0, 1.0);
+    final jitter = 0.28 + rnd.nextDouble() * 0.72;
+    final v = (0.16 + env * 0.52 + jitter * 0.32).clamp(0.14, 1.0);
+    return v;
   });
 }
 
@@ -62,12 +78,14 @@ class VVoicePlayer extends StatefulWidget {
     super.key,
     required this.url,
     required this.ms,
-    this.bare = false,
+    this.trailing,
+    this.widthFactor = 0.72,
   });
 
   final String url;
   final int ms;
-  final bool bare;
+  final Widget? trailing;
+  final double widthFactor;
 
   @override
   State<VVoicePlayer> createState() => _VVoicePlayerState();
@@ -88,7 +106,7 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
   @override
   void initState() {
     super.initState();
-    _bars = _barsFor(widget.url, 32);
+    _bars = _barsFor(widget.url, widget.ms, 30);
     _dur = Duration(milliseconds: widget.ms > 0 ? widget.ms : 5000);
     _init();
   }
@@ -96,21 +114,18 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
   @override
   void didUpdateWidget(covariant VVoicePlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) {
-      _bars = _barsFor(widget.url, 32);
+    if (oldWidget.url != widget.url || oldWidget.ms != widget.ms) {
+      _bars = _barsFor(widget.url, widget.ms, 30);
       _dur = Duration(milliseconds: widget.ms > 0 ? widget.ms : 5000);
       _pos = Duration.zero;
       _playing = false;
       _ready = false;
       _init();
-    } else if (oldWidget.ms != widget.ms && _pos == Duration.zero) {
-      _dur = Duration(milliseconds: widget.ms > 0 ? widget.ms : 5000);
     }
   }
 
   Future<void> _init() async {
     final token = ++_loadToken;
-
     _posSub?.cancel();
     _stateSub?.cancel();
     _posSub = null;
@@ -195,79 +210,89 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
     } catch (_) {}
   }
 
-  Widget _content() {
+  @override
+  Widget build(BuildContext context) {
     final totalMs = _dur.inMilliseconds > 0 ? _dur.inMilliseconds : 1;
     final progress = (_pos.inMilliseconds / totalMs).clamp(0.0, 1.0);
     final playedCount = (progress * _bars.length).floor();
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        GestureDetector(
-          onTap: _ready ? _toggle : null,
-          child: Container(
-            width: 32,
-            height: 32,
-            decoration: const BoxDecoration(
-              color: Color(0xFF252A3D),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              color: Colors.white,
-              size: 20,
-            ),
-          ),
-        ),
-        const SizedBox(width: 9),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              height: 24,
-              width: 126,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  for (var i = 0; i < _bars.length; i++)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 1.05),
-                      child: Container(
-                        width: 1.6,
-                        height: 5 + (_bars[i] * 18),
-                        decoration: BoxDecoration(
-                          color: i <= playedCount ? _waveActive : _waveIdle,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 1),
-            Text(
-              _fmtDur(_playing || _pos > Duration.zero ? _pos : _dur),
-              style: const TextStyle(color: _grey, fontSize: 10),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.bare) return _content();
+    final pillWidth = MediaQuery.of(context).size.width * widget.widthFactor;
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
+      width: pillWidth,
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 9),
       decoration: BoxDecoration(
         color: _pillBg,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: _pillBorder),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: _pillBorder, width: 0.8),
       ),
-      child: _content(),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          // Plain play/pause icon - NO circle
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _ready ? _toggle : null,
+            child: SizedBox(
+              width: 30,
+              height: 30,
+              child: Icon(
+                _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                color: Colors.white,
+                size: 27,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Thin unique waveform bars
+                SizedBox(
+                  height: 26,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      for (var i = 0; i < _bars.length; i++)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 1.1),
+                            child: Container(
+                              height: 4 + (_bars[i] * 20),
+                              decoration: BoxDecoration(
+                                color: i <= playedCount
+                                    ? _waveActive
+                                    : _waveIdle,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                // Bottom row: 0:05 left, timestamp + receipt right
+                Row(
+                  children: [
+                    Text(
+                      _fmtDur(_playing || _pos > Duration.zero ? _pos : _dur),
+                      style: const TextStyle(
+                        color: _grey,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (widget.trailing != null) widget.trailing!,
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -400,7 +425,7 @@ class _VRecordBarState extends State<VRecordBar> {
   }
 
   Widget _liveWave() {
-    final showBars = _bars.isEmpty ? List<double>.filled(28, 0.18) : _bars;
+    final showBars = _bars.isEmpty ? List<double>.filled(26, 0.18) : _bars;
 
     return SizedBox(
       height: 24,
@@ -410,14 +435,14 @@ class _VRecordBarState extends State<VRecordBar> {
         children: [
           for (final v in showBars)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1.05),
+              padding: const EdgeInsets.symmetric(horizontal: 1.1),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 90),
-                width: 1.6,
-                height: 5 + (v * 18),
+                width: 1.8,
+                height: 4 + (v * 19),
                 decoration: BoxDecoration(
                   color: _paused
-                      ? const Color(0xFF5C6278)
+                      ? const Color(0xFF6F7488)
                       : const Color(0xFFFFFFFF),
                   borderRadius: BorderRadius.circular(2),
                 ),
@@ -450,21 +475,17 @@ class _VRecordBarState extends State<VRecordBar> {
             ),
             GestureDetector(
               onTap: _togglePause,
-              child: Container(
-                width: 34,
-                height: 34,
-                decoration: const BoxDecoration(
-                  color: Color(0xFF252A3D),
-                  shape: BoxShape.circle,
-                ),
+              child: SizedBox(
+                width: 30,
+                height: 30,
                 child: Icon(
                   _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
                   color: Colors.white,
-                  size: 20,
+                  size: 24,
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             Expanded(
               child: Column(
                 mainAxisSize: MainAxisSize.min,

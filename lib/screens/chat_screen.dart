@@ -1285,7 +1285,7 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // 2) Compact dark voice pill
+    // 2) Voice pill with timestamp + receipt inside bottom-right
     if (hasVoice && !showCaption && quoted.isEmpty) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
@@ -1297,31 +1297,11 @@ class _ChatScreenState extends State<ChatScreen> {
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                Container(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 11, 8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF181B26),
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                        color: const Color(0xFF252A3B), width: 1),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      VVoicePlayer(
-                        key: ValueKey('voice_${m['id']}'),
-                        url: m['audio_url'].toString(),
-                        ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
-                        bare: true,
-                      ),
-                      const SizedBox(width: 10),
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 1),
-                        child: _timestampRow(m, light: true),
-                      ),
-                    ],
-                  ),
+                VVoicePlayer(
+                  key: ValueKey('voice_${m['id']}'),
+                  url: m['audio_url'].toString(),
+                  ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
+                  trailing: _timestampRow(m, light: true),
                 ),
                 if (hasBadge)
                   Positioned(
@@ -1419,7 +1399,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           key: ValueKey('voice_${m['id']}'),
                           url: m['audio_url'].toString(),
                           ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
-                          bare: true,
+                          trailing: _timestampRow(m, light: true),
                         )
                       else if (wholeLink != null)
                         VLinkCard(link: wholeLink)
@@ -1449,12 +1429,13 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       if (hasMedia || hasVoice || wholeLink != null) ...[
                         const SizedBox(height: 4),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _timestampRow(m, light: mine && !deleted)
-                          ],
-                        ),
+                        if (!hasVoice)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _timestampRow(m, light: mine && !deleted)
+                            ],
+                          ),
                       ],
                     ],
                   ),
