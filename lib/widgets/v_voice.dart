@@ -1,72 +1,243 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math';
-import 'dart:ui' show FontFeature;
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-const kVoiceText = '🎤 Voice message';
-
-String vDur(Duration d) =>
-    '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+const String kVoiceText = '🎤 Voice message';
+const _grey = Color(0xFF8A8A8A);
+const _waveIdle = Color(0xFF5C6278);
+const _waveActive = Color(0xFFFFFFFF);
+const _pillBg = Color(0xFF1B1E2B);
+const _pillBorder = Color(0xFF262A3B);
 
 Future<String> vUploadVoice(String path) async {
   final sb = Supabase.instance.client;
+  final uid = sb.auth.currentUser?.id ?? 'anon';
+  final stamp = DateTime.now().millisecondsSinceEpoch;
   final file = File(path);
-  if (!await file.exists()) {
-    throw Exception('Recording file missing');
+  final ext = path.contains('.') ? path.split('.').last.toLowerCase() : 'm4a';
+  final contentType = ext == 'm4a' ? 'audio/mp4' : 'audio/$ext';
+
+  Future<String> tryBucket(String bucket) async {
+    final remote = '$uid/voice_$stamp.$ext';
+    await sb.storage.from(bucket).upload(
+          remote,
+          file,
+          fileOptions: FileOptions(contentType: contentType, upsert: true),
+        );
+    return sb.storage.from(bucket).getPublicUrl(remote);
   }
-  final ext = path.split('.').last.toLowerCase();
-  final contentType = ext == 'wav'
-      ? 'audio/wav'
-      : ext == 'mp3'
-          ? 'audio/mpeg'
-          : 'audio/mp4';
-  final name =
-      '${sb.auth.currentUser!.id}/${DateTime.now().millisecondsSinceEpoch}.$ext';
-  final bytes = await file.readAsBytes();
-  await sb.storage.from('voice').uploadBinary(
-        name,
-        bytes,
-        fileOptions: FileOptions(contentType: contentType),
-      );
+
   try {
-    await file.delete();
-  } catch (_) {}
-  return sb.storage.from('voice').getPublicUrl(name);
+    return await tryBucket('chat-media');
+  } catch (_) {
+    return await tryBucket('voice-notes');
+  }
+}
+
+List<double> _barsFor(String seed, int count) {
+  final h = seed.hashCode;
+  final rnd = math.Random(h);
+  return List<double>.generate(count, (i) {
+    final wave = math.sin(i * 0.55) * 0.35 + 0.65;
+    final rand = 0.55 + rnd.nextDouble() * 0.45;
+    return (wave * rand).clamp(0.22, 1.0);
+  });
+}
+
+String _fmtDur(Duration d) {
+  final m = d.inMinutes.toString().padLeft(2, '0');
+  final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+  return '$m:$s';
+}
+
+class VVoicePlayer extends StatefulWidget {
+  const VVoicePlayer({
+    super.key,
+    required this.url,
+    required this.ms,
+    this.bare = false,
+  });
+
+  final String url;
+  final int ms;
+  final bool bare;
+
+  @override
+  State<VVoicePlayer> createState() => _VVoicePlayerState();
+}
+
+class _VVoicePlayerState extends State<VVoicePlayer> {
+  final _player = AudioPlayer();
+  StreamSubscription<Duration>? _posSub;
+  StreamSubscription<PlayerState>? _stateSub;
+
+  bool _ready = false;
+  bool _playing = false;
+  Duration _pos = Duration.zero;
+  Duration _dur = Duration.zero;
+  late List<double> _bars;
+
+  @override
+  void initState() {
+    super.initState();
+    _bars = _barsFor(widget.url, 34);
+    _dur = Duration(milliseconds: widget.ms > 0 ? widget.ms : 5000);
+    _init();
+  }
+
+  Future<void> _init() async {
+    try {
+      final d = await _player.setUrl(widget.url);
+      if (d != null && d.inMilliseconds > 0) _dur = d;
+      try {
+        await _player.setLoopMode(LoopMode.off);
+      } catch (_) {}
+
+      _posSub = _player.positionStream.listen((p) {
+        if (mounted) setState(() => _pos = p);
+      });
+
+      _stateSub = _player.playerStateStream.listen((s) {
+        if (!mounted) return;
+        final p = s.playing && s.processingState != ProcessingState.completed;
+        if (p != _playing) setState(() => _playing = p);
+        if (s.processingState == ProcessingState.completed) {
+          _player.seek(Duration.zero);
+          _player.pause();
+          if (mounted) setState(() => _pos = Duration.zero);
+        }
+      });
+
+      if (mounted) setState(() => _ready = true);
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _posSub?.cancel();
+    _stateSub?.cancel();
+    _player.dispose();
+    super.dispose();
+  }
+
+  Future<void> _toggle() async {
+    if (!_ready) return;
+    try {
+      if (_playing) {
+        await _player.pause();
+      } else {
+        // IMPORTANT: do not await play(); just_audio's play() completes
+        // only when playback ends/pauses, which would hang the button.
+        unawaited(_player.play());
+      }
+    } catch (_) {}
+  }
+
+  Widget _content() {
+    final totalMs = _dur.inMilliseconds > 0 ? _dur.inMilliseconds : 1;
+    final progress = (_pos.inMilliseconds / totalMs).clamp(0.0, 1.0);
+    final playedCount = (progress * _bars.length).floor();
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GestureDetector(
+          onTap: _ready ? _toggle : null,
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: const BoxDecoration(
+              color: Color(0xFF2B3046),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              color: Colors.white,
+              size: 22,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 28,
+              width: 150,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  for (var i = 0; i < _bars.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 1.4),
+                      child: Container(
+                        width: 2.2,
+                        height: 6 + (_bars[i] * 20),
+                        decoration: BoxDecoration(
+                          color: i <= playedCount ? _waveActive : _waveIdle,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              _fmtDur(_playing || _pos > Duration.zero ? _pos : _dur),
+              style: const TextStyle(color: _grey, fontSize: 10.5),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.bare) return _content();
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: _pillBg,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _pillBorder),
+      ),
+      child: _content(),
+    );
+  }
 }
 
 class VRecordBar extends StatefulWidget {
   const VRecordBar({super.key, required this.onCancel, required this.onSend});
 
   final VoidCallback onCancel;
-  final Future<void> Function(String path, int ms) onSend;
+  final void Function(String path, int ms) onSend;
 
   @override
   State<VRecordBar> createState() => _VRecordBarState();
 }
 
 class _VRecordBarState extends State<VRecordBar> {
-  static const _barCount = 28;
-  static const _surface = Color(0xFF101714);
-  static const _border = Color(0xFF1E2A24);
-
   final _rec = AudioRecorder();
-  final _watch = Stopwatch();
-  final List<double> _levels = List<double>.filled(_barCount, 0.08);
-
+  Timer? _timer;
   StreamSubscription<Amplitude>? _ampSub;
-  Timer? _tick;
-  DateTime? _lastAmpAt;
-  bool _ready = false;
-  bool _busy = false;
 
-  String? _pendingPath;
-  int _pendingMs = 0;
+  int _ms = 0;
+  bool _starting = true;
+  bool _paused = false;
+  bool _finished = false;
+  String? _path;
+
+  final List<double> _bars = [];
+  double _smooth = 0.18;
 
   @override
   void initState() {
@@ -74,452 +245,219 @@ class _VRecordBarState extends State<VRecordBar> {
     _start();
   }
 
-  @override
-  void dispose() {
-    _tick?.cancel();
-    _ampSub?.cancel();
-    _rec.dispose();
-    super.dispose();
+  Future<void> _start() async {
+    try {
+      final has = await _rec.hasPermission();
+      if (!has) {
+        if (mounted) widget.onCancel();
+        return;
+      }
+      final p =
+          '${Directory.systemTemp.path}/v_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _rec.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: p);
+      _path = p;
+
+      // Live amplitude trace
+      try {
+        _ampSub = _rec
+            .onAmplitudeChanged(const Duration(milliseconds: 80))
+            .listen(_onAmp);
+      } catch (_) {}
+
+      if (mounted) setState(() => _starting = false);
+
+      _timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+        if (!mounted || _finished) return;
+        if (!_paused) {
+          setState(() => _ms += 100);
+          if (_ms >= 60000) _finish();
+        }
+      });
+    } catch (_) {
+      if (mounted) widget.onCancel();
+    }
   }
 
-  void _say(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(msg),
-        backgroundColor: const Color(0xFF1A1A1A),
-        duration: const Duration(seconds: 2),
-      ));
-  }
-
-  void _pushLevel(double v) {
-    if (!mounted) return;
+  void _onAmp(Amplitude amp) {
+    if (!mounted || _paused || _finished) return;
+    // dB typically between -45 and -10 for speech
+    final db = amp.current;
+    final norm = ((db + 45) / 45).clamp(0.08, 1.0);
+    _smooth = (_smooth * 0.65 + norm * 0.35).clamp(0.08, 1.0);
     setState(() {
-      _levels.removeAt(0);
-      _levels.add(v.clamp(0.05, 1.0));
+      _bars.add(_smooth);
+      if (_bars.length > 36) _bars.removeAt(0);
     });
   }
 
-  double _normalize(Amplitude amp) {
-    if (amp.current <= 0) {
-      final db = amp.current.clamp(-50.0, 0.0);
-      return ((db + 50.0) / 50.0).clamp(0.06, 1.0);
-    }
-    final maxAmp = amp.max > 0 ? amp.max : 1.0;
-    return (amp.current / maxAmp).clamp(0.06, 1.0);
+  Future<void> _togglePause() async {
+    if (_starting || _finished) return;
+    try {
+      if (_paused) {
+        await _rec.resume();
+        if (mounted) setState(() => _paused = false);
+      } else {
+        await _rec.pause();
+        if (mounted) setState(() => _paused = true);
+      }
+    } catch (_) {}
   }
 
-  Future<void> _start() async {
+  Future<void> _finish() async {
+    if (_finished) return;
+    _finished = true;
+    _timer?.cancel();
+    _ampSub?.cancel();
     try {
-      var ok = await _rec.hasPermission();
-      if (!ok) ok = await _rec.hasPermission();
-      if (!ok) {
-        _say('Microphone permission denied. Allow mic in settings.');
+      final p = await _rec.stop();
+      final finalPath = p ?? _path;
+      final totalMs = _ms;
+      if (finalPath != null && totalMs > 400) {
+        widget.onSend(finalPath, totalMs);
+      } else {
         widget.onCancel();
-        return;
       }
-
-      final dir = await getTemporaryDirectory();
-      final path =
-          '${dir.path}/v_${DateTime.now().millisecondsSinceEpoch}.wav';
-
-      await _rec.start(
-        const RecordConfig(
-          encoder: AudioEncoder.wav,
-          sampleRate: 44100,
-        ),
-        path: path,
-      );
-
-      _ampSub =
-          _rec.onAmplitudeChanged(const Duration(milliseconds: 90)).listen((a) {
-        _lastAmpAt = DateTime.now();
-        _pushLevel(_normalize(a));
-      });
-
-      _watch.start();
-      _tick = Timer.periodic(const Duration(milliseconds: 100), (_) {
-        if (!mounted) return;
-        final now = DateTime.now();
-        if (_lastAmpAt == null ||
-            now.difference(_lastAmpAt!).inMilliseconds > 240) {
-          final t = _watch.elapsedMilliseconds / 1000.0;
-          final breath = 0.08 + 0.06 * (0.5 + 0.5 * sin(t * 5.0));
-          _pushLevel(breath);
-        } else {
-          setState(() {});
-        }
-        if (_watch.elapsedMilliseconds >= 300000) _send();
-      });
-
-      if (mounted) setState(() => _ready = true);
-    } catch (e) {
-      _say('Could not start recording: $e');
+    } catch (_) {
       widget.onCancel();
     }
   }
 
   Future<void> _cancel() async {
-    if (_busy) return;
-    _tick?.cancel();
+    if (_finished) return;
+    _finished = true;
+    _timer?.cancel();
     _ampSub?.cancel();
     try {
-      await _rec.cancel();
+      await _rec.stop();
+      if (_path != null && File(_path!).existsSync()) {
+        File(_path!).deleteSync();
+      }
     } catch (_) {}
-    if (_pendingPath != null) {
-      try {
-        await File(_pendingPath!).delete();
-      } catch (_) {}
-    }
     widget.onCancel();
-  }
-
-  Future<bool> _waitFile(String path) async {
-    final f = File(path);
-    for (var i = 0; i < 12; i++) {
-      if (await f.exists()) return true;
-      await Future.delayed(const Duration(milliseconds: 120));
-    }
-    return await f.exists();
-  }
-
-  Future<void> _send() async {
-    if (_busy) return;
-
-    if (_pendingPath == null) {
-      _tick?.cancel();
-      _ampSub?.cancel();
-      _watch.stop();
-      if (mounted) setState(() => _busy = true);
-
-      final ms = _watch.elapsedMilliseconds;
-      String? path;
-      try {
-        path = await _rec.stop();
-      } catch (_) {}
-
-      if (path == null || ms < 600) {
-        _say('Hold on a little longer to record.');
-        widget.onCancel();
-        return;
-      }
-
-      final exists = await _waitFile(path);
-      if (!exists) {
-        _say('Recording failed to save. Try again.');
-        widget.onCancel();
-        return;
-      }
-
-      _pendingPath = path;
-      _pendingMs = ms;
-    }
-
-    try {
-      await widget.onSend(_pendingPath!, _pendingMs);
-    } catch (_) {
-      _say('Could not send voice note. Tap send to retry.');
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final elapsed = vDur(_watch.elapsed);
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 10, 10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        decoration: BoxDecoration(
-          color: _surface,
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(color: _border),
-        ),
-        child: Row(
-          children: [
-            IconButton(
-              onPressed: _busy ? null : _cancel,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
-              icon: const Icon(
-                Icons.delete_outline_rounded,
-                color: Colors.white70,
-                size: 22,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Text(
-              elapsed,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: SizedBox(
-                height: 28,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: List.generate(_barCount, (i) {
-                    final level = _levels[i];
-                    final h = 3.0 + level * 21.0;
-                    return AnimatedContainer(
-                      duration: const Duration(milliseconds: 80),
-                      curve: Curves.easeOut,
-                      width: 2.4,
-                      height: h,
-                      margin: const EdgeInsets.symmetric(horizontal: 1.4),
-                      decoration: BoxDecoration(
-                        color: Color.lerp(
-                          Colors.white.withOpacity(0.35),
-                          Colors.white,
-                          level,
-                        ),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    );
-                  }),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            GestureDetector(
-              onTap: _ready && !_busy ? _send : null,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _busy ? const Color(0xFF1A2420) : Colors.white,
-                ),
-                child: _busy
-                    ? const Padding(
-                        padding: EdgeInsets.all(11),
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(
-                        Icons.arrow_upward_rounded,
-                        color: Colors.black,
-                        size: 22,
-                      ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class VVoicePlayer extends StatefulWidget {
-  const VVoicePlayer({super.key, required this.url, required this.ms});
-
-  final String url;
-  final int ms;
-
-  @override
-  State<VVoicePlayer> createState() => _VVoicePlayerState();
-}
-
-class _VVoicePlayerState extends State<VVoicePlayer> {
-  static AudioPlayer? _current;
-  static const _barCount = 26;
-
-  final _p = AudioPlayer();
-  StreamSubscription<PlayerState>? _stateSub;
-  StreamSubscription<Duration>? _posSub;
-
-  late final List<double> _bars;
-  bool _loaded = false;
-  bool _loading = false;
-  bool _playing = false;
-  bool _done = false;
-  Duration _pos = Duration.zero;
-
-  Duration get _total {
-    final d = _p.duration;
-    return (d != null && d > Duration.zero)
-        ? d
-        : Duration(milliseconds: widget.ms);
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    final seed = widget.url.hashCode ^ widget.ms;
-    final rnd = Random(seed);
-    _bars = List.generate(_barCount, (i) {
-      final edge = (i < 3 || i > _barCount - 4) ? 0.65 : 1.0;
-      final wave = 0.5 + 0.5 * sin(i * 0.55 + (seed % 10));
-      final val = (0.35 * wave + 0.65 * rnd.nextDouble()).clamp(0.18, 1.0);
-      return val * edge;
-    });
-
-    _posSub = _p.positionStream.listen((d) {
-      if (mounted) setState(() => _pos = d);
-    });
-    _stateSub = _p.playerStateStream.listen((s) {
-      if (!mounted) return;
-      if (s.processingState == ProcessingState.completed) {
-        if (_done) return;
-        _done = true;
-        _p.pause();
-        _p.seek(Duration.zero);
-        setState(() {
-          _playing = false;
-          _pos = Duration.zero;
-        });
-      } else {
-        _done = false;
-        setState(() => _playing = s.playing);
-      }
-    });
   }
 
   @override
   void dispose() {
-    if (_current == _p) _current = null;
-    _stateSub?.cancel();
-    _posSub?.cancel();
-    _p.dispose();
+    _timer?.cancel();
+    _ampSub?.cancel();
+    _rec.dispose();
     super.dispose();
   }
 
-  Future<void> _toggle() async {
-    if (_playing) {
-      await _p.pause();
-      return;
-    }
-    if (_loading) return;
-    if (widget.url.isEmpty) {
-      _snack('Voice message unavailable.');
-      return;
-    }
+  Widget _liveWave() {
+    final showBars = _bars.isEmpty
+        ? List<double>.filled(28, 0.18)
+        : _bars;
 
-    try {
-      if (!_loaded) {
-        setState(() => _loading = true);
-        await _p.setAudioSource(AudioSource.uri(Uri.parse(widget.url)));
-        _loaded = true;
-      }
-      if (_current != null && _current != _p) {
-        try {
-          await _current!.pause();
-        } catch (_) {}
-      }
-      _current = _p;
-      unawaited(_p.play());
-    } catch (_) {
-      _snack('Could not play this voice message.');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  void _snack(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(msg),
-        backgroundColor: const Color(0xFF1A1A1A),
-      ));
+    return SizedBox(
+      height: 26,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          for (final v in showBars)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 1.2),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 90),
+                width: 2.2,
+                height: 5 + (v * 19),
+                decoration: BoxDecoration(
+                  color: _paused
+                      ? const Color(0xFF5C6278)
+                      : const Color(0xFFFFFFFF),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final total = _total;
-    final frac = total.inMilliseconds == 0
-        ? 0.0
-        : (_pos.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0);
+    final secs = (_ms / 1000).floor();
+    final label = secs < 10 ? '0$secs' : '$secs';
 
-    return SizedBox(
-      width: 210,
-      child: Row(
-        children: [
-          GestureDetector(
-            onTap: _toggle,
-            child: Container(
-              width: 38,
-              height: 38,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                color: Color(0x33FFFFFF),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(6, 8, 8, 8),
+        decoration: BoxDecoration(
+          color: _pillBg,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: _pillBorder),
+        ),
+        child: Row(
+          children: [
+            IconButton(
+              onPressed: _cancel,
+              icon: const Icon(Icons.close, color: Colors.white70, size: 20),
+            ),
+            GestureDetector(
+              onTap: _togglePause,
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: const BoxDecoration(
+                  color: Color(0xFF2B3046),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                  color: Colors.white,
+                  size: 21,
+                ),
               ),
-              child: _loading
-                  ? const Padding(
-                      padding: EdgeInsets.all(10),
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : Icon(
-                      _playing
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                      color: Colors.white,
-                      size: 26,
-                    ),
             ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  height: 26,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: List.generate(_barCount, (i) {
-                      final barFrac = (i + 0.5) / _barCount;
-                      final played = frac >= barFrac;
-                      final h = 5.0 + _bars[i] * 18.0;
-                      return Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 0.9),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 90),
-                            height: h,
-                            decoration: BoxDecoration(
-                              color: played
-                                  ? Colors.white
-                                  : Colors.white.withOpacity(0.26),
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _liveWave(),
+                  const SizedBox(height: 2),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (!_paused)
+                        const Padding(
+                          padding: EdgeInsets.only(right: 6),
+                          child: Icon(Icons.fiber_manual_record,
+                              color: Color(0xFFFF4D67), size: 10),
                         ),
-                      );
-                    }),
+                      Text(
+                        _paused ? 'Paused  0:$label' : '0:$label',
+                        style: TextStyle(
+                          color: _paused
+                              ? const Color(0xFFB8C0D4)
+                              : Colors.white70,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  (_playing || _pos > Duration.zero)
-                      ? vDur(_pos)
-                      : vDur(total),
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 10.5,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: (_starting || _finished) ? null : _finish,
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: const BoxDecoration(
+                  color: Color(0xFF6D5DF6),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.arrow_upward_rounded,
+                    color: Colors.white, size: 20),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

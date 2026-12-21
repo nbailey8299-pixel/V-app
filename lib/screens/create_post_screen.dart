@@ -14,10 +14,11 @@ import '../v_image_crop.dart';
 import '../v_media_fast.dart';
 import '../widgets/auth_kit.dart' show showAuthError;
 
-const _grey = Color(0xFF8A939D);
-const _dark = Color(0xFF111820);
-const _border = Color(0xFF303943);
-const _blue = Color(0xFF39B9FF);
+const _grey = Color(0xFF8A93A3);
+const _bg = Color(0xFF07090F);
+const _panel = Color(0xFF0F121B);
+const _border = Color(0xFF242938);
+const _purple = Color(0xFF6D5DF6);
 
 class _Pic {
   _Pic({
@@ -278,7 +279,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     if (!mounted) return;
     final result = await showModalBottomSheet<List<String>>(
       context: context,
-      backgroundColor: _dark,
+      backgroundColor: _panel,
       isScrollControlled: true,
       builder: (sheet) => SafeArea(
         child: StatefulBuilder(
@@ -305,8 +306,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                   children: [
                     for (final g in options)
                       CheckboxListTile(
-                        activeColor: _blue,
-                        checkColor: Colors.black,
+                        activeColor: _purple,
+                        checkColor: Colors.white,
                         value: selected.contains(g),
                         title:
                             Text(g, style: const TextStyle(color: Colors.white)),
@@ -329,8 +330,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                   width: double.infinity,
                   child: FilledButton(
                     style: FilledButton.styleFrom(
-                      backgroundColor: _blue,
-                      foregroundColor: Colors.black,
+                      backgroundColor: _purple,
+                      foregroundColor: Colors.white,
                     ),
                     onPressed: () => Navigator.of(sheet).pop(selected.toList()),
                     child: const Text('Done'),
@@ -458,7 +459,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
       final picked = await showModalBottomSheet<Map<String, dynamic>>(
         context: context,
-        backgroundColor: _dark,
+        backgroundColor: _panel,
         builder: (sheet) => SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -478,7 +479,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                 title: const Text('Yourself',
                     style: TextStyle(color: Colors.white)),
                 trailing: _communityId == null
-                    ? const Icon(Icons.check, color: _blue)
+                    ? const Icon(Icons.check, color: _purple)
                     : null,
                 onTap: () => Navigator.of(sheet).pop(<String, dynamic>{}),
               ),
@@ -488,7 +489,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                   title: Text(c['name'].toString(),
                       style: const TextStyle(color: Colors.white)),
                   trailing: _communityId == c['id'].toString()
-                      ? const Icon(Icons.check, color: _blue)
+                      ? const Icon(Icons.check, color: _purple)
                       : null,
                   onTap: () => Navigator.of(sheet).pop(c),
                 ),
@@ -508,36 +509,81 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
   }
 
-  Widget _pill({
+  Widget _chip({
     required IconData icon,
     required String label,
-    bool dropdown = false,
+    VoidCallback? onTap,
+    Color iconColor = const Color(0xFFB8C0D4),
   }) {
-    return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 11),
-      decoration: BoxDecoration(
-        color: _dark,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: _border, width: 1),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, color: _grey, size: 17),
-          const SizedBox(width: 7),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Color(0xFFC2CAD3),
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 42,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          color: _panel,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: _border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: iconColor, size: 18),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
             ),
-          ),
-          if (dropdown) ...[
-            const SizedBox(width: 7),
-            const Icon(Icons.keyboard_arrow_down, color: _grey, size: 18),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _circleAction({
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+    String? badge,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withAlpha(36),
+              shape: BoxShape.circle,
+              border: Border.all(color: color.withAlpha(120)),
+            ),
+            child: Icon(icon, color: color, size: 21),
+          ),
+          if (badge != null)
+            Positioned(
+              right: -4,
+              top: -4,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFF4D67),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  badge,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 9,
+                      fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -550,28 +596,31 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: on ? _blue.withAlpha(40) : _dark,
+          color: on ? _purple.withAlpha(45) : _panel,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: on ? _blue : _border),
+          border: Border.all(color: on ? _purple : _border),
         ),
         child: Text(label,
-            style: TextStyle(color: on ? _blue : _grey, fontSize: 12)),
+            style: TextStyle(
+                color: on ? const Color(0xFFB9B2FF) : _grey,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500)),
       ),
     );
   }
 
   Widget _thumb(int i) {
     return Padding(
-      padding: const EdgeInsets.only(left: 10),
+      padding: const EdgeInsets.only(right: 10),
       child: SizedBox(
-        width: 78,
-        height: 78,
+        width: 86,
+        height: 86,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
             Positioned.fill(
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(14),
                 child: Image.memory(_pics[i].bytes, fit: BoxFit.cover),
               ),
             ),
@@ -588,8 +637,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                     shape: BoxShape.circle,
                     border: Border.all(color: Colors.white, width: 1.5),
                   ),
-                  child:
-                      const Icon(Icons.close, size: 14, color: Colors.white),
+                  child: const Icon(Icons.close, size: 14, color: Colors.white),
                 ),
               ),
             ),
@@ -599,27 +647,26 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     );
   }
 
-  Widget _addMedia() {
+  Widget _addPhotoCard() {
     return GestureDetector(
       onTap: _addPhotos,
-      child: CustomPaint(
-        painter: _DashedBorderPainter(),
-        child: Container(
-          width: 78,
-          height: 78,
-          decoration: BoxDecoration(
-            color: _dark,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: const Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.photo_library_outlined,
-                  color: Color(0xFFB5C0CA), size: 28),
-              SizedBox(height: 6),
-              Text('Add media', style: TextStyle(color: _grey, fontSize: 12)),
-            ],
-          ),
+      child: Container(
+        width: 92,
+        height: 92,
+        decoration: BoxDecoration(
+          color: _panel,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: _border, width: 1.2),
+        ),
+        child: const Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.photo_library_outlined,
+                color: Color(0xFFB8C0D4), size: 28),
+            SizedBox(height: 7),
+            Text('Add photos',
+                style: TextStyle(color: _grey, fontSize: 12.5)),
+          ],
         ),
       ),
     );
@@ -627,19 +674,33 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final charCount = _text.text.length;
+
     return Scaffold(
-      backgroundColor: const Color(0xFF080B10),
+      backgroundColor: _bg,
       body: SafeArea(
         child: Column(
           children: [
+            // Top bar
             SizedBox(
-              height: 52,
+              height: 56,
               child: Row(
                 children: [
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(false),
-                    icon:
-                        const Icon(Icons.close, color: Colors.white, size: 27),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 14),
+                    child: GestureDetector(
+                      onTap: () => Navigator.of(context).pop(false),
+                      child: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: const BoxDecoration(
+                          color: _panel,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.close,
+                            color: Colors.white, size: 22),
+                      ),
+                    ),
                   ),
                   const Expanded(
                     child: Center(
@@ -647,56 +708,54 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                         'Create Post',
                         style: TextStyle(
                           color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 18.5,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
                   ),
-                  GestureDetector(
-                    onTap: _ok ? _post : null,
-                    child: Container(
-                      height: 34,
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: _ok
-                            ? const Color(0xFF34404B)
-                            : const Color(0xFF202932),
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(color: const Color(0xFF46525E)),
-                      ),
-                      child: _posting
-                          ? const SizedBox(
-                              width: 17,
-                              height: 17,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white),
-                            )
-                          : Text(
-                              'Post',
-                              style: TextStyle(
-                                color:
-                                    _ok ? Colors.white : const Color(0xFF9BA6B0),
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
+                  Padding(
+                    padding: const EdgeInsets.only(right: 14),
+                    child: GestureDetector(
+                      onTap: _ok ? _post : null,
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: _ok ? _purple : const Color(0xFF1A1D28),
+                          borderRadius: BorderRadius.circular(22),
+                        ),
+                        child: _posting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white),
+                              )
+                            : Text(
+                                'Post',
+                                style: TextStyle(
+                                  color: _ok ? Colors.white : _grey,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                            ),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 1),
                 ],
               ),
             ),
-            Container(height: 1, color: const Color(0xFF20252D)),
+
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Avatar + audience row
                     Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         Container(
                           width: 52,
@@ -704,170 +763,227 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                           padding: const EdgeInsets.all(2),
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            border: Border.all(color: _blue, width: 1.5),
+                            border: Border.all(
+                                color: const Color(0xFF7B6CFF), width: 2),
                           ),
                           child: ClipOval(
                             child: Container(
-                              color: const Color(0xFF202832),
+                              color: const Color(0xFF202532),
                               child: (_avatar != null && _avatar!.isNotEmpty)
                                   ? VMediaImage(_avatar!,
                                       width: 48,
                                       height: 48,
                                       fit: BoxFit.cover,
                                       backgroundColor:
-                                          const Color(0xFF202832),
+                                          const Color(0xFF202532),
                                       errorIcon: Icons.person)
                                   : const Icon(Icons.person,
-                                      color: _grey, size: 30),
+                                      color: _grey, size: 28),
                             ),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _name.isEmpty ? 'You' : _name,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
+                        const Spacer(),
+                        GestureDetector(
+                          onTap: _pickCommunity,
+                          child: Container(
+                            height: 38,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            decoration: BoxDecoration(
+                              color: _panel,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: _border),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.public,
+                                    color: Colors.white, size: 17),
+                                const SizedBox(width: 8),
+                                Text(
+                                  _communityName ?? 'Public',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 6),
-                              SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                child: Row(
-                                  children: [
-                                    _pill(
-                                        icon: Icons.public,
-                                        label: 'Public',
-                                        dropdown: true),
-                                    const SizedBox(width: 8),
-                                    GestureDetector(
-                                      onTap: _pickCommunity,
-                                      child: _pill(
-                                        icon: Icons.hub_rounded,
-                                        label: _communityName ?? 'No community',
-                                        dropdown: true,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
+                                const SizedBox(width: 5),
+                                const Icon(Icons.keyboard_arrow_down,
+                                    color: Colors.white70, size: 18),
+                              ],
+                            ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 15),
+
+                    const SizedBox(height: 16),
+
+                    // Text box
                     Container(
-                      height: 206,
-                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                      height: 218,
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF10171F),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                            color: const Color(0xFF303943), width: 1),
+                        color: const Color(0xFF0D1018),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: _border, width: 1.2),
                       ),
-                      child: TextField(
-                        controller: _text,
-                        autofocus: true,
-                        maxLines: null,
-                        expands: true,
-                        maxLength: 2000,
-                        textAlignVertical: TextAlignVertical.top,
-                        cursorColor: _blue,
-                        onChanged: (_) => setState(() {}),
-                        buildCounter: (context,
-                                {required currentLength,
-                                required isFocused,
-                                maxLength}) =>
-                            null,
-                        style: const TextStyle(color: Colors.white, fontSize: 18),
-                        decoration: const InputDecoration(
-                          border: InputBorder.none,
-                          contentPadding: EdgeInsets.zero,
-                          hintText: 'Wagwan?',
-                          hintStyle: TextStyle(color: _grey, fontSize: 18),
-                        ),
+                      child: Column(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _text,
+                              autofocus: true,
+                              maxLines: null,
+                              expands: true,
+                              maxLength: 500,
+                              textAlignVertical: TextAlignVertical.top,
+                              cursorColor: const Color(0xFF7B6CFF),
+                              onChanged: (_) => setState(() {}),
+                              buildCounter: (context,
+                                      {required currentLength,
+                                      required isFocused,
+                                      maxLength}) =>
+                                  null,
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 18.5),
+                              decoration: const InputDecoration(
+                                border: InputBorder.none,
+                                contentPadding: EdgeInsets.zero,
+                                hintText: 'Wagwan?',
+                                hintStyle:
+                                    TextStyle(color: _grey, fontSize: 18.5),
+                              ),
+                            ),
+                          ),
+                          Align(
+                            alignment: Alignment.bottomRight,
+                            child: Text(
+                              '$charCount / 500',
+                              style: const TextStyle(
+                                  color: _grey, fontSize: 12.5),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 10),
+
+                    const SizedBox(height: 14),
+
+                    // Row 1 chips
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
                         children: [
-                          GestureDetector(
+                          _chip(
+                            icon: Icons.sports_esports_outlined,
+                            label: _gameTags.isEmpty
+                                ? 'Tag Game'
+                                : _gameTags.join(', '),
                             onTap: _pickGame,
-                            child: _pill(
-                              icon: Icons.sell,
-                              label: _gameTags.isEmpty
-                                  ? 'Tag Game'
-                                  : _gameTags.join(', '),
-                              dropdown: true,
-                            ),
+                            iconColor: const Color(0xFF8FA2C4),
                           ),
-                          const SizedBox(width: 8),
-                          _pill(icon: Icons.people, label: 'Tag Friends'),
-                          const SizedBox(width: 8),
-                          _pill(icon: Icons.location_on, label: 'Location'),
+                          const SizedBox(width: 10),
+                          _chip(
+                            icon: Icons.people_alt_outlined,
+                            label: 'Tag Friends',
+                            iconColor: const Color(0xFF8E8CFF),
+                            onTap: () => showAuthError(
+                                context, 'Friend tagging is coming soon.'),
+                          ),
+                          const SizedBox(width: 10),
+                          _chip(
+                            icon: Icons.bar_chart_rounded,
+                            label: 'Add Poll',
+                            iconColor: const Color(0xFF6EC6FF),
+                            onTap: () => showAuthError(
+                                context, 'Polls are coming soon.'),
+                          ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 22),
-                    SizedBox(
-                      height: 88,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        clipBehavior: Clip.none,
-                        children: [
-                          if (_pics.length < 4) _addMedia(),
-                          for (var i = 0; i < _pics.length; i++) _thumb(i),
-                        ],
-                      ),
+
+                    const SizedBox(height: 14),
+
+                    // Row 2 circular actions
+                    Row(
+                      children: [
+                        _circleAction(
+                          icon: Icons.location_on_rounded,
+                          color: const Color(0xFF3BA8FF),
+                          onTap: () => showAuthError(
+                              context, 'Location tagging is coming soon.'),
+                        ),
+                        const SizedBox(width: 12),
+                        _circleAction(
+                          icon: _recording
+                              ? Icons.stop_rounded
+                              : Icons.graphic_eq_rounded,
+                          color: const Color(0xFF9B7BFF),
+                          badge: _recording ? '${_seconds}s' : null,
+                          onTap: _toggleRecord,
+                        ),
+                        const SizedBox(width: 12),
+                        _circleAction(
+                          icon: Icons.music_note_rounded,
+                          color: const Color(0xFFFF5C8A),
+                          onTap: _pickMusic,
+                        ),
+                      ],
                     ),
+
+                    if (_audio != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Row(children: [
+                          const Icon(Icons.audiotrack,
+                              color: _purple, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(_audioName,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white)),
+                          ),
+                          IconButton(
+                            onPressed: () => setState(() => _audio = null),
+                            icon: const Icon(Icons.close, color: _grey),
+                          ),
+                        ]),
+                      ),
+
+                    const SizedBox(height: 14),
+
+                    // Add photos + thumbnails
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        if (_pics.length < 4) _addPhotoCard(),
+                        for (var i = 0; i < _pics.length; i++) _thumb(i),
+                      ],
+                    ),
+
                     if (_pics.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Wrap(spacing: 8, runSpacing: 6, children: [
+                      const SizedBox(height: 12),
+                      Wrap(spacing: 8, runSpacing: 8, children: [
                         _ratioChip('Original', null),
                         _ratioChip('4:5', 4 / 5),
                         _ratioChip('1:1', 1.0),
                         _ratioChip('16:9', 16 / 9),
                       ]),
                     ],
-                    const SizedBox(height: 14),
-                    Row(children: [
-                      GestureDetector(
-                        onTap: _toggleRecord,
-                        child: _pill(
-                          icon: _recording ? Icons.stop : Icons.mic,
-                          label: _recording
-                              ? 'Stop  ${_seconds}s'
-                              : 'Voice note',
+
+                    const SizedBox(height: 26),
+
+                    Center(
+                      child: Text(
+                        'Anyone can reply  •  Visible to Public 🌐',
+                        style: TextStyle(
+                          color: _grey.withAlpha(190),
+                          fontSize: 12.5,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      GestureDetector(
-                        onTap: _pickMusic,
-                        child: _pill(icon: Icons.music_note, label: 'Music'),
-                      ),
-                    ]),
-                    if (_audio != null)
-                      Row(children: [
-                        const Icon(Icons.audiotrack, color: _blue, size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(_audioName,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white)),
-                        ),
-                        IconButton(
-                          onPressed: () => setState(() => _audio = null),
-                          icon: const Icon(Icons.close, color: _grey),
-                        ),
-                      ]),
+                    ),
                   ],
                 ),
               ),
@@ -877,31 +993,4 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       ),
     );
   }
-}
-
-class _DashedBorderPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = const Color(0xFF46525E)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-
-    final rect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0.6, 0.6, size.width - 1.2, size.height - 1.2),
-      const Radius.circular(10),
-    );
-    final path = Path()..addRRect(rect);
-    for (final metric in path.computeMetrics()) {
-      double distance = 0;
-      while (distance < metric.length) {
-        final end = (distance + 6).clamp(0.0, metric.length);
-        canvas.drawPath(metric.extractPath(distance, end), paint);
-        distance += 10;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DashedBorderPainter oldDelegate) => false;
 }

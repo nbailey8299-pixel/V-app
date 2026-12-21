@@ -1,16 +1,20 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../offline_cache.dart';
+import '../v_media_fast.dart';
 import '../widgets/v_bubble.dart';
 import '../widgets/v_voice.dart';
 import 'chat_screen.dart' show ChatAvatar;
 import 'group_info_screen.dart';
 import 'tournament_room_screen.dart';
 import 'verified_badge.dart';
+import 'video_post_player.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _line = Color(0xFF1E1E1E);
@@ -38,9 +42,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   StreamSubscription<List<Map<String, dynamic>>>? _msgSub;
   StreamSubscription<dynamic>? _reactSub;
+  StreamSubscription<int>? _cacheSub;
 
   List<Map<String, dynamic>> _msgs = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _optimistic = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _pendingMedia = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _reactions = [];
   Map<String, dynamic>? _replyTo;
   Map<String, dynamic> _settings = {};
@@ -67,9 +73,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   @override
   void initState() {
     super.initState();
+    unawaited(VMediaCache.warm());
     _setActive(true);
     _loadLocal();
     _hydrateCache();
+    _loadPendingMedia();
+    _cacheSub = OfflineCache.changes.listen((_) {
+      unawaited(_loadPendingMedia());
+    });
     _watchMessages();
     _watchReactions();
     _loadState();
@@ -91,6 +102,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     _setActive(false);
     _msgSub?.cancel();
     _reactSub?.cancel();
+    _cacheSub?.cancel();
     _markRead();
     _input.dispose();
     _focus.dispose();
@@ -145,6 +157,35 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     });
   }
 
+  Future<void> _loadPendingMedia() async {
+    final actions = await OfflineCache.outbox();
+    final media = <Map<String, dynamic>>[];
+    for (final a in actions.reversed) {
+      if (a['type'] != 'chat_media') continue;
+      final p = a['payload'];
+      if (p is! Map) continue;
+      if (p['conversation_id']?.toString() != _cid) continue;
+      final localPath = a['local_media_path']?.toString() ??
+          p['local_path']?.toString() ??
+          '';
+      if (localPath.isEmpty) continue;
+      media.add({
+        'id': a['_local_id']?.toString() ?? '',
+        '_local_id': a['_local_id']?.toString() ?? '',
+        '_pending': true,
+        'sender_id': p['sender_id']?.toString() ?? _me,
+        'body': p['body']?.toString() ?? '',
+        'attachment_url': localPath,
+        'attachment_type': p['attachment_type']?.toString() ?? 'file',
+        'attachment_name': p['attachment_name']?.toString() ?? '',
+        if (p['reply_to'] != null) 'reply_to': p['reply_to'],
+        'created_at': a['_queued_at']?.toString() ??
+            DateTime.now().toUtc().toIso8601String(),
+      });
+    }
+    if (mounted) setState(() => _pendingMedia = media);
+  }
+
   void _watchMessages() {
     _msgSub = _sb
         .from('messages')
@@ -163,6 +204,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       OfflineCache.save(_k('msgs'), list);
       unawaited(_flushPending());
       unawaited(_flushOutbox());
+      unawaited(_loadPendingMedia());
     }, onError: (_) {
       if (mounted) {
         setState(() {
@@ -241,6 +283,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         }
       }
     } catch (_) {}
+    unawaited(VMediaOutbox.flush());
   }
 
   void _watchReactions() {
@@ -487,6 +530,125 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       _toast('No connection. Voice note will send when online.');
     } finally {
       if (mounted) setState(() => _recording = false);
+    }
+  }
+
+  Future<void> _sendMediaOptimistic({
+    required String localPath,
+    required String attachmentType,
+    required String body,
+    required String attachmentName,
+    required String mime,
+  }) async {
+    if (!_canSend) return;
+    final replyId = _replyTo?['id']?.toString();
+    final payload = <String, dynamic>{
+      'conversation_id': _cid,
+      'sender_id': _me,
+      'body': body,
+      'attachment_type': attachmentType,
+      'attachment_name': attachmentName,
+      'mime': mime,
+      if (replyId != null) 'reply_to': replyId,
+    };
+    if (mounted) setState(() => _replyTo = null);
+    await OfflineCache.queueAction(
+      type: 'chat_media',
+      payload: payload,
+      localMediaPath: localPath,
+    );
+    await _loadPendingMedia();
+    unawaited(VMediaOutbox.flush());
+  }
+
+  Future<void> _pickPhoto(bool camera) async {
+    try {
+      final x = await ImagePicker().pickImage(
+        source: camera ? ImageSource.camera : ImageSource.gallery,
+        maxWidth: 1080,
+        imageQuality: 70,
+      );
+      if (x == null) return;
+      String localPath;
+      if (x.path.isNotEmpty && File(x.path).existsSync()) {
+        localPath = await VMediaCache.saveFile(File(x.path), ext: 'jpg');
+      } else {
+        final bytes = await x.readAsBytes();
+        localPath = await VMediaCache.saveBytes(bytes, ext: 'jpg');
+      }
+      await _sendMediaOptimistic(
+        localPath: localPath,
+        attachmentType: 'image',
+        body: '📷 Photo',
+        attachmentName: x.name.isEmpty ? 'photo.jpg' : x.name,
+        mime: 'image/jpeg',
+      );
+    } catch (e) {
+      _toast('Could not send photo: $e');
+    }
+  }
+
+  Future<void> _pickVideo(bool camera) async {
+    try {
+      final x = await ImagePicker().pickVideo(
+        source: camera ? ImageSource.camera : ImageSource.gallery,
+        maxDuration: const Duration(seconds: 60),
+      );
+      if (x == null) return;
+      final f = File(x.path);
+      if (!f.existsSync()) return;
+      if (await f.length() > 25 * 1024 * 1024) {
+        _toast('Video is over 25 MB. Pick a shorter clip.');
+        return;
+      }
+      final name = x.name.isNotEmpty ? x.name : x.path.split('/').last;
+      var ext = VMediaCache.extFromName(name);
+      if (ext == 'bin') ext = 'mp4';
+      final localPath = await VMediaCache.saveFile(f, ext: ext);
+      await _sendMediaOptimistic(
+        localPath: localPath,
+        attachmentType: 'video',
+        body: '🎥 Video',
+        attachmentName: name,
+        mime: VMediaCache.mimeFromName(localPath),
+      );
+    } catch (e) {
+      _toast('Could not send video: $e');
+    }
+  }
+
+  Future<void> _pickFile() async {
+    try {
+      final f = await openFile();
+      if (f == null) return;
+      String localPath;
+      final ext = VMediaCache.extFromName(f.name);
+      if (f.path.isNotEmpty && File(f.path).existsSync()) {
+        localPath = await VMediaCache.saveFile(
+          File(f.path),
+          ext: ext.isEmpty ? 'bin' : ext,
+        );
+      } else {
+        final bytes = await f.readAsBytes();
+        localPath =
+            await VMediaCache.saveBytes(bytes, ext: ext.isEmpty ? 'bin' : ext);
+      }
+      final mime = (f.mimeType != null && f.mimeType!.isNotEmpty)
+          ? f.mimeType!
+          : VMediaCache.mimeFromName(f.name);
+      final isImg = mime.startsWith('image/');
+      final isVid = mime.startsWith('video/');
+      final type = isImg ? 'image' : (isVid ? 'video' : 'file');
+      final body = isImg ? '🖼️ Image' : (isVid ? '🎥 Video' : '📎 ${f.name}');
+      await _sendMediaOptimistic(
+        localPath: localPath,
+        attachmentType: type,
+        body: body,
+        attachmentName: f.name,
+        mime: mime,
+      );
+    } catch (e) {
+      _toast('Could not send file: $e');
     }
   }
 
@@ -991,6 +1153,91 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     return '$h:$m';
   }
 
+  Widget _timePill(Map<String, dynamic> m) {
+    final pending = m['_pending'] == true;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0xAA000000),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (pending) ...[
+            const Icon(Icons.schedule_rounded, color: Colors.white70, size: 10),
+            const SizedBox(width: 3),
+          ],
+          Text(
+            _hm(m['created_at']),
+            style: const TextStyle(color: Colors.white, fontSize: 9.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _mediaWidget(Map<String, dynamic> m, {bool overlayTime = false}) {
+    final url = (m['attachment_url'] ?? '').toString();
+    final type = (m['attachment_type'] ?? 'image').toString();
+    final pending = m['_pending'] == true;
+    final maxW = MediaQuery.of(context).size.width * 0.72;
+    final local = VMediaCache.localPath(url);
+
+    if (type == 'video') {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: SizedBox(
+          width: maxW,
+          child: Stack(
+            children: [
+              local != null
+                  ? VLocalVideoPreview(path: local, pending: pending)
+                  : VideoPostPlayer(url: url),
+              if (overlayTime)
+                Positioned(right: 8, bottom: 8, child: _timePill(m)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return GestureDetector(
+      onTap: () {
+        if (url.isEmpty) return;
+        Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => Scaffold(
+            backgroundColor: Colors.black,
+            appBar: AppBar(backgroundColor: Colors.black),
+            body: Center(
+              child: InteractiveViewer(
+                child: local != null
+                    ? Image.file(File(local), fit: BoxFit.contain)
+                    : Image.network(url, fit: BoxFit.contain),
+              ),
+            ),
+          ),
+        ));
+      },
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: Stack(
+          children: [
+            VMediaImage(
+              url,
+              width: maxW,
+              height: maxW * 1.05,
+              fit: BoxFit.cover,
+              backgroundColor: const Color(0xFF141722),
+            ),
+            if (overlayTime)
+              Positioned(right: 8, bottom: 8, child: _timePill(m)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _bubble(List<Map<String, dynamic>> msgs, int i) {
     final m = msgs[i];
     final sender = m['sender_id'].toString();
@@ -1006,6 +1253,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final badge = verifiedBadgeFor(p, size: 12);
     final maxW = MediaQuery.of(context).size.width * 0.72;
 
+    final rawBody = (m['body'] ?? '').toString().trim();
     final quoted = msgs.where((x) => x['id'] == m['reply_to']);
     final reacts = _reactions
         .where((r) => r['message_id'].toString() == m['id'].toString())
@@ -1019,8 +1267,110 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     }
     final hasBadge = counts.isNotEmpty && !pending;
 
+    final hasImage = !deleted &&
+        (m['attachment_url'] ?? '').toString().isNotEmpty &&
+        (m['attachment_type'] ?? '') == 'image';
+    final hasVideo = !deleted &&
+        (m['attachment_url'] ?? '').toString().isNotEmpty &&
+        (m['attachment_type'] ?? '') == 'video';
+    final hasMedia = hasImage || hasVideo;
+    final hasVoice = !deleted && (m['audio_url'] ?? '').toString().isNotEmpty;
+
+    final mediaOnly = hasMedia &&
+        (rawBody.isEmpty ||
+            rawBody == '📷 Photo' ||
+            rawBody == '🎥 Video' ||
+            rawBody == '🖼️ Image') &&
+        quoted.isEmpty;
+
+    Widget timestampRow({bool light = false}) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (pending) ...[
+              const Icon(Icons.schedule_rounded, color: _grey, size: 10),
+              const SizedBox(width: 3),
+            ],
+            Text(
+              '${m['pinned_at'] != null ? '\u{1F4CC} ' : ''}${_hm(m['created_at'])}',
+              style: TextStyle(
+                color: light ? Colors.white70 : _grey,
+                fontSize: 9.5,
+              ),
+            ),
+          ],
+        );
+
+    Widget senderLine() => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                name,
+                style: const TextStyle(
+                  color: _nameBlue,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (badge != null) ...[
+              const SizedBox(width: 4),
+              badge,
+            ],
+          ],
+        );
+
+    // Bezel-less media
+    if (mediaOnly) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 4),
+        child: Row(
+          mainAxisAlignment:
+              mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (!mine) ...[
+              ChatAvatar(url: p?['avatar_url']?.toString(), size: 28),
+              const SizedBox(width: 7),
+            ],
+            VHold(
+              onHold: () => _actions(m),
+              onSwipe: (_canSend && !pending) ? () => _startReply(m) : null,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!mine && firstOfRun)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4, left: 2),
+                          child: senderLine(),
+                        ),
+                      _mediaWidget(m, overlayTime: true),
+                    ],
+                  ),
+                  if (hasBadge)
+                    Positioned(
+                      right: 6,
+                      bottom: -10,
+                      child: VWhatsAppReactionBadge(
+                        counts: counts,
+                        mine: myR,
+                        onTap: (e) => _toggleReact(m['id'].toString(), e),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Padding(
-      padding: EdgeInsets.only(top: firstOfRun ? 8 : 2),
+      padding: EdgeInsets.only(top: firstOfRun ? 8 : 2, bottom: 4),
       child: Row(
         mainAxisAlignment:
             mine ? MainAxisAlignment.end : MainAxisAlignment.start,
@@ -1042,8 +1392,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 clipBehavior: Clip.none,
                 children: [
                   Container(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                    decoration: vBubbleDecoration(mine),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
+                    decoration: deleted
+                        ? BoxDecoration(
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                                color: const Color(0xFF2A2A2A)))
+                        : vBubbleDecoration(mine),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
@@ -1051,25 +1406,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                         if (!mine && firstOfRun)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 3),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    name,
-                                    style: const TextStyle(
-                                      color: _nameBlue,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                if (badge != null) ...[
-                                  const SizedBox(width: 4),
-                                  badge,
-                                ],
-                              ],
-                            ),
+                            child: senderLine(),
                           ),
                         if (quoted.isNotEmpty && !deleted && !pending)
                           vQuoteBox(
@@ -1079,16 +1416,20 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                                     quoted.first['sender_id'].toString()),
                             text: (quoted.first['body'] ?? '').toString(),
                           ),
-                        if (!deleted &&
-                            (m['audio_url'] ?? '').toString().isNotEmpty)
+                        if (hasMedia && !mediaOnly)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: _mediaWidget(m),
+                          ),
+                        if (hasVoice)
                           VVoicePlayer(
-                              url: m['audio_url'].toString(),
-                              ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
-                        else
+                            url: m['audio_url'].toString(),
+                            ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
+                            bare: true,
+                          )
+                        else if (deleted || rawBody.isNotEmpty)
                           Text(
-                            deleted
-                                ? 'Message deleted'
-                                : (m['body'] ?? '').toString(),
+                            deleted ? 'Message deleted' : rawBody,
                             style: TextStyle(
                               color: deleted ? _grey : Colors.white,
                               fontSize: 14.5,
@@ -1098,24 +1439,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                                   : FontStyle.normal,
                             ),
                           ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: 3),
                         Align(
                           alignment: Alignment.centerRight,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (pending) ...[
-                                const Icon(Icons.schedule_rounded,
-                                    color: _grey, size: 10),
-                                const SizedBox(width: 3),
-                              ],
-                              Text(
-                                '${m['pinned_at'] != null ? '\u{1F4CC} ' : ''}${_hm(m['created_at'])}',
-                                style: const TextStyle(
-                                    color: _grey, fontSize: 9.5),
-                              ),
-                            ],
-                          ),
+                          child: timestampRow(light: mine && !deleted),
                         ),
                       ],
                     ),
@@ -1123,7 +1450,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                   if (hasBadge)
                     Positioned(
                       right: 5,
-                      bottom: -9,
+                      bottom: -10,
                       child: VWhatsAppReactionBadge(
                         counts: counts,
                         mine: myR,
@@ -1172,7 +1499,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   Widget _messages() {
-    if (!_messagesLoaded && _msgs.isEmpty && _optimistic.isEmpty) {
+    if (!_messagesLoaded && _msgs.isEmpty && _optimistic.isEmpty && _pendingMedia.isEmpty) {
       return const Center(
         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
       );
@@ -1180,6 +1507,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
     final combined = <Map<String, dynamic>>[
       ..._optimistic,
+      ..._pendingMedia,
       ..._msgs,
     ];
     final msgs = combined
@@ -1247,6 +1575,93 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     );
   }
 
+  Future<void> _showPlusMenu() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(height: 8),
+          ListTile(
+            leading: const Icon(Icons.photo_outlined, color: Colors.white, size: 21),
+            title: const Text('Photos',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
+            onTap: () {
+              Navigator.pop(sheet);
+              _pickPhoto(false);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.camera_alt_outlined,
+                color: Colors.white, size: 21),
+            title: const Text('Camera',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
+            onTap: () {
+              Navigator.pop(sheet);
+              _pickPhoto(true);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.videocam_outlined,
+                color: Colors.white, size: 21),
+            title: const Text('Video',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
+            onTap: () {
+              Navigator.pop(sheet);
+              _pickVideo(false);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.attach_file_rounded,
+                color: Colors.white, size: 21),
+            title: const Text('Files',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
+            onTap: () {
+              Navigator.pop(sheet);
+              _pickFile();
+            },
+          ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _showStickerSheet() async {
+    const stickers = [
+      '😂', '🔥', '❤️', '🎮', '💀', '😎', '👀', '💯', '🫡', '🥶', '😭', '👑',
+    ];
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF14171F),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+          child: Wrap(
+            spacing: 14,
+            runSpacing: 14,
+            children: [
+              for (final s in stickers)
+                GestureDetector(
+                  onTap: () {
+                    Navigator.pop(sheet);
+                    _input.text = '${_input.text}$s';
+                    _input.selection =
+                        TextSelection.collapsed(offset: _input.text.length);
+                    setState(() {});
+                  },
+                  child: Text(s, style: const TextStyle(fontSize: 28)),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _composer() {
     return Container(
       decoration: const BoxDecoration(
@@ -1260,64 +1675,107 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _replyBar(),
-                  if (_recording)
-                    VRecordBar(
-                      onCancel: () => setState(() => _recording = false),
-                      onSend: _sendVoice,
-                    )
-                  else
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 8, 6, 8),
-                      child: Row(
-                        children: [
-                          IconButton(
-                            onPressed: () => vShowAttachMenu(
-                              context,
-                              (what) => _toast('$what is coming soon.'),
-                              tally: true,
-                            ),
-                            icon: const Icon(Icons.add,
-                                color: Colors.white, size: 27),
-                          ),
-                          Expanded(
-                            child: TextField(
-                              controller: _input,
-                              focusNode: _focus,
-                              onChanged: (_) => setState(() {}),
-                              minLines: 1,
-                              maxLines: 4,
-                              style: const TextStyle(
-                                  color: Colors.white, fontSize: 15),
-                              decoration: InputDecoration(
-                                hintText: 'Message',
-                                hintStyle: const TextStyle(color: _grey),
-                                suffixIcon: _input.text.trim().isNotEmpty
-                                    ? null
-                                    : IconButton(
-                                        onPressed: () =>
-                                            setState(() => _recording = true),
-                                        icon: const Icon(Icons.mic_none_rounded,
-                                            color: Colors.white70, size: 23),
-                                      ),
-                                filled: true,
-                                fillColor: const Color(0xFF16161A),
-                                contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 11),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(22),
-                                  borderSide: BorderSide.none,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                    child: _recording
+                        ? VRecordBar(
+                            onCancel: () => setState(() => _recording = false),
+                            onSend: _sendVoice,
+                          )
+                        : Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              GestureDetector(
+                                onTap: _showPlusMenu,
+                                child: Container(
+                                  width: 42,
+                                  height: 42,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF151823),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                        color: const Color(0xFF262B3D)),
+                                  ),
+                                  child: const Icon(Icons.add,
+                                      color: Colors.white, size: 24),
                                 ),
                               ),
-                            ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF12141D),
+                                    borderRadius: BorderRadius.circular(24),
+                                    border: Border.all(
+                                        color: const Color(0xFF222738)),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.end,
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _input,
+                                          focusNode: _focus,
+                                          onChanged: (_) => setState(() {}),
+                                          minLines: 1,
+                                          maxLines: 4,
+                                          cursorColor: Colors.white,
+                                          style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 15.5),
+                                          decoration: const InputDecoration(
+                                            hintText: 'Message...',
+                                            hintStyle:
+                                                TextStyle(color: _grey),
+                                            contentPadding:
+                                                EdgeInsets.fromLTRB(
+                                                    16, 11, 8, 11),
+                                            border: InputBorder.none,
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        onPressed: () {
+                                          FocusScope.of(context).unfocus();
+                                          setState(() => _recording = true);
+                                        },
+                                        icon: const Icon(
+                                            Icons.mic_none_rounded,
+                                            color: Colors.white70,
+                                            size: 22),
+                                      ),
+                                      IconButton(
+                                        onPressed: _showStickerSheet,
+                                        icon: const Icon(
+                                            Icons
+                                                .sentiment_satisfied_alt_rounded,
+                                            color: Colors.white70,
+                                            size: 21),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              GestureDetector(
+                                onTap: _send,
+                                child: Container(
+                                  width: 44,
+                                  height: 44,
+                                  decoration: const BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: kAccentPurple,
+                                  ),
+                                  child: const Icon(
+                                      Icons.arrow_upward_rounded,
+                                      color: Colors.white,
+                                      size: 21),
+                                ),
+                              ),
+                            ],
                           ),
-                          IconButton(
-                            onPressed: _send,
-                            icon: const Icon(Icons.send_rounded,
-                                color: Colors.white, size: 22),
-                          ),
-                        ],
-                      ),
-                    ),
+                  ),
                 ],
               )
             : Padding(
@@ -1344,37 +1802,21 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final url = _state?['avatar_url']?.toString();
     const fallback = Icon(Icons.groups_rounded, color: _grey, size: 19);
     return ClipOval(
-      child: Container(
-        width: 34,
-        height: 34,
-        color: const Color(0xFF1C1C1C),
-        child: (url != null && url.isNotEmpty)
-            ? FutureBuilder<String?>(
-                future: OfflineCache.localPathForMedia(url),
-                builder: (context, snap) {
-                  final local = snap.data;
-                  if (local != null &&
-                      local.isNotEmpty &&
-                      File(local).existsSync()) {
-                    return Image.file(
-                      File(local),
-                      fit: BoxFit.cover,
-                      errorBuilder: (c, e, s) => Image.network(
-                        url,
-                        fit: BoxFit.cover,
-                        errorBuilder: (c2, e2, s2) => fallback,
-                      ),
-                    );
-                  }
-                  return Image.network(
-                    url,
-                    fit: BoxFit.cover,
-                    errorBuilder: (c, e, s) => fallback,
-                  );
-                },
-              )
-            : fallback,
-      ),
+      child: (url != null && url.isNotEmpty)
+          ? VMediaImage(
+              url,
+              width: 34,
+              height: 34,
+              fit: BoxFit.cover,
+              backgroundColor: const Color(0xFF1C1C1C),
+              errorIcon: Icons.groups_rounded,
+            )
+          : Container(
+              width: 34,
+              height: 34,
+              color: const Color(0xFF1C1C1C),
+              child: fallback,
+            ),
     );
   }
 

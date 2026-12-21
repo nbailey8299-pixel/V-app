@@ -1,108 +1,56 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const _grey = Color(0xFF8A8A8A);
+const Color kBubbleMine = Color(0xFF232748);
+const Color kBubbleOther = Color(0xFF161923);
+const Color kAccentPurple = Color(0xFF6D5DF6);
+
+BoxDecoration vBubbleDecoration(bool mine) => BoxDecoration(
+      color: mine ? kBubbleMine : kBubbleOther,
+      borderRadius: BorderRadius.only(
+        topLeft: const Radius.circular(20),
+        topRight: const Radius.circular(20),
+        bottomLeft: Radius.circular(mine ? 20 : 6),
+        bottomRight: Radius.circular(mine ? 6 : 20),
+      ),
+      border: Border.all(
+        color: mine ? const Color(0xFF323862) : const Color(0xFF232738),
+        width: 0.9,
+      ),
+    );
 
 class VHold extends StatefulWidget {
-  const VHold({
-    super.key,
-    required this.child,
-    required this.onHold,
-    this.onSwipe,
-  });
+  const VHold({super.key, required this.child, this.onHold, this.onSwipe});
+
   final Widget child;
-  final VoidCallback onHold;
+  final VoidCallback? onHold;
   final VoidCallback? onSwipe;
 
   @override
   State<VHold> createState() => _VHoldState();
 }
 
-class _VHoldState extends State<VHold> with SingleTickerProviderStateMixin {
-  late final _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 260));
-  late final _scale = TweenSequence<double>([
-    TweenSequenceItem(tween: Tween(begin: 1, end: 0.94), weight: 35),
-    TweenSequenceItem(
-        tween: Tween(begin: 0.94, end: 1.0)
-            .chain(CurveTween(curve: Curves.easeOutBack)),
-        weight: 65),
-  ]).animate(_c);
+class _VHoldState extends State<VHold> {
   double _dx = 0;
-  bool _dragging = false;
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  Future<void> _hold() async {
-    HapticFeedback.mediumImpact();
-    await _c.forward(from: 0);
-    if (mounted) widget.onHold();
-  }
-
-  void _end() {
-    if (_dx > 40) widget.onSwipe?.call();
-    setState(() {
-      _dx = 0;
-      _dragging = false;
-    });
-  }
 
   @override
   Widget build(BuildContext context) {
-    final swipe = widget.onSwipe != null;
-    return RawGestureDetector(
-      behavior: HitTestBehavior.translucent,
-      gestures: {
-        LongPressGestureRecognizer:
-            GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-          () => LongPressGestureRecognizer(
-              duration: const Duration(milliseconds: 800)),
-          (r) => r.onLongPress = _hold,
-        ),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: widget.onHold,
+      onHorizontalDragUpdate: (d) {
+        if (widget.onSwipe == null) return;
+        _dx += d.delta.dx;
       },
-      child: GestureDetector(
-        onHorizontalDragUpdate: swipe
-            ? (d) => setState(() {
-                  _dragging = true;
-                  _dx = (_dx + d.delta.dx).clamp(0.0, 56.0).toDouble();
-                })
-            : null,
-        onHorizontalDragEnd: swipe ? (_) => _end() : null,
-        onHorizontalDragCancel: swipe ? _end : null,
-        child: AnimatedContainer(
-          duration: Duration(milliseconds: _dragging ? 0 : 180),
-          curve: Curves.easeOut,
-          transform: Matrix4.translationValues(_dx, 0, 0),
-          child: ScaleTransition(scale: _scale, child: widget.child),
-        ),
-      ),
+      onHorizontalDragEnd: (_) {
+        if (_dx > 42) widget.onSwipe?.call();
+        _dx = 0;
+      },
+      child: widget.child,
     );
   }
 }
 
-BoxDecoration vBubbleDecoration(bool mine) => BoxDecoration(
-      gradient: mine
-          ? const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF3C3C3F), Color(0xFF2E2E31)])
-          : null,
-      color: mine ? null : const Color(0xFF15171C),
-      borderRadius: BorderRadius.only(
-        topLeft: const Radius.circular(18),
-        topRight: const Radius.circular(18),
-        bottomLeft: Radius.circular(mine ? 18 : 5),
-        bottomRight: Radius.circular(mine ? 5 : 18),
-      ),
-    );
-
-/// Hollow ring receipt, small, grey when sent.
 class VReceipt extends StatelessWidget {
   const VReceipt({
     super.key,
@@ -117,50 +65,17 @@ class VReceipt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const grey = Color(0xFF9A9A9A);
-    const blue = Color(0xFF4DA3FF);
-    const dark = Color(0xFF0D0D0D);
-
-    Widget ring({required double size, required Color color}) {
-      return Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: Colors.transparent,
-          border: Border.all(color: color, width: 1.1),
-        ),
-      );
-    }
-
-    if (!online) {
-      return ring(size: 8.5, color: grey);
-    }
-
-    if (!viewed) {
-      return Container(
-        width: 10.5,
-        height: 10.5,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(color: grey, width: 1.1),
-        ),
-        child: ring(size: 4.5, color: grey),
-      );
-    }
-
-    final color = inChat ? blue : dark;
-
+    final color = (viewed || inChat)
+        ? const Color(0xFF4FA3FF)
+        : const Color(0xFF80869A);
     return Container(
-      width: 10.5,
-      height: 10.5,
-      alignment: Alignment.center,
+      width: 11,
+      height: 11,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        border: Border.all(color: color, width: 1.1),
+        border: Border.all(color: color, width: 1.5),
+        color: online ? color.withAlpha(60) : Colors.transparent,
       ),
-      child: ring(size: 4.5, color: color),
     );
   }
 }
@@ -175,116 +90,50 @@ class VWhatsAppReactionBadge extends StatelessWidget {
 
   final Map<String, int> counts;
   final Set<String> mine;
-  final ValueChanged<String> onTap;
+  final void Function(String emoji) onTap;
 
   @override
   Widget build(BuildContext context) {
     final entries = counts.entries.toList();
-    if (entries.isEmpty) return const SizedBox.shrink();
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => onTap(entries.first.key),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-        decoration: BoxDecoration(
-          color: const Color(0xFF20262E),
-          borderRadius: BorderRadius.circular(11),
-          border: Border.all(color: const Color(0xFF303842), width: 0.8),
-          boxShadow: const [
-            BoxShadow(
-                color: Color(0x66000000),
-                blurRadius: 3,
-                offset: Offset(0, 1)),
-          ],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < entries.length && i < 2; i++) ...[
-              Text(entries[i].key,
-                  style: const TextStyle(fontSize: 12, height: 1.0)),
-              if (entries[i].value > 1)
-                Padding(
-                  padding: const EdgeInsets.only(left: 2),
-                  child: Text(
-                    '${entries[i].value}',
-                    style: TextStyle(
-                      color: mine.contains(entries[i].key)
-                          ? const Color(0xFF4DA3FF)
-                          : Colors.white70,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: const Color(0xFF141722),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF2A2F42)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final e in entries.take(3))
+            GestureDetector(
+              onTap: () => onTap(e.key),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Text(
+                  '${e.key}${e.value > 1 ? e.value : ''}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: mine.contains(e.key) ? Colors.white : Colors.white70,
                   ),
                 ),
-              if (i < entries.length - 1 && i < 1) const SizedBox(width: 3),
-            ],
-          ],
-        ),
+              ),
+            ),
+        ],
       ),
     );
   }
 }
 
-Widget vReactionPills(
-  Map<String, int> counts,
-  Set<String> mine,
-  ValueChanged<String> onTap, {
-  Color accent = const Color(0xFF4F8FE8),
-}) {
-  if (counts.isEmpty) return const SizedBox.shrink();
-  return Padding(
-    padding: const EdgeInsets.only(top: 6),
-    child: Wrap(
-      spacing: 5,
-      runSpacing: 5,
-      children: [
-        for (final e in counts.entries)
-          GestureDetector(
-            onTap: () => onTap(e.key),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-              decoration: BoxDecoration(
-                color: mine.contains(e.key)
-                    ? accent.withAlpha(50)
-                    : const Color(0xFF1E2026),
-                borderRadius: BorderRadius.circular(11),
-                border: Border.all(
-                  color: mine.contains(e.key)
-                      ? accent
-                      : const Color(0xFF2B2E36),
-                  width: 0.8,
-                ),
-              ),
-              child: Text(
-                '${e.key} ${e.value}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ),
-      ],
-    ),
-  );
-}
-
-Widget vQuoteBox({
-  required String name,
-  required String text,
-  Color accent = const Color(0xFF7FA6F0),
-}) {
+Widget vQuoteBox({required String name, required String text}) {
   return Container(
-    margin: const EdgeInsets.only(bottom: 6),
+    margin: const EdgeInsets.only(bottom: 5),
     padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
     decoration: BoxDecoration(
-      color: const Color(0x1AFFFFFF),
-      borderRadius: BorderRadius.circular(7),
-      border: Border(
-        left: BorderSide(color: accent, width: 3),
+      color: const Color(0xFF10131D),
+      borderRadius: BorderRadius.circular(10),
+      border: const Border(
+        left: BorderSide(color: Color(0xFF5B8DEF), width: 3),
       ),
     ),
     child: Column(
@@ -293,178 +142,110 @@ Widget vQuoteBox({
       children: [
         Text(
           name,
-          style: TextStyle(
-            color: accent,
-            fontSize: 11,
+          style: const TextStyle(
+            color: Color(0xFF7FA6F0),
+            fontSize: 11.5,
             fontWeight: FontWeight.w600,
           ),
         ),
-        const SizedBox(height: 1),
+        const SizedBox(height: 2),
         Text(
-          text,
+          text.replaceAll('\n', ' '),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: Colors.white70, fontSize: 12),
+          style: const TextStyle(color: Color(0xFFB7BDD0), fontSize: 12.5),
         ),
       ],
     ),
   );
 }
 
-Future<void> vShowAttachMenu(BuildContext context, ValueChanged<String> onPick,
-    {bool tally = false}) {
-  Widget tile(BuildContext sheet, IconData icon, String label) =>
-      GestureDetector(
-        onTap: () {
-          Navigator.pop(sheet);
-          onPick(label);
-        },
-        child: SizedBox(
-          width: 72,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: const BoxDecoration(
-                  shape: BoxShape.circle, color: Color(0xFF1C1C1F)),
-              child: Icon(icon, color: Colors.white, size: 26),
-            ),
-            const SizedBox(height: 8),
-            Text(label,
-                style: const TextStyle(color: Colors.white, fontSize: 13)),
-          ]),
+Widget vEmojiRow(List<String> favs, void Function(String) onPick, VoidCallback onAdd) {
+  const defaults = ['❤️', '🔥', '😂', '👍', '🎮'];
+  final list = <String>{...favs, ...defaults}.take(5).toList();
+  return Row(
+    mainAxisAlignment: MainAxisAlignment.spaceAround,
+    children: [
+      for (final e in list)
+        InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => onPick(e),
+          child: Padding(
+            padding: const EdgeInsets.all(7),
+            child: Text(e, style: const TextStyle(fontSize: 25)),
+          ),
         ),
-      );
-
-  return showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: const Color(0xFF111111),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-    ),
-    builder: (sheet) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 22),
-        child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-          tile(sheet, Icons.photo_outlined, 'Photos'),
-          tile(sheet, Icons.photo_camera_outlined, 'Camera'),
-          tile(sheet, Icons.insert_drive_file_outlined, 'Files'),
-          if (tally) tile(sheet, Icons.bar_chart_rounded, 'Tally'),
-        ]),
+      IconButton(
+        onPressed: onAdd,
+        icon: const Icon(Icons.add, color: Colors.white),
       ),
-    ),
+    ],
   );
 }
 
-const vEmojis = ['❤️', '😂', '👍', '🔥', '😮', '😢'];
-
-final vAllEmojis = [
-  '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍',
-  '😂', '🤣', '😭', '🥺', '😍', '🥰', '😘', '😎',
-  '🔥', '👍', '👎', '👏', '🙌', '🤝', '💪', '🙏',
-  '😮', '😱', '🤔', '😅', '😁', '😉', '😴', '🤯',
-  '🎮', '🕹️', '🏆', '⚡', '💀', '👀', '🎯', '🚀',
-  '💯', '✨', '🎉', '💔', '❤️‍🔥', '👑', '🤡', '🥶',
-];
-
-Future<List<String>> vPrefList(String key) async =>
-    (await SharedPreferences.getInstance()).getStringList(key) ?? [];
-
-Future<void> vSaveList(String key, Iterable<String> v) async =>
-    (await SharedPreferences.getInstance()).setStringList(key, v.toList());
-
-Widget vEmojiRow(List<String> favs, ValueChanged<String> onPick,
-        VoidCallback onAdd) =>
-    Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          for (final e in <String>{...favs, ...vEmojis}.take(5))
-            GestureDetector(
-              onTap: () => onPick(e),
-              child: Container(
-                padding: const EdgeInsets.all(6),
-                child: Text(e, style: const TextStyle(fontSize: 25)),
-              ),
-            ),
-          GestureDetector(
-            onTap: onAdd,
-            child: Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: const Color(0xFF1F2228),
-                border: Border.all(color: const Color(0xFF323640)),
-              ),
-              child: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
-            ),
-          ),
-        ],
-      ),
-    );
-
 Future<String?> vAskEmoji(BuildContext context) async {
-  final picked = await showModalBottomSheet<String>(
+  const emojis = ['❤️', '🔥', '😂', '👍', '🎮', '😮', '😢', '👏', '💀', '🥶'];
+  return showModalBottomSheet<String>(
     context: context,
-    backgroundColor: const Color(0xFF14171B),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-    ),
-    builder: (sheet) => SafeArea(
+    backgroundColor: const Color(0xFF14171F),
+    builder: (_) => SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        padding: const EdgeInsets.all(16),
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 12,
           children: [
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: const Color(0xFF3A3A3A),
-                borderRadius: BorderRadius.circular(2),
+            for (final e in emojis)
+              GestureDetector(
+                onTap: () => Navigator.pop(context, e),
+                child: Text(e, style: const TextStyle(fontSize: 28)),
               ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Pick an emoji',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 15.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Flexible(
-              child: GridView.builder(
-                shrinkWrap: true,
-                itemCount: vAllEmojis.length,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 8,
-                  mainAxisSpacing: 6,
-                  crossAxisSpacing: 6,
-                ),
-                itemBuilder: (_, i) => GestureDetector(
-                  onTap: () => Navigator.of(sheet).pop(vAllEmojis[i]),
-                  child: Center(
-                    child: Text(
-                      vAllEmojis[i],
-                      style: const TextStyle(fontSize: 24),
-                    ),
-                  ),
-                ),
-              ),
-            ),
           ],
         ),
       ),
     ),
   );
+}
 
-  if (picked == null || picked.isEmpty) return null;
-  final e = picked.characters.first;
-  final old = await vPrefList('fav_emojis');
-  await vSaveList('fav_emojis', [e, ...old.where((x) => x != e)].take(4));
-  return e;
+Future<void> vShowAttachMenu(
+  BuildContext context,
+  void Function(String what) onPick, {
+  bool tally = false,
+}) async {
+  const items = ['Photos', 'Camera', 'Video', 'Files', 'Voice note'];
+  await showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: const Color(0xFF14171F),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+    ),
+    builder: (sheet) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(height: 10),
+          for (final it in items)
+            ListTile(
+              leading: const Icon(Icons.attach_file_rounded, color: Colors.white),
+              title: Text(it, style: const TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.pop(sheet);
+                onPick(it);
+              },
+            ),
+          const SizedBox(height: 6),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<List<String>> vPrefList(String key) async {
+  final prefs = await SharedPreferences.getInstance();
+  return prefs.getStringList(key) ?? const [];
+}
+
+Future<void> vSaveList(String key, Set<String> values) async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setStringList(key, values.toList());
 }

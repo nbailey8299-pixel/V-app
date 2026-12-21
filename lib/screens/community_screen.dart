@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../offline_cache.dart';
 import '../v_block.dart';
+import '../v_media_fast.dart';
 import '../widgets/v_bubble.dart';
 import '../widgets/v_skeleton.dart';
 import '../widgets/v_voice.dart';
@@ -15,6 +16,7 @@ import 'community_widgets.dart' hide VerifiedBadge;
 import 'home_widgets.dart' show VAvatar;
 import 'profile_screen.dart';
 import 'verified_badge.dart';
+import 'video_post_player.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _ownerGold = Color(0xFFE0A24A);
@@ -66,6 +68,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   @override
   void initState() {
     super.initState();
+    unawaited(VMediaCache.warm());
     _boot();
   }
 
@@ -195,6 +198,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
         });
         OfflineCache.save(_k('msgs'), list);
         _loadProfiles(list.map((e) => e['sender_id'].toString()));
+        VMediaCache.prefetch([
+          for (final m in list.take(20))
+            if ((m['attachment_url'] ?? '').toString().startsWith('http'))
+              m['attachment_url'].toString(),
+        ]);
         unawaited(_flushOutbox());
       }, onError: (_) {});
 
@@ -289,6 +297,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
         }
       });
       await OfflineCache.save(_k('profiles'), _profiles);
+      VMediaCache.prefetch([
+        for (final r in rows) (r as Map)['avatar_url']?.toString(),
+      ]);
     } catch (_) {}
   }
 
@@ -709,6 +720,91 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
+  Widget _timePill(Map<String, dynamic> m) {
+    final pending = m['_pending'] == true;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0xAA000000),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (pending) ...[
+            const Icon(Icons.schedule_rounded, color: Colors.white70, size: 10),
+            const SizedBox(width: 3),
+          ],
+          Text(
+            _hm(m['created_at'].toString()),
+            style: const TextStyle(color: Colors.white, fontSize: 9.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _mediaWidget(Map<String, dynamic> m, {bool overlayTime = false}) {
+    final url = (m['attachment_url'] ?? '').toString();
+    final type = (m['attachment_type'] ?? 'image').toString();
+    final pending = m['_pending'] == true;
+    final maxW = MediaQuery.of(context).size.width * 0.72;
+    final local = VMediaCache.localPath(url);
+
+    if (type == 'video') {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: SizedBox(
+          width: maxW,
+          child: Stack(
+            children: [
+              local != null
+                  ? VLocalVideoPreview(path: local, pending: pending)
+                  : VideoPostPlayer(url: url),
+              if (overlayTime)
+                Positioned(right: 8, bottom: 8, child: _timePill(m)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return GestureDetector(
+      onTap: () {
+        if (url.isEmpty) return;
+        Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => Scaffold(
+            backgroundColor: Colors.black,
+            appBar: AppBar(backgroundColor: Colors.black),
+            body: Center(
+              child: InteractiveViewer(
+                child: local != null
+                    ? Image.file(File(local), fit: BoxFit.contain)
+                    : Image.network(url, fit: BoxFit.contain),
+              ),
+            ),
+          ),
+        ));
+      },
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: Stack(
+          children: [
+            VMediaImage(
+              url,
+              width: maxW,
+              height: maxW * 1.05,
+              fit: BoxFit.cover,
+              backgroundColor: const Color(0xFF141722),
+            ),
+            if (overlayTime)
+              Positioned(right: 8, bottom: 8, child: _timePill(m)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _bubble(Map<String, dynamic> m) {
     final sid = m['sender_id'].toString();
     final mine = sid == _me;
@@ -717,6 +813,22 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final maxW = MediaQuery.of(context).size.width * 0.76;
     final pending = m['_pending'] == true;
     final mid = m['id'].toString();
+
+    final rawBody = (m['body'] ?? '').toString().trim();
+    final hasImage =
+        (m['attachment_url'] ?? '').toString().isNotEmpty &&
+        (m['attachment_type'] ?? '') == 'image';
+    final hasVideo =
+        (m['attachment_url'] ?? '').toString().isNotEmpty &&
+        (m['attachment_type'] ?? '') == 'video';
+    final hasMedia = hasImage || hasVideo;
+    final hasVoice = (m['audio_url'] ?? '').toString().isNotEmpty;
+
+    final mediaOnly = hasMedia &&
+        (rawBody.isEmpty ||
+            rawBody == '📷 Photo' ||
+            rawBody == '🎥 Video' ||
+            rawBody == '🖼️ Image');
 
     final reacts = _reactions
         .where((r) => r['message_id'].toString() == mid)
@@ -728,8 +840,101 @@ class _CommunityScreenState extends State<CommunityScreen> {
       counts[e] = (counts[e] ?? 0) + 1;
       if (r['user_id'].toString() == _me) myR.add(e);
     }
-    final hasBadge = counts.isNotEmpty;
+    final hasBadge = counts.isNotEmpty && !pending;
 
+    Widget? avatarWidget;
+    if (!mine) {
+      avatarWidget = GestureDetector(
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => ProfileScreen(userId: sid),
+        )),
+        child: VAvatar(url: p?['avatar_url']?.toString(), size: 30),
+      );
+    }
+
+    Widget senderLine() => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                _nameOf(sid),
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: kCommAccent,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (badge != null) ...[
+              const SizedBox(width: 4),
+              badge,
+            ],
+            _roleBadge(sid),
+          ],
+        );
+
+    Widget timestampRow() => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (pending) ...[
+              const Icon(Icons.schedule_rounded, color: _grey, size: 10),
+              const SizedBox(width: 3),
+            ],
+            Text(_hm(m['created_at'].toString()),
+                style: const TextStyle(color: _grey, fontSize: 9.5)),
+          ],
+        );
+
+    // Bezel-less image/video
+    if (mediaOnly) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
+        child: Row(
+          mainAxisAlignment:
+              mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (!mine) ...[
+              avatarWidget!,
+              const SizedBox(width: 8),
+            ],
+            VHold(
+              onHold: () => _actions(m),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!mine)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4, left: 2),
+                          child: senderLine(),
+                        ),
+                      _mediaWidget(m, overlayTime: true),
+                    ],
+                  ),
+                  if (hasBadge)
+                    Positioned(
+                      right: 6,
+                      bottom: -9,
+                      child: VWhatsAppReactionBadge(
+                        counts: counts,
+                        mine: myR,
+                        onTap: (e) => _toggleReact(mid, e),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Normal / voice bubble
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       child: Row(
@@ -737,12 +942,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           if (!mine) ...[
-            GestureDetector(
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => ProfileScreen(userId: sid),
-              )),
-              child: VAvatar(url: p?['avatar_url']?.toString(), size: 30),
-            ),
+            avatarWidget!,
             const SizedBox(width: 8),
           ],
           VHold(
@@ -754,7 +954,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 clipBehavior: Clip.none,
                 children: [
                   Container(
-                    padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
                     decoration: vBubbleDecoration(mine),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -763,68 +963,31 @@ class _CommunityScreenState extends State<CommunityScreen> {
                         if (!mine)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 3),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    _nameOf(sid),
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: kCommAccent,
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                if (badge != null) ...[
-                                  const SizedBox(width: 4),
-                                  badge,
-                                ],
-                                _roleBadge(sid),
-                              ],
-                            ),
+                            child: senderLine(),
                           ),
-                        if ((m['attachment_url'] ?? '').toString().isNotEmpty &&
-                            (m['attachment_type'] ?? '') == 'image')
+                        if (hasMedia && !mediaOnly)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 6),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: _LocalOrNetworkImage(
-                                url: m['attachment_url'].toString(),
-                                width: 220,
-                              ),
-                            ),
+                            child: _mediaWidget(m),
                           ),
-                        if ((m['audio_url'] ?? '').toString().isNotEmpty)
+                        if (hasVoice)
                           VVoicePlayer(
-                              url: m['audio_url'].toString(),
-                              ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
-                        else
+                            url: m['audio_url'].toString(),
+                            ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
+                            bare: true,
+                          )
+                        else if (rawBody.isNotEmpty)
                           Text(
-                            (m['body'] ?? '').toString(),
+                            rawBody,
                             style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 14.5,
                                 height: 1.3),
                           ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: 3),
                         Align(
                           alignment: Alignment.centerRight,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (pending) ...[
-                                const Icon(Icons.schedule_rounded,
-                                    color: _grey, size: 10),
-                                const SizedBox(width: 3),
-                              ],
-                              Text(_hm(m['created_at'].toString()),
-                                  style: const TextStyle(
-                                      color: _grey, fontSize: 9.5)),
-                            ],
-                          ),
+                          child: timestampRow(),
                         ),
                       ],
                     ),
@@ -854,6 +1017,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
     return SafeArea(
       top: false,
       child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
         decoration: const BoxDecoration(
           color: Color(0xFF0B0D10),
           border: Border(top: BorderSide(color: Color(0xFF1C2127))),
@@ -867,73 +1031,93 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 onSend: _sendVoice,
               )
             else
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 10, 12, 10),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    IconButton(
-                      onPressed: () => vShowAttachMenu(
-                        context,
-                        (what) => _toast('$what is coming soon.'),
-                      ),
-                      icon: const Icon(Icons.add,
-                          color: Colors.white, size: 27),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  GestureDetector(
+                    onTap: () => vShowAttachMenu(
+                      context,
+                      (what) => _toast('$what is coming soon.'),
                     ),
-                    Expanded(
-                      child: TextField(
-                        controller: _ctrl,
-                        focusNode: _focus,
-                        onChanged: (_) => setState(() {}),
-                        minLines: 1,
-                        maxLines: 4,
-                        style: const TextStyle(
-                            color: Colors.white, fontSize: 15.5),
-                        decoration: InputDecoration(
-                          filled: true,
-                          fillColor: const Color(0xFF16191E),
-                          hintText: _announce
-                              ? 'Announce to everyone...'
-                              : 'Message the community',
-                          hintStyle: const TextStyle(color: _grey),
-                          suffixIcon: _ctrl.text.trim().isNotEmpty
-                              ? null
-                              : IconButton(
-                                  onPressed: () =>
-                                      setState(() => _recording = true),
-                                  icon: const Icon(Icons.mic_none_rounded,
-                                      color: Colors.white70, size: 22),
-                                ),
-                          contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 11),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            borderSide: BorderSide.none,
+                    child: Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF151823),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: const Color(0xFF262B3D)),
+                      ),
+                      child:
+                          const Icon(Icons.add, color: Colors.white, size: 24),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF12141D),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: const Color(0xFF222738)),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _ctrl,
+                              focusNode: _focus,
+                              onChanged: (_) => setState(() {}),
+                              minLines: 1,
+                              maxLines: 4,
+                              cursorColor: Colors.white,
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 15.5),
+                              decoration: InputDecoration(
+                                hintText: _announce
+                                    ? 'Announce to everyone...'
+                                    : 'Message the community',
+                                hintStyle: const TextStyle(color: _grey),
+                                contentPadding: const EdgeInsets.fromLTRB(
+                                    16, 11, 8, 11),
+                                border: InputBorder.none,
+                              ),
+                            ),
                           ),
-                        ),
+                          IconButton(
+                            onPressed: () {
+                              FocusScope.of(context).unfocus();
+                              setState(() => _recording = true);
+                            },
+                            icon: const Icon(Icons.mic_none_rounded,
+                                color: Colors.white70, size: 22),
+                          ),
+                          IconButton(
+                            tooltip: 'Announcement',
+                            onPressed: () =>
+                                setState(() => _announce = !_announce),
+                            icon: Icon(Icons.campaign,
+                                color: _announce ? kCommAccent : Colors.white70,
+                                size: 21),
+                          ),
+                        ],
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Announcement',
-                      onPressed: () => setState(() => _announce = !_announce),
-                      icon: Icon(Icons.campaign,
-                          color: _announce ? kCommAccent : _grey),
-                    ),
-                    GestureDetector(
-                      onTap: _send,
-                      child: Container(
-                        width: 42,
-                        height: 42,
-                        decoration: const BoxDecoration(
-                          color: kCommAccent,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.arrow_upward,
-                            color: Colors.black, size: 21),
+                  ),
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    onTap: _send,
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: const BoxDecoration(
+                        color: kCommAccent,
+                        shape: BoxShape.circle,
                       ),
+                      child: const Icon(Icons.arrow_upward_rounded,
+                          color: Colors.black, size: 21),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
           ],
         ),
@@ -1061,32 +1245,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
               ),
               _composer(),
             ]),
-    );
-  }
-}
-
-class _LocalOrNetworkImage extends StatelessWidget {
-  const _LocalOrNetworkImage({required this.url, this.width});
-  final String url;
-  final double? width;
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<String?>(
-      future: OfflineCache.localPathForMedia(url),
-      builder: (context, snap) {
-        final local = snap.data;
-        if (local != null && local.isNotEmpty && File(local).existsSync()) {
-          return Image.file(
-            File(local),
-            width: width,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) =>
-                Image.network(url, width: width, fit: BoxFit.cover),
-          );
-        }
-        return Image.network(url, width: width, fit: BoxFit.cover);
-      },
     );
   }
 }

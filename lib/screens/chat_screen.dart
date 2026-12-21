@@ -89,11 +89,15 @@ class _ChatScreenState extends State<ChatScreen> {
   final _scroll = ScrollController();
   StreamSubscription<List<Map<String, dynamic>>>? _sub;
   StreamSubscription<int>? _cacheSub;
+  StreamSubscription<dynamic>? _reactSub;
 
   List<Map<String, dynamic>> _msgs = [];
   List<Map<String, dynamic>> _pendingLocal = [];
   List<Map<String, dynamic>> _pendingMedia = [];
+  List<Map<String, dynamic>> _reactions = [];
   Map<String, dynamic>? _otherProfile;
+  Map<String, dynamic>? _replyTo;
+
   bool _loading = true;
   bool _sending = false;
   bool _loadingOlder = false;
@@ -129,13 +133,17 @@ class _ChatScreenState extends State<ChatScreen> {
     _initTypingChannel();
     _load(initial: true);
     _flushPending();
+
     _reactSub = _sb
         .from('message_reactions')
         .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
         .eq('conversation_id', widget.conversationId)
         .listen((rows) {
-      if (mounted) setState(() => _reactions = rows);
+      if (mounted) {
+        setState(() => _reactions = List<Map<String, dynamic>>.from(rows));
+      }
     }, onError: (_) {});
+
     _listen();
 
     _tick = Timer.periodic(const Duration(seconds: 5), (_) {
@@ -455,10 +463,6 @@ class _ChatScreenState extends State<ChatScreen> {
       DateTime.now().difference(DateTime.parse(m['created_at'].toString())) <
           const Duration(minutes: 10);
 
-  StreamSubscription<dynamic>? _reactSub;
-  List<Map<String, dynamic>> _reactions = [];
-  Map<String, dynamic>? _replyTo;
-
   Future<void> _toggleReact(String mid, String emoji) async {
     final existing = _reactions
         .where((r) =>
@@ -662,8 +666,10 @@ class _ChatScreenState extends State<ChatScreen> {
       String localPath;
       final ext = VMediaCache.extFromName(f.name);
       if (f.path.isNotEmpty && File(f.path).existsSync()) {
-        localPath = await VMediaCache.saveFile(File(f.path),
-            ext: ext.isEmpty ? 'bin' : ext);
+        localPath = await VMediaCache.saveFile(
+          File(f.path),
+          ext: ext.isEmpty ? 'bin' : ext,
+        );
       } else {
         final bytes = await f.readAsBytes();
         localPath =
@@ -788,21 +794,6 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Widget _menuTile({
-    required String title,
-    required IconData icon,
-    required VoidCallback onTap,
-    Color color = Colors.white,
-  }) {
-    return ListTile(
-      dense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-      leading: Icon(icon, color: color, size: 21),
-      title: Text(title, style: TextStyle(color: color, fontSize: 15)),
-      onTap: onTap,
-    );
-  }
-
   Future<void> _showPlusMenu() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -810,33 +801,40 @@ class _ChatScreenState extends State<ChatScreen> {
       builder: (sheet) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(height: 8),
-          _menuTile(
-            title: 'Photos',
-            icon: Icons.photo_outlined,
+          ListTile(
+            leading: const Icon(Icons.photo_outlined, color: Colors.white, size: 21),
+            title: const Text('Photos',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
             onTap: () {
               Navigator.pop(sheet);
               _pickPhoto(false);
             },
           ),
-          _menuTile(
-            title: 'Camera',
-            icon: Icons.camera_alt_outlined,
+          ListTile(
+            leading: const Icon(Icons.camera_alt_outlined,
+                color: Colors.white, size: 21),
+            title: const Text('Camera',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
             onTap: () {
               Navigator.pop(sheet);
               _pickPhoto(true);
             },
           ),
-          _menuTile(
-            title: 'Video',
-            icon: Icons.videocam_outlined,
+          ListTile(
+            leading: const Icon(Icons.videocam_outlined,
+                color: Colors.white, size: 21),
+            title: const Text('Video',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
             onTap: () {
               Navigator.pop(sheet);
               _pickVideo(false);
             },
           ),
-          _menuTile(
-            title: 'Files',
-            icon: Icons.attach_file_rounded,
+          ListTile(
+            leading: const Icon(Icons.attach_file_rounded,
+                color: Colors.white, size: 21),
+            title: const Text('Files',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
             onTap: () {
               Navigator.pop(sheet);
               _pickFile();
@@ -848,15 +846,52 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  Future<void> _showStickerSheet() async {
+    const stickers = [
+      '😂', '🔥', '❤️', '🎮', '💀', '😎', '👀', '💯', '🫡', '🥶', '😭', '👑',
+    ];
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF14171F),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+          child: Wrap(
+            spacing: 14,
+            runSpacing: 14,
+            children: [
+              for (final s in stickers)
+                GestureDetector(
+                  onTap: () {
+                    Navigator.pop(sheet);
+                    _input.text = '${_input.text}$s';
+                    _input.selection =
+                        TextSelection.collapsed(offset: _input.text.length);
+                    setState(() {});
+                  },
+                  child: Text(s, style: const TextStyle(fontSize: 28)),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _showChatMenu() async {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: _dark,
       builder: (sheet) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _menuTile(
-            title: 'Mute notifications',
-            icon: Icons.notifications_off_outlined,
+          ListTile(
+            leading: const Icon(Icons.notifications_off_outlined,
+                color: Colors.white, size: 21),
+            title: const Text('Mute notifications',
+                style: TextStyle(color: Colors.white)),
             onTap: () async {
               Navigator.pop(sheet);
               try {
@@ -868,9 +903,13 @@ class _ChatScreenState extends State<ChatScreen> {
               } catch (_) {}
             },
           ),
-          _menuTile(
-            title: _blocked ? 'Unblock user' : 'Block user',
-            icon: _blocked ? Icons.lock_open_rounded : Icons.block_outlined,
+          ListTile(
+            leading: Icon(
+                _blocked ? Icons.lock_open_rounded : Icons.block_outlined,
+                color: Colors.white,
+                size: 21),
+            title: Text(_blocked ? 'Unblock user' : 'Block user',
+                style: const TextStyle(color: Colors.white)),
             onTap: () async {
               Navigator.pop(sheet);
               await vToggleBlock(context, widget.otherId, onChanged: () {
@@ -878,10 +917,11 @@ class _ChatScreenState extends State<ChatScreen> {
               });
             },
           ),
-          _menuTile(
-            title: 'Delete chat',
-            icon: Icons.delete_outline,
-            color: const Color(0xFFFF5A67),
+          ListTile(
+            leading: const Icon(Icons.delete_outline,
+                color: Color(0xFFFF5A67), size: 21),
+            title: const Text('Delete chat',
+                style: TextStyle(color: Color(0xFFFF5A67))),
             onTap: () async {
               Navigator.pop(sheet);
               try {
@@ -900,11 +940,12 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget _header() {
     final badge = verifiedBadgeFor(_otherProfile, size: 15);
     final avatar = _otherProfile?['avatar_url']?.toString() ?? widget.avatarUrl;
+    final online = _receipt?['is_online'] == true;
 
     return SafeArea(
       bottom: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(4, 4, 8, 8),
+        padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
         child: Row(children: [
           IconButton(
             onPressed: () => Navigator.of(context).maybePop(),
@@ -917,7 +958,26 @@ class _ChatScreenState extends State<ChatScreen> {
                 builder: (_) => ProfileScreen(userId: widget.otherId),
               )),
               child: Row(children: [
-                ChatAvatar(url: avatar, size: 40),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    ChatAvatar(url: avatar, size: 40),
+                    if (online)
+                      Positioned(
+                        right: -1,
+                        bottom: -1,
+                        child: Container(
+                          width: 11,
+                          height: 11,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF3DDC84),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.black, width: 1.6),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -931,25 +991,32 @@ class _ChatScreenState extends State<ChatScreen> {
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 color: Colors.white,
-                                fontSize: 17,
-                                fontWeight: FontWeight.w600,
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
                           if (badge != null) ...[
-                            const SizedBox(width: 6),
+                            const SizedBox(width: 5),
                             badge,
                           ],
                         ],
                       ),
-                      if (_otherTyping)
-                        const Text(
-                          'typing...',
-                          style: TextStyle(
-                              color: Color(0xFF3DDC84),
-                              fontSize: 11.5,
-                              fontStyle: FontStyle.italic),
+                      Text(
+                        _otherTyping
+                            ? 'typing...'
+                            : (online
+                                ? 'Active now • In game 🎮'
+                                : 'Tap for profile'),
+                        style: TextStyle(
+                          color: _otherTyping
+                              ? const Color(0xFF3DDC84)
+                              : _grey,
+                          fontSize: 11.5,
+                          fontStyle:
+                              _otherTyping ? FontStyle.italic : FontStyle.normal,
                         ),
+                      ),
                     ],
                   ),
                 ),
@@ -957,91 +1024,161 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
           IconButton(
+            onPressed: () => _toast('Voice calls are coming soon'),
+            icon: const Icon(Icons.phone_outlined, color: Colors.white, size: 21),
+          ),
+          IconButton(
+            onPressed: () => _toast('Video calls are coming soon'),
+            icon: const Icon(Icons.videocam_outlined,
+                color: Colors.white, size: 22),
+          ),
+          IconButton(
             onPressed: _showChatMenu,
-            icon: const Icon(Icons.more_vert, color: Colors.white, size: 22),
+            icon: const Icon(Icons.more_vert, color: Colors.white, size: 21),
           ),
         ]),
       ),
     );
   }
 
-  Widget _attachmentView(Map<String, dynamic> m) {
+  Widget _timestampRow(Map<String, dynamic> m, {bool light = false}) {
+    final mine = m['sender_id'] == _me;
+    final pending = m['_pending'] == true;
+    final edited = m['edited_at'] != null;
+    final createdDt =
+        DateTime.tryParse(m['created_at'].toString())?.toLocal() ??
+            DateTime.now();
+    final time = TimeOfDay.fromDateTime(createdDt).format(context);
+    final created = createdDt.toUtc();
+    final read = DateTime.tryParse('${_receipt?['last_read_at']}')?.toUtc();
+    final inChat = DateTime.tryParse('${_receipt?['in_chat_at']}')?.toUtc();
+    final online = _receipt?['is_online'] == true;
+    final viewed = read != null && !read.isBefore(created);
+    final nowInChat = inChat != null &&
+        DateTime.now().toUtc().difference(inChat).inSeconds < 35;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (pending) ...[
+          const Icon(Icons.schedule, size: 10.5, color: _grey),
+          const SizedBox(width: 3),
+          const Text('Sending...',
+              style: TextStyle(color: _grey, fontSize: 9.5)),
+        ] else ...[
+          Text(
+            edited ? 'Edited · $time' : time,
+            style: TextStyle(
+              color: light ? Colors.white70 : _grey,
+              fontSize: 10,
+            ),
+          ),
+          if (mine) ...[
+            const SizedBox(width: 5),
+            VReceipt(online: online, viewed: viewed, inChat: nowInChat),
+          ],
+        ],
+      ],
+    );
+  }
+
+  Widget _bezellessMedia(Map<String, dynamic> m) {
     final url = (m['attachment_url'] ?? '').toString();
     final type = (m['attachment_type'] ?? '').toString();
     final name = (m['attachment_name'] ?? 'File').toString();
     final pending = m['_pending'] == true;
     if (url.isEmpty) return const SizedBox.shrink();
     final local = VMediaCache.localPath(url);
+    final maxW = MediaQuery.of(context).size.width * 0.72;
 
     if (type == 'image') {
-      final img = local != null
-          ? Image.file(
-              File(local),
-              width: 220,
-              height: 220,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Container(
-                width: 220,
-                height: 220,
-                color: const Color(0xFF1A1A1A),
-                child: const Icon(Icons.broken_image, color: _grey),
-              ),
-            )
-          : VMediaImage(
-              url,
-              width: 220,
-              height: 220,
-              fit: BoxFit.cover,
-              backgroundColor: const Color(0xFF1A1A1A),
-              errorIcon: Icons.broken_image,
-            );
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: GestureDetector(
-            onTap: () {
-              Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => Scaffold(
-                  backgroundColor: Colors.black,
-                  appBar: AppBar(backgroundColor: Colors.black),
-                  body: Center(
-                    child: InteractiveViewer(
-                      child: local != null
-                          ? Image.file(File(local), fit: BoxFit.contain)
-                          : Image.network(url, fit: BoxFit.contain),
-                    ),
-                  ),
+      return GestureDetector(
+        onTap: () {
+          Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => Scaffold(
+              backgroundColor: Colors.black,
+              appBar: AppBar(backgroundColor: Colors.black),
+              body: Center(
+                child: InteractiveViewer(
+                  child: local != null
+                      ? Image.file(File(local), fit: BoxFit.contain)
+                      : Image.network(url, fit: BoxFit.contain),
                 ),
-              ));
-            },
-            child: img,
+              ),
+            ),
+          ));
+        },
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: Stack(
+            children: [
+              local != null
+                  ? Image.file(
+                      File(local),
+                      width: maxW,
+                      height: maxW * 1.05,
+                      fit: BoxFit.cover,
+                    )
+                  : VMediaImage(
+                      url,
+                      width: maxW,
+                      height: maxW * 1.05,
+                      fit: BoxFit.cover,
+                      backgroundColor: const Color(0xFF141722),
+                    ),
+              Positioned(
+                right: 8,
+                bottom: 8,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xAA000000),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: _timestampRow(m, light: true),
+                ),
+              ),
+            ],
           ),
         ),
       );
     }
 
     if (type == 'video') {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: SizedBox(
-            width: 220,
-            child: local != null
-                ? VLocalVideoPreview(path: local, pending: pending)
-                : VideoPostPlayer(url: url),
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: SizedBox(
+          width: maxW,
+          child: Stack(
+            children: [
+              local != null
+                  ? VLocalVideoPreview(path: local, pending: pending)
+                  : VideoPostPlayer(url: url),
+              Positioned(
+                right: 8,
+                bottom: 8,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xAA000000),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: _timestampRow(m, light: true),
+                ),
+              ),
+            ],
           ),
         ),
       );
     }
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E2026),
-        borderRadius: BorderRadius.circular(10),
+        color: const Color(0xFF1B1E2B),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1050,17 +1187,11 @@ class _ChatScreenState extends State<ChatScreen> {
               color: Colors.white70, size: 18),
           const SizedBox(width: 8),
           Flexible(
-            child: Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
-            ),
+            child: Text(name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 13)),
           ),
-          if (pending) ...[
-            const SizedBox(width: 8),
-            const Icon(Icons.schedule, size: 12, color: Colors.white70),
-          ],
         ],
       ),
     );
@@ -1069,13 +1200,12 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget _bubbleFor(Map<String, dynamic> m) {
     final mine = m['sender_id'] == _me;
     final deleted = m['deleted_at'] != null;
-    final edited = m['edited_at'] != null;
     final pending = m['_pending'] == true;
-
-    final createdDt =
-        DateTime.tryParse(m['created_at'].toString())?.toLocal() ??
-            DateTime.now();
-    final time = TimeOfDay.fromDateTime(createdDt).format(context);
+    final type = (m['attachment_type'] ?? '').toString();
+    final hasMedia = !deleted &&
+        (type == 'image' || type == 'video') &&
+        (m['attachment_url'] ?? '').toString().isNotEmpty;
+    final hasVoice = !deleted && (m['audio_url'] ?? '').toString().isNotEmpty;
 
     final maxW = MediaQuery.of(context).size.width * 0.78;
     final quoted = _msgs.where((x) => x['id'] == m['reply_to']);
@@ -1089,123 +1219,176 @@ class _ChatScreenState extends State<ChatScreen> {
       counts[e] = (counts[e] ?? 0) + 1;
       if (r['user_id'].toString() == _me) myR.add(e);
     }
-
+    final hasBadge = counts.isNotEmpty && !pending;
     final rawBody = (m['body'] ?? '').toString();
     final wholeLink = !deleted ? VLink.parse(vClean(rawBody)) : null;
 
-    final created = DateTime.tryParse(m['created_at'].toString())?.toUtc();
-    final read = DateTime.tryParse('${_receipt?['last_read_at']}')?.toUtc();
-    final inChat = DateTime.tryParse('${_receipt?['in_chat_at']}')?.toUtc();
-    final online = _receipt?['is_online'] == true;
-    final viewed = read != null && created != null && !read.isBefore(created);
-    final nowInChat = inChat != null &&
-        DateTime.now().toUtc().difference(inChat).inSeconds < 35;
+    final showCaption = rawBody.trim().isNotEmpty &&
+        rawBody.trim() != '📷 Photo' &&
+        rawBody.trim() != '🖥️ Image' &&
+        rawBody.trim() != '🖼️ Image' &&
+        rawBody.trim() != '🎥 Video';
 
-    final hasBadge = counts.isNotEmpty && !pending;
-
-    return Align(
-      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: VHold(
-        onHold: () => _options(m),
-        onSwipe: (deleted || pending) ? null : () => setState(() => _replyTo = m),
-        child: Container(
-          margin: EdgeInsets.only(bottom: hasBadge ? 12 : 6),
-          constraints: BoxConstraints(maxWidth: maxW),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Container(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                decoration: deleted
-                    ? BoxDecoration(
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0xFF2A2A2A)))
-                    : vBubbleDecoration(mine),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (!deleted && quoted.isNotEmpty)
-                      vQuoteBox(
-                        name: quoted.first['sender_id'].toString() == _me
-                            ? 'You'
-                            : widget.name,
-                        text: (quoted.first['body'] ?? '').toString(),
-                      ),
-                    if (!deleted && (m['attachment_url'] ?? '').toString().isNotEmpty)
-                      _attachmentView(m),
-                    if (!deleted &&
-                        (m['audio_url'] ?? '').toString().isNotEmpty)
-                      VVoicePlayer(
-                          url: m['audio_url'].toString(),
-                          ms: (m['audio_ms'] as num?)?.toInt() ?? 0)
-                    else if (!deleted &&
-                        sharedPostId((m['body'] ?? '').toString()) != null)
-                      SharedPost(
-                          postId: sharedPostId((m['body'] ?? '').toString())!,
-                          color: Colors.white)
-                    else if (wholeLink != null)
-                      VLinkCard(link: wholeLink)
-                    else
-                      Text(
-                        deleted ? 'This message was deleted' : rawBody,
-                        style: TextStyle(
-                          color: deleted ? _grey : Colors.white,
-                          fontSize: 15,
-                          height: 1.3,
-                          fontStyle:
-                              deleted ? FontStyle.italic : FontStyle.normal,
-                        ),
-                      ),
-                    const SizedBox(height: 2),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (pending) ...[
-                            const Icon(Icons.schedule, size: 11, color: _grey),
-                            const SizedBox(width: 4),
-                            const Text(
-                              'Sending...',
-                              style: TextStyle(color: _grey, fontSize: 9.5),
-                            ),
-                          ] else ...[
-                            Text(
-                              edited && !deleted ? 'Edited · $time' : time,
-                              style: TextStyle(
-                                color: mine && !deleted
-                                    ? Colors.white70
-                                    : _grey,
-                                fontSize: 9.5,
-                              ),
-                            ),
-                            if (mine && !deleted) ...[
-                              const SizedBox(width: 4),
-                              VReceipt(
-                                online: online,
-                                viewed: viewed,
-                                inChat: nowInChat,
-                              ),
-                            ],
-                          ],
-                        ],
-                      ),
+    // Bezelless photo / video without caption text
+    if (hasMedia && !showCaption && quoted.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Align(
+          alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+          child: VHold(
+            onHold: () => _options(m),
+            onSwipe: pending ? null : () => setState(() => _replyTo = m),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                _bezellessMedia(m),
+                if (hasBadge)
+                  Positioned(
+                    right: 8,
+                    bottom: -10,
+                    child: VWhatsAppReactionBadge(
+                      counts: counts,
+                      mine: myR,
+                      onTap: (e) => _toggleReact(m['id'].toString(), e),
                     ),
-                  ],
-                ),
-              ),
-              if (hasBadge)
-                Positioned(
-                  right: 6,
-                  bottom: -9,
-                  child: VWhatsAppReactionBadge(
-                    counts: counts,
-                    mine: myR,
-                    onTap: (e) => _toggleReact(m['id'].toString(), e),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Voice message pill (thin waveform + circle receipt, no double ticks)
+    if (hasVoice && !showCaption && quoted.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Align(
+          alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+          child: VHold(
+            onHold: () => _options(m),
+            onSwipe: pending ? null : () => setState(() => _replyTo = m),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1B1E2B),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: const Color(0xFF262A3B)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      VVoicePlayer(
+                        url: m['audio_url'].toString(),
+                        ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
+                        bare: true,
+                      ),
+                      const SizedBox(width: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: _timestampRow(m, light: true),
+                      ),
+                    ],
                   ),
                 ),
-            ],
+                if (hasBadge)
+                  Positioned(
+                    right: 6,
+                    bottom: -10,
+                    child: VWhatsAppReactionBadge(
+                      counts: counts,
+                      mine: myR,
+                      onTap: (e) => _toggleReact(m['id'].toString(), e),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Align(
+        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+        child: VHold(
+          onHold: () => _options(m),
+          onSwipe: (deleted || pending)
+              ? null
+              : () => setState(() => _replyTo = m),
+          child: Container(
+            constraints: BoxConstraints(maxWidth: maxW),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
+                  decoration: deleted
+                      ? BoxDecoration(
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFF2A2A2A)))
+                      : vBubbleDecoration(mine),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!deleted && quoted.isNotEmpty)
+                        vQuoteBox(
+                          name: quoted.first['sender_id'].toString() == _me
+                              ? 'You'
+                              : widget.name,
+                          text: (quoted.first['body'] ?? '').toString(),
+                        ),
+                      if (hasVoice)
+                        VVoicePlayer(
+                          url: m['audio_url'].toString(),
+                          ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
+                          bare: true,
+                        )
+                      else if (hasMedia)
+                        _bezellessMedia(m)
+                      else if (!deleted && sharedPostId(rawBody) != null)
+                        SharedPost(
+                            postId: sharedPostId(rawBody)!,
+                            color: Colors.white)
+                      else if (wholeLink != null)
+                        VLinkCard(link: wholeLink)
+                      else
+                        Text(
+                          deleted ? 'This message was deleted' : rawBody,
+                          style: TextStyle(
+                            color: deleted ? _grey : Colors.white,
+                            fontSize: 15,
+                            height: 1.3,
+                            fontStyle:
+                                deleted ? FontStyle.italic : FontStyle.normal,
+                          ),
+                        ),
+                      const SizedBox(height: 3),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: _timestampRow(m, light: mine && !deleted),
+                      ),
+                    ],
+                  ),
+                ),
+                if (hasBadge)
+                  Positioned(
+                    right: 6,
+                    bottom: -10,
+                    child: VWhatsAppReactionBadge(
+                      counts: counts,
+                      mine: myR,
+                      onTap: (e) => _toggleReact(m['id'].toString(), e),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1252,88 +1435,117 @@ class _ChatScreenState extends State<ChatScreen> {
     final has = _input.text.trim().isNotEmpty;
     return SafeArea(
       top: false,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (_blocked)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, 10),
-            child: Row(
-              children: [
-                Icon(Icons.block, color: _grey, size: 18),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'You blocked this user. Unblock from menu to message.',
-                    style: TextStyle(color: _grey, fontSize: 13),
-                  ),
-                ),
-              ],
-            ),
-          )
-        else ...[
-          if (_replyTo != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 6, 0),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+        color: Colors.black,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_blocked)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(6, 4, 6, 8),
               child: Row(
                 children: [
+                  Icon(Icons.block, color: _grey, size: 18),
+                  SizedBox(width: 8),
                   Expanded(
-                    child: vQuoteBox(
-                      name: _replyTo!['sender_id'].toString() == _me
-                          ? 'You'
-                          : widget.name,
-                      text: (_replyTo!['body'] ?? '').toString(),
+                    child: Text(
+                      'You blocked this user. Unblock from menu to message.',
+                      style: TextStyle(color: _grey, fontSize: 13),
                     ),
-                  ),
-                  IconButton(
-                    onPressed: () => setState(() => _replyTo = null),
-                    icon: const Icon(Icons.close, color: _grey, size: 18),
                   ),
                 ],
               ),
-            ),
-          if (_recording)
-            VRecordBar(
-              onCancel: () => setState(() => _recording = false),
-              onSend: _sendVoice,
             )
-          else
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 6, 12, 10),
-              child: Row(
+          else ...[
+            if (_replyTo != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 4, 4, 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: vQuoteBox(
+                        name: _replyTo!['sender_id'].toString() == _me
+                            ? 'You'
+                            : widget.name,
+                        text: (_replyTo!['body'] ?? '').toString(),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => setState(() => _replyTo = null),
+                      icon: const Icon(Icons.close, color: _grey, size: 18),
+                    ),
+                  ],
+                ),
+              ),
+            if (_recording)
+              VRecordBar(
+                onCancel: () => setState(() => _recording = false),
+                onSend: _sendVoice,
+              )
+            else
+              Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  IconButton(
-                    onPressed: _showPlusMenu,
-                    icon: const Icon(Icons.add, color: Colors.white, size: 27),
+                  GestureDetector(
+                    onTap: _showPlusMenu,
+                    child: Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF151823),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: const Color(0xFF262B3D)),
+                      ),
+                      child:
+                          const Icon(Icons.add, color: Colors.white, size: 24),
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   Expanded(
-                    child: TextField(
-                      controller: _input,
-                      onChanged: _onInputChanged,
-                      minLines: 1,
-                      maxLines: 5,
-                      cursorColor: Colors.white,
-                      style: const TextStyle(color: Colors.white, fontSize: 16),
-                      decoration: InputDecoration(
-                        hintText: _offline ? 'Offline — message will queue' : 'Message',
-                        hintStyle: const TextStyle(color: _grey),
-                        suffixIcon: has
-                            ? null
-                            : IconButton(
-                                onPressed: () {
-                                  FocusScope.of(context).unfocus();
-                                  setState(() => _recording = true);
-                                },
-                                icon: const Icon(Icons.mic_none_rounded,
-                                    color: Colors.white70, size: 23),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF12141D),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: const Color(0xFF222738)),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _input,
+                              onChanged: _onInputChanged,
+                              minLines: 1,
+                              maxLines: 5,
+                              cursorColor: Colors.white,
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 15.5),
+                              decoration: InputDecoration(
+                                hintText: _offline
+                                    ? 'Offline — message will queue'
+                                    : 'Message...',
+                                hintStyle: const TextStyle(color: _grey),
+                                contentPadding: const EdgeInsets.fromLTRB(
+                                    16, 11, 8, 11),
+                                border: InputBorder.none,
                               ),
-                        filled: true,
-                        fillColor: const Color(0xFF16161A),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 11),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
-                        ),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () {
+                              FocusScope.of(context).unfocus();
+                              setState(() => _recording = true);
+                            },
+                            icon: const Icon(Icons.mic_none_rounded,
+                                color: Colors.white70, size: 22),
+                          ),
+                          IconButton(
+                            onPressed: _showStickerSheet,
+                            icon: const Icon(
+                                Icons.sentiment_satisfied_alt_rounded,
+                                color: Colors.white70,
+                                size: 21),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -1345,27 +1557,27 @@ class _ChatScreenState extends State<ChatScreen> {
                       height: 44,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: has ? Colors.white : const Color(0xFF2A2A2E),
+                        color: has ? kAccentPurple : const Color(0xFF1A1D28),
                       ),
                       child: _sending
                           ? const Padding(
                               padding: EdgeInsets.all(12),
                               child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.black),
+                                  strokeWidth: 2, color: Colors.white),
                             )
                           : Icon(
                               _editingId != null
                                   ? Icons.check
-                                  : Icons.arrow_upward,
-                              color: has ? Colors.black : Colors.white,
+                                  : Icons.arrow_upward_rounded,
+                              color: has ? Colors.white : Colors.white54,
                             ),
                     ),
                   ),
                 ],
               ),
-            ),
-        ],
-      ]),
+          ],
+        ]),
+      ),
     );
   }
 
@@ -1373,11 +1585,12 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     final pendingAll = [..._pendingMedia, ..._pendingLocal];
     final total = pendingAll.length + _msgs.length + (_loadingOlder ? 1 : 0);
+
     return Scaffold(
       backgroundColor: Colors.black,
       body: Column(children: [
         _header(),
-        Container(height: 1, color: _line),
+        Container(height: 1, color: const Color(0xFF161923)),
         if (_offline && (_msgs.isNotEmpty || pendingAll.isNotEmpty))
           Container(
             width: double.infinity,
