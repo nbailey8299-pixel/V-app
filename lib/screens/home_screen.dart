@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../offline_cache.dart';
+import '../v_media_fast.dart';
 import '../widgets/auth_kit.dart' show VMark;
 import '../widgets/v_icons.dart';
 import '../widgets/v_skeleton.dart';
@@ -521,7 +522,7 @@ class _HomeFeedState extends State<_HomeFeed>
   late Future<List<Map<String, dynamic>>> _statuses = _loadStatuses();
   late Future<Map<String, dynamic>?> _me = _loadMe();
 
-  List<Map<String, dynamic>> _posts = [];
+  List<Map<String, dynamic>> _posts = <Map<String, dynamic>>[];
   bool _initialLoading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
@@ -536,14 +537,68 @@ class _HomeFeedState extends State<_HomeFeed>
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    unawaited(VMediaCache.warm());
+    VMediaOutbox.homeFeedTick.addListener(_onFeedTick);
     _loadInitial();
   }
 
   @override
   void dispose() {
+    VMediaOutbox.homeFeedTick.removeListener(_onFeedTick);
     _shimmer.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _onFeedTick() {
+    unawaited(_syncFromCache());
+  }
+
+  Future<void> _syncFromCache() async {
+    final cached = await OfflineCache.loadList('home_posts');
+    if (!mounted || cached.isEmpty) return;
+
+    final pendingCached =
+        cached.where((p) => p['_pending'] == true).toList();
+    final freshCached =
+        cached.where((p) => p['_pending'] != true).toList();
+
+    final stillPendingIds = {
+      for (final p in pendingCached) p['id'].toString()
+    };
+
+    final kept = <Map<String, dynamic>>[];
+    for (final p in _posts) {
+      final isPending = p['_pending'] == true;
+      final id = p['id'].toString();
+      if (!isPending || stillPendingIds.contains(id)) {
+        kept.add(p);
+      }
+    }
+
+    final existingIds = {for (final p in kept) p['id'].toString()};
+
+    for (final p in pendingCached) {
+      final id = p['id'].toString();
+      if (!existingIds.contains(id)) {
+        kept.insert(0, p);
+        existingIds.add(id);
+      }
+    }
+
+    final toAdd = <Map<String, dynamic>>[];
+    for (final p in freshCached) {
+      final id = p['id'].toString();
+      if (!existingIds.contains(id)) {
+        toAdd.add(p);
+        existingIds.add(id);
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _posts = <Map<String, dynamic>>[...toAdd.reversed, ...kept];
+    });
   }
 
   void _onScroll() {
@@ -571,18 +626,38 @@ class _HomeFeedState extends State<_HomeFeed>
       });
     }
 
-    // 2. Quiet network refresh
+    // 2. Quiet network refresh while preserving any pending local uploads
     try {
       final posts = await _fetchPage(0);
-      await OfflineCache.save('home_posts', posts);
+      final cachedBefore = await OfflineCache.loadList('home_posts');
+
+      final pending = <Map<String, dynamic>>[];
+      final seen = <String>{};
+      for (final p in <Map<String, dynamic>>[...cachedBefore, ..._posts]) {
+        if (p['_pending'] == true) {
+          final id = p['id'].toString();
+          if (seen.add(id)) pending.add(p);
+        }
+      }
+
+      final pendingIds = {for (final p in pending) p['id'].toString()};
+      final merged = <Map<String, dynamic>>[
+        ...pending,
+        ...posts.where((p) => !pendingIds.contains(p['id'].toString())),
+      ];
+
+      await OfflineCache.save('home_posts', merged);
+
       if (!mounted) return;
       setState(() {
-        _posts = posts;
+        _posts = merged;
         _hasMore = posts.length >= 30;
         _initialLoading = false;
         _offline = false;
         _error = null;
       });
+
+      unawaited(VMediaOutbox.flush());
     } catch (e) {
       final saved = await OfflineCache.loadList('home_posts');
       if (!mounted) return;
@@ -607,15 +682,22 @@ class _HomeFeedState extends State<_HomeFeed>
     if (_loadingMore || !_hasMore) return;
     setState(() => _loadingMore = true);
     try {
-      final more = await _fetchPage(_posts.length);
+      final realCount = _posts.where((p) => p['_pending'] != true).length;
+      final more = await _fetchPage(realCount);
       if (!mounted) return;
+
       final existing = {for (final p in _posts) p['id'].toString()};
-      final fresh = [
+      final fresh = <Map<String, dynamic>>[
         for (final p in more)
           if (!existing.contains(p['id'].toString())) p
       ];
+
+      final merged = <Map<String, dynamic>>[..._posts, ...fresh];
+      await OfflineCache.save('home_posts', merged);
+
+      if (!mounted) return;
       setState(() {
-        _posts = [..._posts, ...fresh];
+        _posts = merged;
         _hasMore = more.length >= 30;
         _loadingMore = false;
       });

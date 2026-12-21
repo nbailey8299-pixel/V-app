@@ -10,12 +10,14 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../offline_cache.dart';
 import '../v_block.dart';
 import '../v_links.dart';
+import '../v_media_fast.dart';
 import '../widgets/v_bubble.dart';
 import '../widgets/v_skeleton.dart';
 import '../widgets/v_voice.dart';
 import 'post_engagement.dart';
 import 'profile_screen.dart';
 import 'verified_badge.dart';
+import 'video_post_player.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
@@ -40,23 +42,24 @@ class ChatAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final u = url ?? '';
+    if (u.isEmpty) {
+      return ClipOval(
+        child: Container(
+          width: size,
+          height: size,
+          color: _bubble,
+          child: Icon(Icons.person, color: _grey, size: size * 0.55),
+        ),
+      );
+    }
     return ClipOval(
-      child: SizedBox(
+      child: VMediaImage(
+        u,
         width: size,
         height: size,
-        child: u.isEmpty
-            ? ColoredBox(
-                color: _bubble,
-                child: Icon(Icons.person, color: _grey, size: size * 0.55),
-              )
-            : Image.network(
-                u,
-                fit: BoxFit.cover,
-                errorBuilder: (c, e, s) => ColoredBox(
-                  color: _bubble,
-                  child: Icon(Icons.person, color: _grey, size: size * 0.55),
-                ),
-              ),
+        fit: BoxFit.cover,
+        backgroundColor: _bubble,
+        errorIcon: Icons.person,
       ),
     );
   }
@@ -85,13 +88,14 @@ class _ChatScreenState extends State<ChatScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   StreamSubscription<List<Map<String, dynamic>>>? _sub;
+  StreamSubscription<int>? _cacheSub;
 
   List<Map<String, dynamic>> _msgs = [];
   List<Map<String, dynamic>> _pendingLocal = [];
+  List<Map<String, dynamic>> _pendingMedia = [];
   Map<String, dynamic>? _otherProfile;
   bool _loading = true;
   bool _sending = false;
-  bool _uploading = false;
   bool _loadingOlder = false;
   bool _hasMore = true;
   String? _editingId;
@@ -111,6 +115,10 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    unawaited(VMediaCache.warm());
+    _cacheSub = OfflineCache.changes.listen((_) {
+      unawaited(_loadPending());
+    });
     _setActive(true);
     _loadLocal();
     _loadPending();
@@ -209,7 +217,37 @@ class _ChatScreenState extends State<ChatScreen> {
     final mine = list
         .where((m) => m['conversation_id'].toString() == widget.conversationId)
         .toList();
-    if (mounted) setState(() => _pendingLocal = mine);
+    final actions = await OfflineCache.outbox();
+    final media = <Map<String, dynamic>>[];
+    for (final a in actions.reversed) {
+      if (a['type'] != 'chat_media') continue;
+      final p = a['payload'];
+      if (p is! Map) continue;
+      if (p['conversation_id']?.toString() != widget.conversationId) continue;
+      final localPath = a['local_media_path']?.toString() ??
+          p['local_path']?.toString() ??
+          '';
+      if (localPath.isEmpty) continue;
+      media.add({
+        'id': a['_local_id']?.toString() ?? '',
+        '_local_id': a['_local_id']?.toString() ?? '',
+        '_pending': true,
+        'sender_id': p['sender_id']?.toString() ?? _me,
+        'body': p['body']?.toString() ?? '',
+        'attachment_url': localPath,
+        'attachment_type': p['attachment_type']?.toString() ?? 'file',
+        'attachment_name': p['attachment_name']?.toString() ?? '',
+        if (p['reply_to'] != null) 'reply_to': p['reply_to'],
+        'created_at': a['_queued_at']?.toString() ??
+            DateTime.now().toUtc().toIso8601String(),
+      });
+    }
+    if (mounted) {
+      setState(() {
+        _pendingLocal = mine;
+        _pendingMedia = media;
+      });
+    }
   }
 
   Future<void> _flushPending() async {
@@ -227,12 +265,15 @@ class _ChatScreenState extends State<ChatScreen> {
           if (p['audio_url'] != null) 'audio_url': p['audio_url'],
           if (p['audio_ms'] != null) 'audio_ms': p['audio_ms'],
           if (p['attachment_url'] != null) 'attachment_url': p['attachment_url'],
-          if (p['attachment_type'] != null) 'attachment_type': p['attachment_type'],
-          if (p['attachment_name'] != null) 'attachment_name': p['attachment_name'],
+          if (p['attachment_type'] != null)
+            'attachment_type': p['attachment_type'],
+          if (p['attachment_name'] != null)
+            'attachment_name': p['attachment_name'],
         });
         await OfflineCache.removePending(p['_local_id'].toString());
       } catch (_) {}
     }
+    unawaited(VMediaOutbox.flush());
     await _loadPending();
     if (mounted) _load(initial: false);
   }
@@ -285,6 +326,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _typingChannel?.unsubscribe();
     _scroll.dispose();
     _setActive(false);
+    _cacheSub?.cancel();
     _reactSub?.cancel();
     _sub?.cancel();
     _input.dispose();
@@ -352,6 +394,7 @@ class _ChatScreenState extends State<ChatScreen> {
           _loading = false;
         });
         _markRead();
+        unawaited(_loadPending());
       }, onError: (_) {});
     } catch (_) {}
   }
@@ -395,6 +438,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   bool _canUnsend(Map<String, dynamic> m) =>
+      m['_pending'] != true &&
       m['sender_id'].toString() == _me &&
       DateTime.now().difference(DateTime.parse(m['created_at'].toString())) <
           const Duration(minutes: 10);
@@ -512,44 +556,90 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  Future<String> _uploadChatBytes(Uint8List bytes, String ext, String contentType) async {
-    final stamp = DateTime.now().millisecondsSinceEpoch;
-    final path = '$_me/${widget.conversationId}/${stamp}.$ext';
-    await _sb.storage.from('chat-media').uploadBinary(
-          path,
-          bytes,
-          fileOptions: FileOptions(contentType: contentType, upsert: true),
-        );
-    return _sb.storage.from('chat-media').getPublicUrl(path);
+  Future<void> _sendMediaOptimistic({
+    required String localPath,
+    required String attachmentType,
+    required String body,
+    required String attachmentName,
+    required String mime,
+  }) async {
+    if (_blocked) {
+      _toast('Unblock this user to send media.');
+      return;
+    }
+    final replyId = _replyTo?['id']?.toString();
+    final payload = <String, dynamic>{
+      'conversation_id': widget.conversationId,
+      'sender_id': _me,
+      'body': body,
+      'attachment_type': attachmentType,
+      'attachment_name': attachmentName,
+      'mime': mime,
+      if (replyId != null) 'reply_to': replyId,
+    };
+    if (mounted) setState(() => _replyTo = null);
+    await OfflineCache.queueAction(
+      type: 'chat_media',
+      payload: payload,
+      localMediaPath: localPath,
+    );
+    await _loadPending();
+    unawaited(VMediaOutbox.flush());
   }
 
   Future<void> _pickPhoto(bool camera) async {
     try {
-      final picker = ImagePicker();
-      final x = await picker.pickImage(
+      final x = await ImagePicker().pickImage(
         source: camera ? ImageSource.camera : ImageSource.gallery,
-        maxWidth: 1280,
-        imageQuality: 75,
+        maxWidth: 1080,
+        imageQuality: 70,
       );
       if (x == null) return;
-      setState(() => _uploading = true);
-      final bytes = await x.readAsBytes();
-      final url = await _uploadChatBytes(bytes, 'jpg', 'image/jpeg');
-      await _sb.from('messages').insert({
-        'conversation_id': widget.conversationId,
-        'sender_id': _me,
-        'body': '📷 Photo',
-        'attachment_url': url,
-        'attachment_type': 'image',
-        'attachment_name': x.name,
-        if (_replyTo != null) 'reply_to': _replyTo!['id'],
-      });
-      _replyTo = null;
-      await _load(initial: false);
+      String localPath;
+      if (x.path.isNotEmpty && File(x.path).existsSync()) {
+        localPath = await VMediaCache.saveFile(File(x.path), ext: 'jpg');
+      } else {
+        final bytes = await x.readAsBytes();
+        localPath = await VMediaCache.saveBytes(bytes, ext: 'jpg');
+      }
+      await _sendMediaOptimistic(
+        localPath: localPath,
+        attachmentType: 'image',
+        body: '📷 Photo',
+        attachmentName: x.name.isEmpty ? 'photo.jpg' : x.name,
+        mime: 'image/jpeg',
+      );
     } catch (e) {
       _toast('Could not send photo: $e');
-    } finally {
-      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  Future<void> _pickVideo(bool camera) async {
+    try {
+      final x = await ImagePicker().pickVideo(
+        source: camera ? ImageSource.camera : ImageSource.gallery,
+        maxDuration: const Duration(seconds: 90),
+      );
+      if (x == null) return;
+      final f = File(x.path);
+      if (!f.existsSync()) return;
+      if (await f.length() > 30 * 1024 * 1024) {
+        _toast('Video is over 30 MB. Pick a shorter clip.');
+        return;
+      }
+      final name = x.name.isNotEmpty ? x.name : x.path.split('/').last;
+      var ext = VMediaCache.extFromName(name);
+      if (ext == 'bin') ext = 'mp4';
+      final localPath = await VMediaCache.saveFile(f, ext: ext);
+      await _sendMediaOptimistic(
+        localPath: localPath,
+        attachmentType: 'video',
+        body: '🎥 Video',
+        attachmentName: name,
+        mime: VMediaCache.mimeFromName(localPath),
+      );
+    } catch (e) {
+      _toast('Could not send video: $e');
     }
   }
 
@@ -557,27 +647,32 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final f = await openFile();
       if (f == null) return;
-      setState(() => _uploading = true);
-      final bytes = await f.readAsBytes();
-      final ext = f.name.split('.').last.toLowerCase();
-      final url = await _uploadChatBytes(
-          bytes, ext.isEmpty ? 'bin' : ext, f.mimeType ?? 'application/octet-stream');
-      final isImg = (f.mimeType ?? '').startsWith('image/');
-      await _sb.from('messages').insert({
-        'conversation_id': widget.conversationId,
-        'sender_id': _me,
-        'body': isImg ? '🖼️ Image' : '📎 ${f.name}',
-        'attachment_url': url,
-        'attachment_type': isImg ? 'image' : 'file',
-        'attachment_name': f.name,
-        if (_replyTo != null) 'reply_to': _replyTo!['id'],
-      });
-      _replyTo = null;
-      await _load(initial: false);
+      String localPath;
+      final ext = VMediaCache.extFromName(f.name);
+      if (f.path.isNotEmpty && File(f.path).existsSync()) {
+        localPath =
+            await VMediaCache.saveFile(File(f.path), ext: ext.isEmpty ? 'bin' : ext);
+      } else {
+        final bytes = await f.readAsBytes();
+        localPath =
+            await VMediaCache.saveBytes(bytes, ext: ext.isEmpty ? 'bin' : ext);
+      }
+      final mime = (f.mimeType != null && f.mimeType!.isNotEmpty)
+          ? f.mimeType!
+          : VMediaCache.mimeFromName(f.name);
+      final isImg = mime.startsWith('image/');
+      final isVid = mime.startsWith('video/');
+      final type = isImg ? 'image' : (isVid ? 'video' : 'file');
+      final body = isImg ? '🖼️ Image' : (isVid ? '🎥 Video' : '📎 ${f.name}');
+      await _sendMediaOptimistic(
+        localPath: localPath,
+        attachmentType: type,
+        body: body,
+        attachmentName: f.name,
+        mime: mime,
+      );
     } catch (e) {
       _toast('Could not send file: $e');
-    } finally {
-      if (mounted) setState(() => _uploading = false);
     }
   }
 
@@ -593,12 +688,17 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   bool _canEdit(Map<String, dynamic> m) {
+    if (m['_pending'] == true) return false;
     if (m['sender_id'] != _me || m['deleted_at'] != null) return false;
     final t = DateTime.parse(m['created_at'].toString());
     return DateTime.now().toUtc().difference(t.toUtc()).inMinutes < 15;
   }
 
   Future<void> _options(Map<String, dynamic> m) async {
+    if (m['_pending'] == true) {
+      _toast('Still sending...');
+      return;
+    }
     final deleted = m['deleted_at'] != null;
     if (deleted) return;
 
@@ -692,11 +792,48 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _showPlusMenu() async {
-    await vShowAttachMenu(context, (what) {
-      if (what == 'Photos') _pickPhoto(false);
-      if (what == 'Camera') _pickPhoto(true);
-      if (what == 'Files') _pickFile();
-    });
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _dark,
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(height: 8),
+          _menuTile(
+            title: 'Photos',
+            icon: Icons.photo_outlined,
+            onTap: () {
+              Navigator.pop(sheet);
+              _pickPhoto(false);
+            },
+          ),
+          _menuTile(
+            title: 'Camera',
+            icon: Icons.camera_alt_outlined,
+            onTap: () {
+              Navigator.pop(sheet);
+              _pickPhoto(true);
+            },
+          ),
+          _menuTile(
+            title: 'Video',
+            icon: Icons.videocam_outlined,
+            onTap: () {
+              Navigator.pop(sheet);
+              _pickVideo(false);
+            },
+          ),
+          _menuTile(
+            title: 'Files',
+            icon: Icons.attach_file_rounded,
+            onTap: () {
+              Navigator.pop(sheet);
+              _pickFile();
+            },
+          ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
   }
 
   Future<void> _showChatMenu() async {
@@ -820,9 +957,36 @@ class _ChatScreenState extends State<ChatScreen> {
     final url = (m['attachment_url'] ?? '').toString();
     final type = (m['attachment_type'] ?? '').toString();
     final name = (m['attachment_name'] ?? 'File').toString();
+    final pending = m['_pending'] == true;
     if (url.isEmpty) return const SizedBox.shrink();
+    final local = VMediaCache.localPath(url);
 
     if (type == 'image') {
+      final img = local != null
+          ? Image.file(
+              File(local),
+              width: 220,
+              height: 220,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Container(
+                width: 220,
+                height: 220,
+                color: const Color(0xFF1A1A1A),
+                child: const Icon(Icons.broken_image, color: _grey),
+              ),
+            )
+          : Image.network(
+              url,
+              width: 220,
+              height: 220,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Container(
+                width: 200,
+                height: 140,
+                color: const Color(0xFF1A1A1A),
+                child: const Icon(Icons.broken_image, color: _grey),
+              ),
+            );
       return Padding(
         padding: const EdgeInsets.only(bottom: 6),
         child: ClipRRect(
@@ -835,24 +999,30 @@ class _ChatScreenState extends State<ChatScreen> {
                   appBar: AppBar(backgroundColor: Colors.black),
                   body: Center(
                     child: InteractiveViewer(
-                      child: Image.network(url, fit: BoxFit.contain),
+                      child: local != null
+                          ? Image.file(File(local), fit: BoxFit.contain)
+                          : Image.network(url, fit: BoxFit.contain),
                     ),
                   ),
                 ),
               ));
             },
-            child: Image.network(
-              url,
-              width: 220,
-              height: 220,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Container(
-                width: 200,
-                height: 140,
-                color: const Color(0xFF1A1A1A),
-                child: const Icon(Icons.broken_image, color: _grey),
-              ),
-            ),
+            child: img,
+          ),
+        ),
+      );
+    }
+
+    if (type == 'video') {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: SizedBox(
+            width: 220,
+            child: local != null
+                ? VLocalVideoPreview(path: local, pending: pending)
+                : VideoPostPlayer(url: url),
           ),
         ),
       );
@@ -879,6 +1049,10 @@ class _ChatScreenState extends State<ChatScreen> {
               style: const TextStyle(color: Colors.white, fontSize: 13),
             ),
           ),
+          if (pending) ...[
+            const SizedBox(width: 8),
+            const Icon(Icons.schedule, size: 12, color: Colors.white70),
+          ],
         ],
       ),
     );
@@ -888,10 +1062,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final mine = m['sender_id'] == _me;
     final deleted = m['deleted_at'] != null;
     final edited = m['edited_at'] != null;
+    final pending = m['_pending'] == true;
 
-    final time = TimeOfDay.fromDateTime(
-      DateTime.parse(m['created_at'].toString()).toLocal(),
-    ).format(context);
+    final createdDt =
+        DateTime.tryParse(m['created_at'].toString())?.toLocal() ??
+            DateTime.now();
+    final time = TimeOfDay.fromDateTime(createdDt).format(context);
 
     final maxW = MediaQuery.of(context).size.width * 0.78;
     final quoted = _msgs.where((x) => x['id'] == m['reply_to']);
@@ -917,13 +1093,13 @@ class _ChatScreenState extends State<ChatScreen> {
     final nowInChat = inChat != null &&
         DateTime.now().toUtc().difference(inChat).inSeconds < 35;
 
-    final hasBadge = counts.isNotEmpty;
+    final hasBadge = counts.isNotEmpty && !pending;
 
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: VHold(
         onHold: () => _options(m),
-        onSwipe: deleted ? null : () => setState(() => _replyTo = m),
+        onSwipe: (deleted || pending) ? null : () => setState(() => _replyTo = m),
         child: Container(
           margin: EdgeInsets.only(bottom: hasBadge ? 12 : 6),
           constraints: BoxConstraints(maxWidth: maxW),
@@ -979,20 +1155,31 @@ class _ChatScreenState extends State<ChatScreen> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            edited && !deleted ? 'Edited · $time' : time,
-                            style: TextStyle(
-                              color: mine && !deleted ? Colors.white70 : _grey,
-                              fontSize: 9.5,
-                            ),
-                          ),
-                          if (mine && !deleted) ...[
+                          if (pending) ...[
+                            const Icon(Icons.schedule, size: 11, color: _grey),
                             const SizedBox(width: 4),
-                            VReceipt(
-                              online: online,
-                              viewed: viewed,
-                              inChat: nowInChat,
+                            const Text(
+                              'Sending...',
+                              style: TextStyle(color: _grey, fontSize: 9.5),
                             ),
+                          ] else ...[
+                            Text(
+                              edited && !deleted ? 'Edited · $time' : time,
+                              style: TextStyle(
+                                color: mine && !deleted
+                                    ? Colors.white70
+                                    : _grey,
+                                fontSize: 9.5,
+                              ),
+                            ),
+                            if (mine && !deleted) ...[
+                              const SizedBox(width: 4),
+                              VReceipt(
+                                online: online,
+                                viewed: viewed,
+                                inChat: nowInChat,
+                              ),
+                            ],
                           ],
                         ],
                       ),
@@ -1021,7 +1208,8 @@ class _ChatScreenState extends State<ChatScreen> {
     return Align(
       alignment: Alignment.centerRight,
       child: Container(
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+        constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.78),
         margin: const EdgeInsets.only(bottom: 6),
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
         decoration: vBubbleDecoration(true),
@@ -1106,15 +1294,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   IconButton(
-                    onPressed: _uploading ? null : _showPlusMenu,
-                    icon: _uploading
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white70),
-                          )
-                        : const Icon(Icons.add, color: Colors.white, size: 27),
+                    onPressed: _showPlusMenu,
+                    icon: const Icon(Icons.add, color: Colors.white, size: 27),
                   ),
                   Expanded(
                     child: TextField(
@@ -1182,6 +1363,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final pendingAll = [..._pendingMedia, ..._pendingLocal];
+    final total = pendingAll.length + _msgs.length + (_loadingOlder ? 1 : 0);
     return Scaffold(
       backgroundColor: Colors.black,
       body: Column(children: [
@@ -1194,7 +1377,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     children: [VSkeletonRow(), VSkeletonRow(), VSkeletonRow()],
                   ),
                 )
-              : (_msgs.isEmpty && _pendingLocal.isEmpty)
+              : (_msgs.isEmpty && pendingAll.isEmpty)
                   ? const Center(
                       child: Text('Say hi',
                           style: TextStyle(color: _grey, fontSize: 16)),
@@ -1203,33 +1386,34 @@ class _ChatScreenState extends State<ChatScreen> {
                       controller: _scroll,
                       reverse: true,
                       padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
-                      itemCount: _msgs.length +
-                          _pendingLocal.length +
-                          (_loadingOlder ? 1 : 0),
+                      itemCount: total,
                       itemBuilder: (context, i) {
-                        if (_loadingOlder && i == 0) {
-                          return const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: Center(
-                              child: SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.white70),
-                              ),
+                        if (i < pendingAll.length) {
+                          final p = pendingAll[i];
+                          if (p.containsKey('attachment_url')) {
+                            return _bubbleFor(p);
+                          }
+                          return _pendingBubble(p);
+                        }
+                        final mi = i - pendingAll.length;
+                        if (mi < _msgs.length) {
+                          final m = _msgs[mi];
+                          if (_hidden.contains(m['id'].toString())) {
+                            return const SizedBox.shrink();
+                          }
+                          return _bubbleFor(m);
+                        }
+                        return const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Center(
+                            child: SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white70),
                             ),
-                          );
-                        }
-                        final adj = i - (_loadingOlder ? 1 : 0);
-                        if (adj < _pendingLocal.length) {
-                          return _pendingBubble(_pendingLocal[adj]);
-                        }
-                        final msgIndex = adj - _pendingLocal.length;
-                        final m = _msgs[msgIndex];
-                        if (_hidden.contains(m['id'].toString())) {
-                          return const SizedBox.shrink();
-                        }
-                        return _bubbleFor(m);
+                          ),
+                        );
                       },
                     ),
         ),

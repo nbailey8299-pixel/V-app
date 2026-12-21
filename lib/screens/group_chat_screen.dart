@@ -39,8 +39,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   StreamSubscription<List<Map<String, dynamic>>>? _msgSub;
   StreamSubscription<dynamic>? _reactSub;
 
-  List<Map<String, dynamic>> _messages = [];
-  List<Map<String, dynamic>> _optimistic = [];
+  List<Map<String, dynamic>> _msgs = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _optimistic = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _reactions = [];
   Map<String, dynamic>? _replyTo;
   Map<String, dynamic> _settings = {};
@@ -122,7 +122,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
     if (!mounted) return;
     setState(() {
-      _messages = cachedMsgs;
+      _msgs = cachedMsgs;
       _reactions = cachedReacts;
       if (cachedState is Map) {
         _state = Map<String, dynamic>.from(cachedState);
@@ -156,7 +156,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       if (!mounted) return;
       final list = List<Map<String, dynamic>>.from(rows);
       setState(() {
-        _messages = list;
+        _msgs = list;
         _messagesLoaded = true;
         _offline = false;
       });
@@ -191,10 +191,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           final lid = (m['_client_id'] ?? m['_local_id']).toString();
           if (mounted) {
             setState(() {
-              _optimistic.removeWhere((o) => o['_local_id'].toString() == lid);
+              _optimistic
+                  .removeWhere((o) => o['_local_id']?.toString() == lid);
               final row = Map<String, dynamic>.from(res as Map);
-              if (!_messages.any((x) => x['id'].toString() == row['id'].toString())) {
-                _messages = [row, ..._messages];
+              if (!_msgs.any((x) => x['id'].toString() == row['id'].toString())) {
+                _msgs = [row, ..._msgs];
               }
             });
           }
@@ -218,7 +219,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         if (payloadRaw['conversation_id']?.toString() != _cid) continue;
         final payload = <String, dynamic>{};
         for (final e in payloadRaw.entries) {
-          if (!e.key.toString().startsWith('_')) payload[e.key.toString()] = e.value;
+          if (!e.key.toString().startsWith('_')) {
+            payload[e.key.toString()] = e.value;
+          }
         }
         final lid = a['_local_id']?.toString() ?? '';
         try {
@@ -426,8 +429,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           _optimistic
               .removeWhere((o) => o['_local_id']?.toString() == localId);
           final row = Map<String, dynamic>.from(res as Map);
-          if (!_messages.any((m) => m['id'].toString() == row['id'].toString())) {
-            _messages = [row, ..._messages];
+          if (!_msgs.any((m) => m['id'].toString() == row['id'].toString())) {
+            _msgs = [row, ..._msgs];
           }
         });
       }
@@ -1029,7 +1032,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           ],
           VHold(
             onHold: () => _actions(m),
-            onSwipe: (_canSend && !deleted && !pending) ? () => _startReply(m) : null,
+            onSwipe: (_canSend && !deleted && !pending)
+                ? () => _startReply(m)
+                : null,
             child: Container(
               margin: EdgeInsets.only(bottom: hasBadge ? 10 : 0),
               constraints: BoxConstraints(maxWidth: maxW),
@@ -1070,7 +1075,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                           vQuoteBox(
                             name: quoted.first['sender_id'].toString() == _me
                                 ? 'You'
-                                : _nameOf(quoted.first['sender_id'].toString()),
+                                : _nameOf(
+                                    quoted.first['sender_id'].toString()),
                             text: (quoted.first['body'] ?? '').toString(),
                           ),
                         if (!deleted &&
@@ -1166,13 +1172,16 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   Widget _messages() {
-    if (!_messagesLoaded && _messages.isEmpty && _optimistic.isEmpty) {
+    if (!_messagesLoaded && _msgs.isEmpty && _optimistic.isEmpty) {
       return const Center(
         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
       );
     }
 
-    final combined = [..._optimistic, ..._messages];
+    final combined = <Map<String, dynamic>>[
+      ..._optimistic,
+      ..._msgs,
+    ];
     final msgs = combined
         .where((x) => !_hidden.contains(x['id'].toString()))
         .toList()

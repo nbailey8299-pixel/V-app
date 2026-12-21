@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -6,6 +7,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 
+import '../offline_cache.dart';
+import '../v_media_fast.dart';
 import 'home_widgets.dart' show VAvatar;
 import 'verified_badge.dart';
 
@@ -14,7 +17,7 @@ const _line = Color(0xFF1B1D24);
 const _grey = Color(0xFF8A8A8A);
 const _postBlue = Color(0xFF2F80ED);
 
-const _maxVideoBytes = 50 * 1024 * 1024; // 50 MB
+const _maxVideoBytes = 50 * 1024 * 1024;
 const _maxVideoMinutes = 5;
 
 String _dur(Duration d) {
@@ -22,9 +25,6 @@ String _dur(Duration d) {
   return '${d.inMinutes}:$s';
 }
 
-/// The Create Post screen for VERIFIED accounts (Official and paid verified).
-/// Same as the normal one, plus video. The database also refuses videos from
-/// anyone who is not verified. Pops with true when posted.
 class VerifiedCreatePostScreen extends StatefulWidget {
   const VerifiedCreatePostScreen({super.key});
 
@@ -92,7 +92,6 @@ class _VerifiedCreatePostScreenState extends State<VerifiedCreatePostScreen> {
   bool get _hasContent =>
       _text.text.trim().isNotEmpty || _photos.isNotEmpty || _video != null;
 
-  // ------------------------------------------------------------- picking
   Future<void> _pickMedia() async {
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -142,7 +141,6 @@ class _VerifiedCreatePostScreenState extends State<VerifiedCreatePostScreen> {
 
   Future<void> _pickPhotos() async {
     try {
-      // photos and a video do not mix
       if (_video != null) _clearVideo();
 
       final room = 4 - _photos.length;
@@ -157,12 +155,13 @@ class _VerifiedCreatePostScreenState extends State<VerifiedCreatePostScreen> {
       if (room == 1) {
         final one = await picker.pickImage(
           source: ImageSource.gallery,
-          maxWidth: 1800,
-          imageQuality: 85,
+          maxWidth: 1280,
+          imageQuality: 72,
         );
         files = one == null ? [] : [one];
       } else {
-        files = await picker.pickMultiImage(maxWidth: 1800, imageQuality: 85);
+        files =
+            await picker.pickMultiImage(maxWidth: 1280, imageQuality: 72);
       }
 
       for (final f in files.take(room)) {
@@ -238,7 +237,6 @@ class _VerifiedCreatePostScreenState extends State<VerifiedCreatePostScreen> {
     );
   }
 
-  // ------------------------------------------------------------- posting
   String _videoMime(String path) {
     final p = path.toLowerCase();
     if (p.endsWith('.mov')) return 'video/quicktime';
@@ -249,7 +247,6 @@ class _VerifiedCreatePostScreenState extends State<VerifiedCreatePostScreen> {
 
   Future<void> _post() async {
     if (_posting || !_hasContent) return;
-
     final uid = _sb.auth.currentUser?.id;
     if (uid == null) return;
 
@@ -257,58 +254,81 @@ class _VerifiedCreatePostScreenState extends State<VerifiedCreatePostScreen> {
 
     try {
       final stamp = DateTime.now().millisecondsSinceEpoch;
-      final urls = <String>[];
-
+      final optimisticId = 'local_post_$stamp';
+      final localPaths = <String>[];
+      final ratios = <double>[];
       for (var i = 0; i < _photos.length; i++) {
-        final path = '$uid/${stamp}_$i.jpg';
-
-        await _sb.storage.from('post-media').uploadBinary(
-              path,
-              _photos[i],
-              fileOptions: const FileOptions(contentType: 'image/jpeg'),
-            );
-
-        urls.add(_sb.storage.from('post-media').getPublicUrl(path));
+        final mime = VMediaCache.detectMime(_photos[i]);
+        final ext = VMediaCache.extForMime(mime, fallback: 'jpg');
+        final lp = await VMediaCache.saveBytes(_photos[i], ext: ext);
+        localPaths.add(lp);
+        ratios.add(_ratios[i]);
       }
 
-      String? videoUrl;
-
+      String? localVideoPath;
+      String videoMime = 'video/mp4';
+      String videoExt = 'mp4';
       if (_video != null) {
         final name = _video!.path.split('/').last;
-        final ext = name.contains('.') ? name.split('.').last : 'mp4';
-        final path = '$uid/$stamp.$ext';
-
-        await _sb.storage.from('post-videos').upload(
-              path,
-              _video!,
-              fileOptions: FileOptions(contentType: _videoMime(name)),
-            );
-
-        videoUrl = _sb.storage.from('post-videos').getPublicUrl(path);
+        videoExt =
+            name.contains('.') ? name.split('.').last.toLowerCase() : 'mp4';
+        videoMime = _videoMime(name);
+        localVideoPath = await VMediaCache.saveFile(_video!, ext: videoExt);
       }
 
-      await _sb.from('posts').insert({
+      final body = _text.text.trim();
+      final profileMap = <String, dynamic>{
+        if (_me != null) ...Map<String, dynamic>.from(_me!),
+        'id': uid,
+      };
+      final optimistic = <String, dynamic>{
+        'id': optimisticId,
+        '_local_id': optimisticId,
+        '_pending': true,
         'author_id': uid,
-        'body': _text.text.trim(),
-        'image_urls': urls,
-        'image_ratios': _ratios,
-        if (videoUrl != null) 'video_url': videoUrl,
-      });
+        'body': body,
+        'image_urls': localPaths,
+        'image_ratios': ratios,
+        if (localVideoPath != null) 'video_url': localVideoPath,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'liked': false,
+        'like_count': 0,
+        'comment_count': 0,
+        'profiles': profileMap,
+      };
+      await OfflineCache.prependToList('home_posts', optimistic, maxItems: 80);
+      try {
+        await OfflineCache.prependToList('profile_posts_$uid', optimistic,
+            maxItems: 80);
+      } catch (_) {}
 
+      await OfflineCache.queueAction(
+        type: 'post_media',
+        payload: {
+          'optimistic_id': optimisticId,
+          'author_id': uid,
+          'body': body,
+          'image_local_paths': localPaths,
+          'image_ratios': ratios,
+          'photo_bucket': 'post-media',
+          'video_local_path': localVideoPath,
+          'video_mime': videoMime,
+          'video_bucket': 'post-videos',
+          'author_profile': profileMap,
+        },
+      );
+      unawaited(VMediaOutbox.flush());
       if (!mounted) return;
+      setState(() => _posting = false);
       Navigator.of(context).pop(true);
-    } on PostgrestException catch (e) {
-      _toast(e.message);
-    } on StorageException catch (e) {
-      _toast('Upload failed: ${e.message}');
     } catch (_) {
-      _toast('Could not post. Try again.');
-    } finally {
-      if (mounted) setState(() => _posting = false);
+      if (mounted) {
+        setState(() => _posting = false);
+        _toast('Could not prepare post. Try again.');
+      }
     }
   }
 
-  // --------------------------------------------------------------- views
   Widget _topBar() {
     final ok = _hasContent && !_posting;
 

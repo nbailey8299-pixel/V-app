@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../offline_cache.dart';
+import '../v_media_fast.dart';
 import '../widgets/v_rich_text.dart';
 import 'community_widgets.dart' show CommunityAvatar;
 import 'create_status_screen.dart';
@@ -39,10 +41,14 @@ class VAvatar extends StatelessWidget {
         height: size,
         color: const Color(0xFF1C1C1C),
         child: has
-            ? Image.network(url!,
+            ? VMediaImage(
+                url!,
+                width: size,
+                height: size,
                 fit: BoxFit.cover,
-                errorBuilder: (c, e, s) =>
-                    Icon(Icons.person, color: _grey, size: size * 0.55))
+                backgroundColor: const Color(0xFF1C1C1C),
+                errorIcon: Icons.person,
+              )
             : Icon(Icons.person, color: _grey, size: size * 0.55),
       ),
     );
@@ -407,6 +413,30 @@ class PostCard extends StatelessWidget {
   final bool mine;
   final Future<void> Function() onChanged;
 
+  Future<void> _cancelPending(BuildContext context) async {
+    final id = post['id'].toString();
+    final actions = await OfflineCache.outbox();
+    for (final a in actions) {
+      final p = a['payload'];
+      if (p is Map && p['optimistic_id']?.toString() == id) {
+        await OfflineCache.removeAction(a['_local_id'].toString());
+      }
+    }
+    await OfflineCache.removeListItem(
+      'home_posts',
+      (e) => e['id']?.toString() == id,
+    );
+    try {
+      await OfflineCache.removeListItem(
+        'profile_posts_${post['author_id']}',
+        (e) => e['id']?.toString() == id,
+      );
+    } catch (_) {}
+    VMediaOutbox.homeFeedTick.value++;
+    await onChanged();
+    if (context.mounted) vToast(context, 'Upload cancelled');
+  }
+
   Future<void> _delete(BuildContext context) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -439,6 +469,7 @@ class PostCard extends StatelessWidget {
   }
 
   Future<void> _menu(BuildContext context) async {
+    final pending = post['_pending'] == true;
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF111111),
@@ -446,7 +477,18 @@ class PostCard extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (mine)
+            if (pending)
+              ListTile(
+                leading:
+                    const Icon(Icons.cancel_outlined, color: Colors.white),
+                title: const Text('Cancel upload',
+                    style: TextStyle(color: Colors.white)),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  _cancelPending(context);
+                },
+              )
+            else if (mine)
               ListTile(
                 leading: const Icon(Icons.delete_outline, color: Colors.white),
                 title: const Text('Delete post',
@@ -474,6 +516,7 @@ class PostCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final pending = post['_pending'] == true;
     final profileMap = post['profiles'] as Map?;
     final profile = profileMap == null
         ? null
@@ -500,6 +543,7 @@ class PostCard extends StatelessWidget {
     ];
     final timeAgo = _timeAgo((post['created_at'] ?? '').toString());
     final isVerifiedAuthor = verifiedBadgeFor(profile) != null;
+    final localVideoPath = VMediaCache.localPath(videoUrl);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
@@ -558,10 +602,21 @@ class PostCard extends StatelessWidget {
                   _FollowPill(profile: profile),
                   const SizedBox(width: 4),
                 ],
-                Text(
-                  timeAgo,
-                  style: const TextStyle(color: _grey, fontSize: 12),
-                ),
+                if (pending)
+                  const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.schedule, size: 12, color: _grey),
+                      SizedBox(width: 4),
+                      Text('Sending...',
+                          style: TextStyle(color: _grey, fontSize: 12)),
+                    ],
+                  )
+                else
+                  Text(
+                    timeAgo,
+                    style: const TextStyle(color: _grey, fontSize: 12),
+                  ),
                 IconButton(
                   onPressed: () => _menu(context),
                   constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
@@ -595,14 +650,20 @@ class PostCard extends StatelessWidget {
                 ],
               ),
             ),
-          if (videoUrl.isNotEmpty) VideoPostPlayer(url: videoUrl),
-          PostEngagement(
-            postId: post['id'].toString(),
-            urls: urls,
-            initialLiked: post['liked'] as bool?,
-            initialLikes: (post['like_count'] as num?)?.toInt(),
-            initialComments: (post['comment_count'] as num?)?.toInt(),
-            mediaBuilder: (wrap) => _PostMedia(urls: urls, wrap: wrap),
+          if (videoUrl.isNotEmpty)
+            localVideoPath != null
+                ? VLocalVideoPreview(path: localVideoPath, pending: pending)
+                : VideoPostPlayer(url: videoUrl),
+          IgnorePointer(
+            ignoring: pending,
+            child: PostEngagement(
+              postId: post['id'].toString(),
+              urls: urls,
+              initialLiked: post['liked'] as bool?,
+              initialLikes: (post['like_count'] as num?)?.toInt(),
+              initialComments: (post['comment_count'] as num?)?.toInt(),
+              mediaBuilder: (wrap) => _PostMedia(urls: urls, wrap: wrap),
+            ),
           ),
           const _FadeDivider(),
         ],
@@ -690,24 +751,11 @@ class _NetImg extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Image.network(
+    return VMediaImage(
       url,
       fit: BoxFit.cover,
-      frameBuilder: (context, child, frame, wasSync) {
-        if (wasSync) return child;
-        return AnimatedOpacity(
-          opacity: frame == null ? 0 : 1,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
-          child: child,
-        );
-      },
-      loadingBuilder: (context, child, progress) =>
-          progress == null ? child : Container(color: _dark),
-      errorBuilder: (context, error, stack) => Container(
-        color: _dark,
-        child: const Icon(Icons.broken_image_outlined, color: _grey),
-      ),
+      backgroundColor: _dark,
+      errorIcon: Icons.broken_image_outlined,
     );
   }
 }

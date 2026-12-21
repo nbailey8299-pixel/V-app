@@ -9,7 +9,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../offline_cache.dart';
 import '../v_image_crop.dart';
+import '../v_media_fast.dart';
 import '../widgets/auth_kit.dart' show showAuthError;
 
 const _grey = Color(0xFF8A939D);
@@ -47,7 +49,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   final List<_Pic> _pics = [];
   final _rec = AudioRecorder();
 
-  double? _cropTarget; // null = original
+  double? _cropTarget;
 
   List<String> _gameTags = [];
   Uint8List? _audio;
@@ -60,6 +62,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   bool _posting = false;
   String _name = '';
   String? _avatar;
+  Map<String, dynamic>? _meProfile;
   String? _communityId;
   String? _communityName;
 
@@ -83,11 +86,13 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     try {
       final p = await _sb
           .from('profiles')
-          .select('display_name, username, avatar_url')
+          .select(
+              'display_name, username, avatar_url, account_type, is_verified, paid_verified_until')
           .eq('id', _sb.auth.currentUser!.id)
           .maybeSingle();
       if (p == null || !mounted) return;
       setState(() {
+        _meProfile = Map<String, dynamic>.from(p);
         _name = (p['display_name'] ?? p['username'] ?? '').toString();
         _avatar = p['avatar_url']?.toString();
       });
@@ -107,8 +112,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
     try {
       final files = await _picker.pickMultiImage(
-        maxWidth: 1600,
-        imageQuality: 80,
+        maxWidth: 1280,
+        imageQuality: 72,
       );
       for (final f in files.take(room)) {
         final orig = await f.readAsBytes();
@@ -343,58 +348,90 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   }
 
   Future<void> _post() async {
+    if (_posting) return;
     setState(() => _posting = true);
     try {
       final uid = _sb.auth.currentUser!.id;
       final stamp = DateTime.now().millisecondsSinceEpoch;
-
-      final urls = <String>[];
+      final optimisticId = 'local_post_$stamp';
+      final localPaths = <String>[];
       final ratios = <double>[];
+      for (final p in _pics) {
+        final mime = VMediaCache.detectMime(p.bytes);
+        final ext = VMediaCache.extForMime(mime, fallback: 'jpg');
+        final lp = await VMediaCache.saveBytes(p.bytes, ext: ext);
+        localPaths.add(lp);
+        ratios.add(double.parse(p.ratio.toStringAsFixed(3)));
+      }
 
-      for (var i = 0; i < _pics.length; i++) {
-        final path = '$uid/${stamp}_$i.png';
-        await _sb.storage.from('post-images').uploadBinary(
-              path,
-              _pics[i].bytes,
-              fileOptions: const FileOptions(contentType: 'image/png'),
-            );
-        urls.add(_sb.storage.from('post-images').getPublicUrl(path));
-        ratios.add(double.parse(_pics[i].ratio.toStringAsFixed(3)));
+      String? localAudioPath;
+      final audio = _audio;
+      if (audio != null) {
+        localAudioPath = await VMediaCache.saveBytes(audio, ext: _audioExt);
       }
 
       final body = _text.text.trim();
-      String? audioUrl;
-      final audio = _audio;
-      if (audio != null) {
-        final path = '$uid/$stamp.$_audioExt';
-        await _sb.storage.from('post-audio').uploadBinary(
-              path,
-              audio,
-              fileOptions: FileOptions(contentType: _types[_audioExt]),
-            );
-        audioUrl = _sb.storage.from('post-audio').getPublicUrl(path);
-      }
-
-      await _sb.from('posts').insert({
+      final profileMap = <String, dynamic>{
+        if (_meProfile != null) ...Map<String, dynamic>.from(_meProfile!),
+        'id': uid,
+        'display_name': _name,
+        'avatar_url': _avatar,
+      };
+      final optimistic = <String, dynamic>{
+        'id': optimisticId,
+        '_local_id': optimisticId,
+        '_pending': true,
+        'author_id': uid,
         'body': body.isEmpty ? null : body,
-        'image_urls': urls,
+        'image_urls': localPaths,
         'image_ratios': ratios,
-        if (_gameTags.isNotEmpty) 'game_tags': _gameTags,
-        if (audioUrl != null) 'audio_url': audioUrl,
-        if (audioUrl != null) 'audio_name': _audioName,
-        if (_communityId != null) 'community_id': _communityId,
-      });
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'game_tags': _gameTags,
+        'community_id': _communityId,
+        'liked': false,
+        'like_count': 0,
+        'comment_count': 0,
+        'profiles': profileMap,
+        if (_communityId != null)
+          'communities': {
+            'id': _communityId,
+            'name': _communityName ?? 'Community',
+            'is_verified': false,
+          },
+      };
+      await OfflineCache.prependToList('home_posts', optimistic, maxItems: 80);
+      try {
+        await OfflineCache.prependToList('profile_posts_$uid', optimistic,
+            maxItems: 80);
+      } catch (_) {}
 
+      await OfflineCache.queueAction(
+        type: 'post_media',
+        payload: {
+          'optimistic_id': optimisticId,
+          'author_id': uid,
+          'body': body,
+          'image_local_paths': localPaths,
+          'image_ratios': ratios,
+          'game_tags': _gameTags,
+          'community_id': _communityId,
+          'photo_bucket': 'post-images',
+          'audio_local_path': localAudioPath,
+          'audio_ext': _audioExt,
+          'audio_mime': _types[_audioExt] ?? 'audio/mp4',
+          'audio_name': _audioName,
+          'author_profile': profileMap,
+        },
+      );
+      unawaited(VMediaOutbox.flush());
       if (!mounted) return;
+      setState(() => _posting = false);
       Navigator.of(context).pop(true);
-    } on StorageException catch (e) {
-      if (mounted) showAuthError(context, 'Upload failed: ${e.message}');
-    } on PostgrestException catch (e) {
-      if (mounted) showAuthError(context, e.message);
-    } catch (_) {
-      if (mounted) showAuthError(context, 'Could not post. Try again.');
-    } finally {
-      if (mounted) setState(() => _posting = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _posting = false);
+        showAuthError(context, 'Could not prepare post: $e');
+      }
     }
   }
 
@@ -673,7 +710,13 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                             child: Container(
                               color: const Color(0xFF202832),
                               child: (_avatar != null && _avatar!.isNotEmpty)
-                                  ? Image.network(_avatar!, fit: BoxFit.cover)
+                                  ? VMediaImage(_avatar!,
+                                      width: 48,
+                                      height: 48,
+                                      fit: BoxFit.cover,
+                                      backgroundColor:
+                                          const Color(0xFF202832),
+                                      errorIcon: Icons.person)
                                   : const Icon(Icons.person,
                                       color: _grey, size: 30),
                             ),
