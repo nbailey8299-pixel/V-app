@@ -72,7 +72,6 @@ class VMediaCache {
     if (cached != null && cached.isNotEmpty && File(cached).existsSync()) {
       return cached;
     }
-    // Deterministic disk lookup independent of SharedPreferences map
     try {
       final dir = _cacheDir();
       final path = '${dir.path}/${_hashUrl(u)}.vimg';
@@ -103,7 +102,7 @@ class VMediaCache {
       var total = 0;
       await for (final chunk in res) {
         total += chunk.length;
-        if (total > 8 * 1024 * 1024) return; // cap at 8MB
+        if (total > 8 * 1024 * 1024) return;
         bytes.add(chunk);
       }
       final data = bytes.takeBytes();
@@ -117,7 +116,6 @@ class VMediaCache {
       if (!_changes.isClosed) _changes.add(url);
       await OfflineCache.registerMediaLocalPath(url, file.path);
     } catch (_) {
-      // offline or network error: ignore
     } finally {
       _downloading.remove(url);
       client.close(force: true);
@@ -145,7 +143,6 @@ class VMediaCache {
   static Future<String> saveFile(File src, {String ext = 'bin'}) async {
     if (!src.existsSync()) return src.path;
     try {
-      // Avoid copying large files (e.g. videos) to keep upload start instant
       final len = await src.length();
       if (len > 2 * 1024 * 1024) return src.path;
     } catch (_) {}
@@ -169,8 +166,7 @@ class VMediaCache {
     return compute(_readBytesSync, path);
   }
 
-  static Uint8List _readBytesSync(String path) =>
-      File(path).readAsBytesSync();
+  static Uint8List _readBytesSync(String path) => File(path).readAsBytesSync();
 
   static Future<void> register(String remoteUrl, String localPath) async {
     if (remoteUrl.isEmpty || localPath.isEmpty) return;
@@ -242,6 +238,17 @@ class VMediaCache {
         return 'webm';
       case 'video/3gpp':
         return '3gp';
+      case 'audio/mp4':
+      case 'audio/m4a':
+        return 'm4a';
+      case 'audio/mpeg':
+        return 'mp3';
+      case 'audio/aac':
+        return 'aac';
+      case 'audio/wav':
+        return 'wav';
+      case 'audio/ogg':
+        return 'ogg';
       default:
         return fallback;
     }
@@ -533,8 +540,9 @@ class VMediaOutbox {
     if (_flushing) return;
     _flushing = true;
     try {
-      // Parallel batch for chat media (3 at a time) to speed up multi-send
       final actions = await OfflineCache.outbox();
+
+      // Parallel batch for chat media (3 at a time)
       final chatMedia = <Map<String, dynamic>>[
         for (final a in actions)
           if (a['type'] == 'chat_media') a
@@ -555,7 +563,18 @@ class VMediaOutbox {
         ]);
       }
 
-      await OfflineCache.flushOutbox(_handle);
+      // Voice + post media sequentially
+      final remaining = await OfflineCache.outbox();
+      for (final a in remaining) {
+        final type = a['type']?.toString() ?? '';
+        if (type != 'chat_voice' && type != 'post_media') continue;
+        try {
+          final ok = await _handle(a);
+          if (ok) {
+            await OfflineCache.removeAction(a['_local_id'].toString());
+          }
+        } catch (_) {}
+      }
     } catch (_) {
     } finally {
       _flushing = false;
@@ -565,6 +584,7 @@ class VMediaOutbox {
   static Future<bool> _handle(Map<String, dynamic> action) async {
     final type = action['type']?.toString() ?? '';
     if (type == 'chat_media') return _uploadChatMedia(action);
+    if (type == 'chat_voice') return _uploadChatVoice(action);
     if (type == 'post_media') return _uploadPostMedia(action);
     return false;
   }
@@ -608,6 +628,56 @@ class VMediaOutbox {
       'attachment_url': url,
       'attachment_type': payload['attachment_type']?.toString() ?? 'file',
       'attachment_name': payload['attachment_name']?.toString() ?? '',
+      if (payload['reply_to'] != null) 'reply_to': payload['reply_to'],
+    });
+    return true;
+  }
+
+  static Future<bool> _uploadChatVoice(Map<String, dynamic> action) async {
+    final payload =
+        Map<String, dynamic>.from(action['payload'] as Map? ?? const {});
+    final localPath = action['local_media_path']?.toString() ?? '';
+    if (localPath.isEmpty || !File(localPath).existsSync()) return true;
+
+    final sb = Supabase.instance.client;
+    final cid = payload['conversation_id']?.toString() ?? '';
+    final senderId = payload['sender_id']?.toString() ?? '';
+    if (cid.isEmpty || senderId.isEmpty) return true;
+
+    var ext = VMediaCache.extFromName(localPath);
+    if (ext == 'bin') ext = 'm4a';
+    final mime = payload['mime']?.toString().isNotEmpty == true
+        ? payload['mime'].toString()
+        : (ext == 'm4a' ? 'audio/mp4' : 'audio/$ext');
+
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final remotePath = '$senderId/$cid/${stamp}_v.$ext';
+
+    String url;
+    try {
+      await sb.storage.from('chat-media').upload(
+            remotePath,
+            File(localPath),
+            fileOptions: FileOptions(contentType: mime, upsert: true),
+          );
+      url = sb.storage.from('chat-media').getPublicUrl(remotePath);
+    } catch (_) {
+      await sb.storage.from('voice-notes').upload(
+            remotePath,
+            File(localPath),
+            fileOptions: FileOptions(contentType: mime, upsert: true),
+          );
+      url = sb.storage.from('voice-notes').getPublicUrl(remotePath);
+    }
+
+    await VMediaCache.register(url, localPath);
+
+    await sb.from('messages').insert({
+      'conversation_id': cid,
+      'sender_id': senderId,
+      'body': payload['body']?.toString() ?? '🎤 Voice message',
+      'audio_url': url,
+      'audio_ms': payload['audio_ms'],
       if (payload['reply_to'] != null) 'reply_to': payload['reply_to'],
     });
     return true;
@@ -686,7 +756,6 @@ class VMediaOutbox {
       await VMediaCache.register(audioUrl!, aPath);
     }
 
-    // Upload photos + video + audio in parallel for much faster posts
     await Future.wait([
       for (var i = 0; i < localPaths.length; i++) uploadPhoto(i),
       uploadVideo(),

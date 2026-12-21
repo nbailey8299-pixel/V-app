@@ -229,27 +229,45 @@ class _ChatScreenState extends State<ChatScreen> {
     final actions = await OfflineCache.outbox();
     final media = <Map<String, dynamic>>[];
     for (final a in actions.reversed) {
-      if (a['type'] != 'chat_media') continue;
+      final type = a['type']?.toString();
       final p = a['payload'];
       if (p is! Map) continue;
       if (p['conversation_id']?.toString() != widget.conversationId) continue;
-      final localPath = a['local_media_path']?.toString() ??
-          p['local_path']?.toString() ??
-          '';
-      if (localPath.isEmpty) continue;
-      media.add({
-        'id': a['_local_id']?.toString() ?? '',
-        '_local_id': a['_local_id']?.toString() ?? '',
-        '_pending': true,
-        'sender_id': p['sender_id']?.toString() ?? _me,
-        'body': p['body']?.toString() ?? '',
-        'attachment_url': localPath,
-        'attachment_type': p['attachment_type']?.toString() ?? 'file',
-        'attachment_name': p['attachment_name']?.toString() ?? '',
-        if (p['reply_to'] != null) 'reply_to': p['reply_to'],
-        'created_at': a['_queued_at']?.toString() ??
-            DateTime.now().toUtc().toIso8601String(),
-      });
+
+      if (type == 'chat_media') {
+        final localPath = a['local_media_path']?.toString() ??
+            p['local_path']?.toString() ??
+            '';
+        if (localPath.isEmpty) continue;
+        media.add({
+          'id': a['_local_id']?.toString() ?? '',
+          '_local_id': a['_local_id']?.toString() ?? '',
+          '_pending': true,
+          'sender_id': p['sender_id']?.toString() ?? _me,
+          'body': p['body']?.toString() ?? '',
+          'attachment_url': localPath,
+          'attachment_type': p['attachment_type']?.toString() ?? 'file',
+          'attachment_name': p['attachment_name']?.toString() ?? '',
+          if (p['reply_to'] != null) 'reply_to': p['reply_to'],
+          'created_at': a['_queued_at']?.toString() ??
+              DateTime.now().toUtc().toIso8601String(),
+        });
+      } else if (type == 'chat_voice') {
+        final localPath = a['local_media_path']?.toString() ?? '';
+        if (localPath.isEmpty) continue;
+        media.add({
+          'id': a['_local_id']?.toString() ?? '',
+          '_local_id': a['_local_id']?.toString() ?? '',
+          '_pending': true,
+          'sender_id': p['sender_id']?.toString() ?? _me,
+          'body': p['body']?.toString() ?? kVoiceText,
+          'audio_url': localPath,
+          'audio_ms': p['audio_ms'],
+          if (p['reply_to'] != null) 'reply_to': p['reply_to'],
+          'created_at': a['_queued_at']?.toString() ??
+              DateTime.now().toUtc().toIso8601String(),
+        });
+      }
     }
     if (mounted) {
       setState(() {
@@ -545,31 +563,31 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _sendVoice(String path, int ms) async {
+    if (mounted) setState(() => _recording = false);
     if (_blocked) {
-      if (mounted) setState(() => _recording = false);
+      _toast('Unblock this user to send voice.');
       return;
     }
-    try {
-      final url = await vUploadVoice(path);
-      final payload = {
-        'conversation_id': widget.conversationId,
-        'sender_id': _me,
-        'body': kVoiceText,
-        'audio_url': url,
-        'audio_ms': ms,
-        if (_replyTo != null) 'reply_to': _replyTo!['id'],
-      };
-      await _sb.from('messages').insert(payload);
-      _replyTo = null;
-      if (mounted) setState(() => _recording = false);
-      await _load(initial: false);
-    } on PostgrestException catch (e) {
-      _toast('Voice permission/SQL error: ${e.message}');
-      rethrow;
-    } catch (e) {
-      _toast('Could not send voice: $e');
-      rethrow;
-    }
+
+    final replyId = _replyTo?['id']?.toString();
+    final payload = <String, dynamic>{
+      'conversation_id': widget.conversationId,
+      'sender_id': _me,
+      'body': kVoiceText,
+      'audio_ms': ms,
+      'mime': 'audio/mp4',
+      if (replyId != null) 'reply_to': replyId,
+    };
+
+    if (mounted) setState(() => _replyTo = null);
+
+    await OfflineCache.queueAction(
+      type: 'chat_voice',
+      payload: payload,
+      localMediaPath: path,
+    );
+    await _loadPending();
+    unawaited(VMediaOutbox.flush());
   }
 
   Future<void> _sendMediaOptimistic({
@@ -1267,7 +1285,7 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // 2) Compact dark voice pill (exact target look)
+    // 2) Compact dark voice pill
     if (hasVoice && !showCaption && quoted.isEmpty) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
@@ -1292,6 +1310,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       VVoicePlayer(
+                        key: ValueKey('voice_${m['id']}'),
                         url: m['audio_url'].toString(),
                         ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
                         bare: true,
@@ -1321,7 +1340,7 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // 3) Shared post card (clean rounded clipping, no stretched gap)
+    // 3) Shared post card
     final sharedId =
         (!deleted && !hasVoice && !hasMedia) ? sharedPostId(rawBody) : null;
     if (sharedId != null && quoted.isEmpty) {
@@ -1357,7 +1376,7 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // 4) Normal hugging bubble (text stays compact, timestamp at bottom-right)
+    // 4) Normal hugging bubble
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Align(
@@ -1397,6 +1416,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       if (hasVoice)
                         VVoicePlayer(
+                          key: ValueKey('voice_${m['id']}'),
                           url: m['audio_url'].toString(),
                           ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
                           bare: true,
@@ -1690,10 +1710,21 @@ class _ChatScreenState extends State<ChatScreen> {
                       itemBuilder: (context, i) {
                         if (i < pendingAll.length) {
                           final p = pendingAll[i];
-                          if (p.containsKey('attachment_url')) {
-                            return _bubbleFor(p);
+                          final keyId = (p['id'] ??
+                                  p['_local_id'] ??
+                                  'p_$i')
+                              .toString();
+                          if (p.containsKey('attachment_url') ||
+                              p.containsKey('audio_url')) {
+                            return KeyedSubtree(
+                              key: ValueKey('p_$keyId'),
+                              child: _bubbleFor(p),
+                            );
                           }
-                          return _pendingBubble(p);
+                          return KeyedSubtree(
+                            key: ValueKey('p_$keyId'),
+                            child: _pendingBubble(p),
+                          );
                         }
                         final mi = i - pendingAll.length;
                         if (mi < _msgs.length) {
@@ -1701,7 +1732,10 @@ class _ChatScreenState extends State<ChatScreen> {
                           if (_hidden.contains(m['id'].toString())) {
                             return const SizedBox.shrink();
                           }
-                          return _bubbleFor(m);
+                          return KeyedSubtree(
+                            key: ValueKey('m_${m['id']}'),
+                            child: _bubbleFor(m),
+                          );
                         }
                         return const Padding(
                           padding: EdgeInsets.all(12),

@@ -7,6 +7,8 @@ import 'package:just_audio/just_audio.dart';
 import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../v_media_fast.dart';
+
 const String kVoiceText = '🎤 Voice message';
 const _grey = Color(0xFF8A8A8A);
 const _waveIdle = Color(0xFF5C6278);
@@ -23,7 +25,7 @@ Future<String> vUploadVoice(String path) async {
   final contentType = ext == 'm4a' ? 'audio/mp4' : 'audio/$ext';
 
   Future<String> tryBucket(String bucket) async {
-    final remote = '$uid/voice_$stamp.$ext';
+    final remote = '$uid/voice_${stamp}_${file.lengthSync()}.$ext';
     await sb.storage.from(bucket).upload(
           remote,
           file,
@@ -81,6 +83,7 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
   Duration _pos = Duration.zero;
   Duration _dur = Duration.zero;
   late List<double> _bars;
+  int _loadToken = 0;
 
   @override
   void initState() {
@@ -90,20 +93,73 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
     _init();
   }
 
+  @override
+  void didUpdateWidget(covariant VVoicePlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _bars = _barsFor(widget.url, 32);
+      _dur = Duration(milliseconds: widget.ms > 0 ? widget.ms : 5000);
+      _pos = Duration.zero;
+      _playing = false;
+      _ready = false;
+      _init();
+    } else if (oldWidget.ms != widget.ms && _pos == Duration.zero) {
+      _dur = Duration(milliseconds: widget.ms > 0 ? widget.ms : 5000);
+    }
+  }
+
   Future<void> _init() async {
+    final token = ++_loadToken;
+
+    _posSub?.cancel();
+    _stateSub?.cancel();
+    _posSub = null;
+    _stateSub = null;
+
     try {
-      final d = await _player.setUrl(widget.url);
+      await _player.stop();
+    } catch (_) {}
+
+    if (!mounted || token != _loadToken) return;
+
+    final raw = widget.url;
+    final cachedLocal = VMediaCache.localPath(raw);
+    String target = raw;
+    bool isFile = false;
+
+    if (cachedLocal != null &&
+        cachedLocal.isNotEmpty &&
+        File(cachedLocal).existsSync()) {
+      target = cachedLocal;
+      isFile = true;
+    } else if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
+      final p = raw.startsWith('file://') ? raw.substring(7) : raw;
+      if (File(p).existsSync()) {
+        target = p;
+        isFile = true;
+      }
+    }
+
+    try {
+      Duration? d;
+      if (isFile) {
+        d = await _player.setFilePath(target);
+      } else {
+        d = await _player.setUrl(target);
+      }
+      if (!mounted || token != _loadToken) return;
+
       if (d != null && d.inMilliseconds > 0) _dur = d;
       try {
         await _player.setLoopMode(LoopMode.off);
       } catch (_) {}
 
       _posSub = _player.positionStream.listen((p) {
-        if (mounted) setState(() => _pos = p);
+        if (mounted && token == _loadToken) setState(() => _pos = p);
       });
 
       _stateSub = _player.playerStateStream.listen((s) {
-        if (!mounted) return;
+        if (!mounted || token != _loadToken) return;
         final p = s.playing && s.processingState != ProcessingState.completed;
         if (p != _playing) setState(() => _playing = p);
         if (s.processingState == ProcessingState.completed) {
@@ -113,12 +169,15 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
         }
       });
 
-      if (mounted) setState(() => _ready = true);
-    } catch (_) {}
+      if (mounted && token == _loadToken) setState(() => _ready = true);
+    } catch (_) {
+      if (mounted && token == _loadToken) setState(() => _ready = false);
+    }
   }
 
   @override
   void dispose() {
+    _loadToken++;
     _posSub?.cancel();
     _stateSub?.cancel();
     _player.dispose();
@@ -251,7 +310,7 @@ class _VRecordBarState extends State<VRecordBar> {
         return;
       }
       final p =
-          '${Directory.systemTemp.path}/v_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+          '${Directory.systemTemp.path}/v_voice_${DateTime.now().microsecondsSinceEpoch}.m4a';
       await _rec.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: p);
       _path = p;
 

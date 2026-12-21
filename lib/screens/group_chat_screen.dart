@@ -93,6 +93,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       _loadState();
       _loadRooms();
       _setActive(true);
+      unawaited(_flushOutbox());
     });
   }
 
@@ -161,27 +162,45 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final actions = await OfflineCache.outbox();
     final media = <Map<String, dynamic>>[];
     for (final a in actions.reversed) {
-      if (a['type'] != 'chat_media') continue;
+      final type = a['type']?.toString();
       final p = a['payload'];
       if (p is! Map) continue;
       if (p['conversation_id']?.toString() != _cid) continue;
-      final localPath = a['local_media_path']?.toString() ??
-          p['local_path']?.toString() ??
-          '';
-      if (localPath.isEmpty) continue;
-      media.add({
-        'id': a['_local_id']?.toString() ?? '',
-        '_local_id': a['_local_id']?.toString() ?? '',
-        '_pending': true,
-        'sender_id': p['sender_id']?.toString() ?? _me,
-        'body': p['body']?.toString() ?? '',
-        'attachment_url': localPath,
-        'attachment_type': p['attachment_type']?.toString() ?? 'file',
-        'attachment_name': p['attachment_name']?.toString() ?? '',
-        if (p['reply_to'] != null) 'reply_to': p['reply_to'],
-        'created_at': a['_queued_at']?.toString() ??
-            DateTime.now().toUtc().toIso8601String(),
-      });
+
+      if (type == 'chat_media') {
+        final localPath = a['local_media_path']?.toString() ??
+            p['local_path']?.toString() ??
+            '';
+        if (localPath.isEmpty) continue;
+        media.add({
+          'id': a['_local_id']?.toString() ?? '',
+          '_local_id': a['_local_id']?.toString() ?? '',
+          '_pending': true,
+          'sender_id': p['sender_id']?.toString() ?? _me,
+          'body': p['body']?.toString() ?? '',
+          'attachment_url': localPath,
+          'attachment_type': p['attachment_type']?.toString() ?? 'file',
+          'attachment_name': p['attachment_name']?.toString() ?? '',
+          if (p['reply_to'] != null) 'reply_to': p['reply_to'],
+          'created_at': a['_queued_at']?.toString() ??
+              DateTime.now().toUtc().toIso8601String(),
+        });
+      } else if (type == 'group_voice') {
+        final localPath = a['local_media_path']?.toString() ?? '';
+        if (localPath.isEmpty) continue;
+        media.add({
+          'id': a['_local_id']?.toString() ?? '',
+          '_local_id': a['_local_id']?.toString() ?? '',
+          '_pending': true,
+          'sender_id': p['sender_id']?.toString() ?? _me,
+          'body': p['body']?.toString() ?? kVoiceText,
+          'audio_url': localPath,
+          'audio_ms': p['audio_ms'],
+          if (p['reply_to'] != null) 'reply_to': p['reply_to'],
+          'created_at': a['_queued_at']?.toString() ??
+              DateTime.now().toUtc().toIso8601String(),
+        });
+      }
     }
     if (mounted) setState(() => _pendingMedia = media);
   }
@@ -273,6 +292,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             continue;
           }
           final url = await vUploadVoice(path);
+          await VMediaCache.register(url, path);
           await _sb.from('messages').insert({
             ...payload,
             'audio_url': url,
@@ -496,41 +516,26 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   Future<void> _sendVoice(String path, int ms) async {
-    if (!_canSend) {
-      if (mounted) setState(() => _recording = false);
-      return;
-    }
+    if (mounted) setState(() => _recording = false);
+    if (!_canSend) return;
+
     final reply = _replyTo;
-    try {
-      final url = await vUploadVoice(path);
-      await _sb.from('messages').insert({
-        'conversation_id': _cid,
-        'sender_id': _me,
-        'body': kVoiceText,
-        'audio_url': url,
-        'audio_ms': ms,
-        if (reply != null) 'reply_to': reply['id'],
-      });
-      if (mounted) setState(() => _replyTo = null);
-    } on PostgrestException catch (e) {
-      _toast(e.message);
-      _loadState();
-    } catch (_) {
-      await OfflineCache.queueAction(
-        type: 'group_voice',
-        payload: {
-          'conversation_id': _cid,
-          'sender_id': _me,
-          'body': kVoiceText,
-          'audio_ms': ms,
-          if (reply != null) 'reply_to': reply['id'],
-        },
-        localMediaPath: path,
-      );
-      _toast('No connection. Voice note will send when online.');
-    } finally {
-      if (mounted) setState(() => _recording = false);
-    }
+    final payload = <String, dynamic>{
+      'conversation_id': _cid,
+      'sender_id': _me,
+      'body': kVoiceText,
+      'audio_ms': ms,
+      if (reply != null) 'reply_to': reply['id'],
+    };
+    if (mounted) setState(() => _replyTo = null);
+
+    await OfflineCache.queueAction(
+      type: 'group_voice',
+      payload: payload,
+      localMediaPath: path,
+    );
+    await _loadPendingMedia();
+    unawaited(_flushOutbox());
   }
 
   Future<void> _sendMediaOptimistic({
@@ -1376,7 +1381,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     }
 
     // 2) Compact voice pill
-    if (hasVoice && !quoted.isNotEmpty) {
+    if (hasVoice && quoted.isEmpty) {
       return Padding(
         padding: EdgeInsets.only(top: firstOfRun ? 6 : 2, bottom: 6),
         child: Row(
@@ -1394,30 +1399,42 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(8, 8, 11, 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF181B26),
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(
-                          color: const Color(0xFF252A3B), width: 1),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        VVoicePlayer(
-                          url: m['audio_url'].toString(),
-                          ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
-                          bare: true,
-                        ),
-                        const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!mine && firstOfRun)
                         Padding(
-                          padding: const EdgeInsets.only(bottom: 1),
-                          child: timestampRow(light: true),
+                          padding: const EdgeInsets.only(bottom: 4, left: 2),
+                          child: senderLine(),
                         ),
-                      ],
-                    ),
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(8, 8, 11, 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF181B26),
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                              color: const Color(0xFF252A3B), width: 1),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            VVoicePlayer(
+                              key: ValueKey('voice_${m['id']}'),
+                              url: m['audio_url'].toString(),
+                              ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
+                              bare: true,
+                            ),
+                            const SizedBox(width: 10),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 1),
+                              child: timestampRow(light: true),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                   if (hasBadge)
                     Positioned(
@@ -1496,16 +1513,21 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                             padding: const EdgeInsets.only(bottom: 6),
                             child: _mediaWidget(m),
                           ),
-                        if (hasMedia || showCaption || deleted)
+                        if (hasVoice)
+                          VVoicePlayer(
+                            key: ValueKey('voice_${m['id']}'),
+                            url: m['audio_url'].toString(),
+                            ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
+                            bare: true,
+                          ),
+                        if (deleted || showCaption)
                           Row(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               Flexible(
                                 child: Text(
-                                  deleted
-                                      ? 'Message deleted'
-                                      : (showCaption ? rawBody : ''),
+                                  deleted ? 'Message deleted' : rawBody,
                                   style: TextStyle(
                                     color: deleted ? _grey : Colors.white,
                                     fontSize: 14.5,
@@ -1516,17 +1538,15 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                                   ),
                                 ),
                               ),
-                              if (showCaption || deleted) ...[
-                                const SizedBox(width: 8),
-                                timestampRow(light: mine && !deleted),
-                              ],
+                              const SizedBox(width: 8),
+                              timestampRow(light: mine && !deleted),
                             ],
-                          ),
-                        if (!showCaption && !deleted) ...[
+                          )
+                        else ...[
                           const SizedBox(height: 3),
                           Row(
                             mainAxisSize: MainAxisSize.min,
-                            children: [timestampRow(light: mine)],
+                            children: [timestampRow(light: mine && !deleted)],
                           ),
                         ],
                       ],
@@ -1632,7 +1652,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             reverse: true,
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
             itemCount: msgs.length,
-            itemBuilder: (context, i) => _bubble(msgs, i),
+            itemBuilder: (context, i) => KeyedSubtree(
+              key: ValueKey(msgs[i]['id'].toString()),
+              child: _bubble(msgs, i),
+            ),
           ),
         ),
       ],

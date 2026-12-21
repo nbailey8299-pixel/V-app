@@ -115,6 +115,20 @@ class _CommunityScreenState extends State<CommunityScreen> {
           }
     ];
 
+    final pendingVoices = <Map<String, dynamic>>[
+      for (final a in pendingOutbox)
+        if (a['type'] == 'community_voice' && a['payload'] != null)
+          {
+            ...Map<String, dynamic>.from(a['payload'] as Map),
+            'id': a['_local_id'],
+            '_local_id': a['_local_id'],
+            '_pending': true,
+            'audio_url': a['local_media_path']?.toString() ?? '',
+            'created_at': (a['_queued_at'] ?? DateTime.now().toIso8601String())
+                .toString(),
+          }
+    ];
+
     if (!mounted) return;
     setState(() {
       if (cachedMeta is Map) {
@@ -141,7 +155,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
           }
         }
       }
-      if (pendingMsgs.isNotEmpty) _optimistic = pendingMsgs;
+      if (pendingVoices.isNotEmpty || pendingMsgs.isNotEmpty) {
+        _optimistic = [...pendingVoices, ...pendingMsgs];
+      }
       if (_community != null) _ready = true;
     });
   }
@@ -344,6 +360,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               continue;
             }
             final url = await vUploadVoice(path);
+            await VMediaCache.register(url, path);
             await _sb.from('community_messages').insert({
               ...payload,
               'audio_url': url,
@@ -401,36 +418,36 @@ class _CommunityScreenState extends State<CommunityScreen> {
   }
 
   Future<void> _sendVoice(String path, int ms) async {
-    if (!_isAdmin) {
-      if (mounted) setState(() => _recording = false);
-      return;
+    if (mounted) setState(() => _recording = false);
+    if (!_isAdmin) return;
+
+    final payload = <String, dynamic>{
+      'community_id': _cid,
+      'sender_id': _me,
+      'body': kVoiceText,
+      'audio_ms': ms,
+      'is_announcement': false,
+    };
+
+    final lid = await OfflineCache.queueAction(
+      type: 'community_voice',
+      payload: payload,
+      localMediaPath: path,
+    );
+
+    final local = <String, dynamic>{
+      ...payload,
+      'id': lid,
+      '_local_id': lid,
+      '_pending': true,
+      'audio_url': path,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    if (mounted) {
+      setState(() => _optimistic = [local, ..._optimistic]);
     }
-    try {
-      final url = await vUploadVoice(path);
-      await _sb.from('community_messages').insert({
-        'community_id': _cid,
-        'sender_id': _me,
-        'body': kVoiceText,
-        'audio_url': url,
-        'audio_ms': ms,
-        'is_announcement': false,
-      });
-    } catch (_) {
-      await OfflineCache.queueAction(
-        type: 'community_voice',
-        payload: {
-          'community_id': _cid,
-          'sender_id': _me,
-          'body': kVoiceText,
-          'audio_ms': ms,
-          'is_announcement': false,
-        },
-        localMediaPath: path,
-      );
-      _toast('No connection. Voice note will send when online.');
-    } finally {
-      if (mounted) setState(() => _recording = false);
-    }
+
+    unawaited(_flushOutbox());
   }
 
   Future<void> _toggleReact(String messageId, String emoji) async {
@@ -979,6 +996,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             VVoicePlayer(
+                              key: ValueKey('voice_$mid'),
                               url: m['audio_url'].toString(),
                               ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
                               bare: true,
@@ -1323,7 +1341,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
                         reverse: true,
                         padding: const EdgeInsets.symmetric(vertical: 10),
                         itemCount: roots.length,
-                        itemBuilder: (context, i) => _bubble(roots[i]),
+                        itemBuilder: (context, i) => KeyedSubtree(
+                          key: ValueKey(roots[i]['id'].toString()),
+                          child: _bubble(roots[i]),
+                        ),
                       ),
               ),
               _composer(),
