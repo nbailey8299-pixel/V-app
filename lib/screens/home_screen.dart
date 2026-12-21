@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../offline_cache.dart';
+import '../v_device.dart';
+import '../v_impressions.dart';
 import '../v_media_fast.dart';
 import '../widgets/auth_kit.dart' show VMark;
 import '../widgets/v_icons.dart';
@@ -52,6 +54,8 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _watchNotifications();
     _beat();
+    // tells the server which phone this account is on (for second accounts)
+    VDevice.register();
     _presence = Timer.periodic(const Duration(seconds: 45), (_) => _beat());
   }
 
@@ -59,6 +63,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _notifSub?.cancel();
     _presence?.cancel();
+    VImpressions.flush();
     super.dispose();
   }
 
@@ -841,10 +846,20 @@ class _HomeFeedState extends State<_HomeFeed>
   Future<List<Map<String, dynamic>>> _fetchPage(int offset) async {
     List<Map<String, dynamic>> posts;
     try {
-      final raw = await _sb.rpc(
-        'get_v_feed',
-        params: {'p_limit': 30, 'p_offset': offset},
-      );
+      // The ranked feed first (friends first, strangers only when they earned
+      // it). If it is not installed yet, the old feed function is used.
+      dynamic raw;
+      try {
+        raw = await _sb.rpc(
+          'get_v_feed_ranked',
+          params: {'p_limit': 30, 'p_offset': offset},
+        );
+      } catch (_) {
+        raw = await _sb.rpc(
+          'get_v_feed',
+          params: {'p_limit': 30, 'p_offset': offset},
+        );
+      }
       posts = [
         for (final r in (raw as List)) Map<String, dynamic>.from(r as Map),
       ];
@@ -1239,11 +1254,18 @@ class _HomeFeedState extends State<_HomeFeed>
       children: [
         if (_offline) const _OfflineNotice(),
         for (final p in _posts)
-          PostCard(
-            key: ValueKey(p['id']),
-            post: p,
-            mine: p['author_id'] == _sb.auth.currentUser?.id,
-            onChanged: _reload,
+          // counts how long each post is really on screen (for the algorithm)
+          ImpressionBox(
+            key: ValueKey('imp_${p['id']}'),
+            postId: p['id'].toString(),
+            enabled: p['_pending'] != true &&
+                !p['id'].toString().startsWith('local_'),
+            child: PostCard(
+              key: ValueKey(p['id']),
+              post: p,
+              mine: p['author_id'] == _sb.auth.currentUser?.id,
+              onChanged: _reload,
+            ),
           ),
         if (_loadingMore)
           const Padding(
