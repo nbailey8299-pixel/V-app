@@ -67,7 +67,7 @@ class _BubblePainter extends CustomPainter {
       old.color != color || old.filled != filled;
 }
 
-/// Comms icon: exact top-right 3rd icon — two overlapping rounded-square bubbles
+/// Comms icon: crisp overlapping rounded-rect bubbles matching reference sketch
 class VCommsIcon extends StatelessWidget {
   const VCommsIcon({
     super.key,
@@ -113,63 +113,75 @@ class _CommsPainter extends CustomPainter {
   _CommsPainter(this.color);
   final Color color;
 
-  Path _bubble({required Rect rect, required double radius, required bool tailLeft}) {
+  Path _bubblePath({
+    required Rect rect,
+    required double radius,
+    required bool tailLeft,
+  }) {
     final w = rect.width;
     final h = rect.height;
-    final body = Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
+    final r = Radius.circular(radius);
 
-    final tail = Path();
+    final p = Path();
     if (tailLeft) {
-      // Short clean tail at bottom-left pointing down-left
-      final p1 = Offset(rect.left + w * 0.08, rect.bottom - h * 0.06);
-      final p2 = Offset(rect.left + w * 0.30, rect.bottom - h * 0.02);
-      final tip = Offset(rect.left + w * 0.02, rect.bottom + h * 0.18);
-      tail
-        ..moveTo(p1.dx, p1.dy)
+      final tailBaseLeft = rect.left + w * 0.16;
+      final tailTip = Offset(rect.left + w * 0.11, rect.bottom + h * 0.24);
+      final tailBaseRight = rect.left + w * 0.37;
+
+      p
+        ..moveTo(rect.left + radius, rect.top)
+        ..lineTo(rect.right - radius, rect.top)
+        ..quadraticBezierTo(rect.right, rect.top, rect.right, rect.top + radius)
+        ..lineTo(rect.right, rect.bottom - radius)
         ..quadraticBezierTo(
-            rect.left + w * 0.04, rect.bottom + h * 0.06, tip.dx, tip.dy)
+            rect.right, rect.bottom, rect.right - radius, rect.bottom)
+        ..lineTo(tailBaseRight, rect.bottom)
+        ..lineTo(tailTip.dx, tailTip.dy)
+        ..lineTo(tailBaseLeft, rect.bottom)
+        ..lineTo(rect.left + radius, rect.bottom)
         ..quadraticBezierTo(
-            rect.left + w * 0.18, rect.bottom + h * 0.06, p2.dx, p2.dy)
+            rect.left, rect.bottom, rect.left, rect.bottom - radius)
+        ..lineTo(rect.left, rect.top + radius)
+        ..quadraticBezierTo(rect.left, rect.top, rect.left + radius, rect.top)
         ..close();
     } else {
-      // Short clean tail at bottom-right pointing down-right
-      final p1 = Offset(rect.right - w * 0.08, rect.bottom - h * 0.06);
-      final p2 = Offset(rect.right - w * 0.30, rect.bottom - h * 0.02);
-      final tip = Offset(rect.right - w * 0.02, rect.bottom + h * 0.18);
-      tail
-        ..moveTo(p1.dx, p1.dy)
+      final tailBaseLeft = rect.right - w * 0.37;
+      final tailTip = Offset(rect.right - w * 0.11, rect.bottom + h * 0.24);
+      final tailBaseRight = rect.right - w * 0.16;
+
+      p
+        ..moveTo(rect.left + radius, rect.top)
+        ..lineTo(rect.right - radius, rect.top)
+        ..quadraticBezierTo(rect.right, rect.top, rect.right, rect.top + radius)
+        ..lineTo(rect.right, rect.bottom - radius)
         ..quadraticBezierTo(
-            rect.right - w * 0.04, rect.bottom + h * 0.06, tip.dx, tip.dy)
+            rect.right, rect.bottom, rect.right - radius, rect.bottom)
+        ..lineTo(tailBaseRight, rect.bottom)
+        ..lineTo(tailTip.dx, tailTip.dy)
+        ..lineTo(tailBaseLeft, rect.bottom)
+        ..lineTo(rect.left + radius, rect.bottom)
         ..quadraticBezierTo(
-            rect.right - w * 0.18, rect.bottom + h * 0.06, p2.dx, p2.dy)
+            rect.left, rect.bottom, rect.left, rect.bottom - radius)
+        ..lineTo(rect.left, rect.top + radius)
+        ..quadraticBezierTo(rect.left, rect.top, rect.left + radius, rect.top)
         ..close();
     }
-
-    return Path.combine(PathOperation.union, body, tail);
+    return p;
   }
 
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
-    final stroke = s * 0.075;
+    final stroke = s * 0.088;
 
-    final frontRect = Rect.fromLTRB(s * 0.06, s * 0.35, s * 0.55, s * 0.77);
-    final backRect = Rect.fromLTRB(s * 0.41, s * 0.14, s * 0.91, s * 0.56);
-    final radius = s * 0.095;
+    final backRect = Rect.fromLTRB(s * 0.33, s * 0.14, s * 0.93, s * 0.58);
+    final frontRect = Rect.fromLTRB(s * 0.07, s * 0.33, s * 0.62, s * 0.76);
+    final radius = s * 0.13;
 
-    final front = _bubble(rect: frontRect, radius: radius, tailLeft: true);
-    final back = _bubble(rect: backRect, radius: radius, tailLeft: false);
+    final backPath = _bubblePath(rect: backRect, radius: radius, tailLeft: false);
+    final frontPath = _bubblePath(rect: frontRect, radius: radius, tailLeft: true);
 
-    // Inflate front to cut clean gap into back bubble
-    final g = stroke * 1.25;
-    final frontCut = _bubble(
-      rect: Rect.fromLTRB(
-          frontRect.left - g, frontRect.top - g, frontRect.right + g, frontRect.bottom + g),
-      radius: radius + g,
-      tailLeft: true,
-    );
-
-    final line = Paint()
+    final strokePaint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = stroke
@@ -177,13 +189,26 @@ class _CommsPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
 
-    canvas.save();
-    final all = Path()..addRect(Rect.fromLTWH(-s, -s, s * 3, s * 3));
-    canvas.clipPath(Path.combine(PathOperation.difference, all, frontCut));
-    canvas.drawPath(back, line);
-    canvas.restore();
+    // Punch a clean halo around the front bubble so back strokes never collide
+    final haloPaint = Paint()
+      ..blendMode = BlendMode.clear
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke * 2.25
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..isAntiAlias = true;
 
-    canvas.drawPath(front, line);
+    final fillClearPaint = Paint()
+      ..blendMode = BlendMode.clear
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+
+    canvas.saveLayer(Offset.zero & size, Paint());
+    canvas.drawPath(backPath, strokePaint);
+    canvas.drawPath(frontPath, haloPaint);
+    canvas.drawPath(frontPath, fillClearPaint);
+    canvas.drawPath(frontPath, strokePaint);
+    canvas.restore();
   }
 
   @override
