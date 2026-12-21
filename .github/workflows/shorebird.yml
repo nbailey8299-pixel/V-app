@@ -34,6 +34,17 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Clean broken Android SDK temp / NDK cache
+        shell: bash
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "Android SDK: $SDK"
+          rm -rf "$SDK/.temp" || true
+          rm -rf "$SDK/.downloadIntermediates" || true
+          rm -rf "$SDK/ndk/28.2.13676358" || true
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+
       - name: Generate platform files
         run: flutter create . --platforms=web,android --org com.vsocial --project-name v_app
 
@@ -91,7 +102,7 @@ jobs:
           import os, re
           for path, block in (
               ('android/app/build.gradle.kts', '    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n'),
-              ('android/app/build.gradle', '    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n'),
+              ('android/app/build.gradle', '    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n'),
           ):
               if os.path.exists(path):
                   s = open(path).read()
