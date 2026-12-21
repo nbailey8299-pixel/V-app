@@ -68,7 +68,7 @@ class _BubblePainter extends CustomPainter {
 }
 
 /// Comms icon: Center icon (Row 2, Col 2)
-/// Clean rounded-square bubble with short bottom-left tail.
+/// Clean rounded-square bubble with short crisp bottom-left tail.
 /// Optically scaled so size: 21 in home_screen matches Home/Search/Trade.
 class VCommsIcon extends StatelessWidget {
   const VCommsIcon({
@@ -127,28 +127,34 @@ class _CommsPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final s = size.width;
 
-    // Stroke weight matching Home / Search / Trade (~0.072 * s)
-    final stroke = s * 0.072;
+    // Stroke weight matching Home / Search / Trade (~0.070 * s)
+    final stroke = s * 0.070;
 
     // Normalized 0..100 coordinates mapped to canvas
     double u(double v) => v / 100.0 * s;
 
-    // Rounded-square bubble body
-    final bodyRect = Rect.fromLTRB(u(10), u(16), u(90), u(74));
-    final body = Path()
-      ..addRRect(
-        RRect.fromRectAndRadius(bodyRect, Radius.circular(u(17))),
-      );
-
-    // Short crisp bottom-left tail (matches center icon)
-    final tail = Path()
-      ..moveTo(u(10), u(58))
-      ..lineTo(u(7), u(92))
-      ..lineTo(u(38), u(74))
+    // Rounded-square bubble body + short crisp bottom-left tail (Center icon)
+    final path = Path()
+      // Top-left corner end -> top edge
+      ..moveTo(u(27), u(12))
+      ..lineTo(u(73), u(12))
+      // Top-right corner
+      ..quadraticBezierTo(u(88), u(12), u(88), u(27))
+      // Right edge
+      ..lineTo(u(88), u(54))
+      // Bottom-right corner
+      ..quadraticBezierTo(u(88), u(69), u(73), u(69))
+      // Bottom edge to tail base
+      ..lineTo(u(40), u(69))
+      // Down-left to sharp tail tip
+      ..lineTo(u(7), u(89))
+      // Back up to left edge
+      ..lineTo(u(12), u(51))
+      // Left edge up
+      ..lineTo(u(12), u(27))
+      // Top-left corner
+      ..quadraticBezierTo(u(12), u(12), u(27), u(12))
       ..close();
-
-    // Union so there is no internal seam line when stroked
-    final bubble = Path.combine(PathOperation.union, body, tail);
 
     final paint = Paint()
       ..color = color
@@ -158,7 +164,7 @@ class _CommsPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
 
-    canvas.drawPath(bubble, paint);
+    canvas.drawPath(path, paint);
   }
 
   @override
