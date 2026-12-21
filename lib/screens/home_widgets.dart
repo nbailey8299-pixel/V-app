@@ -702,46 +702,82 @@ class _PostMedia extends StatelessWidget {
   final List<String> urls;
   final TileWrap wrap;
 
-  static const double _ratio = 4 / 5;
-  static const _heights = [4 / 5, 4 / 3, 16 / 9];
+  // Force EVERY picture post on Home to this single ratio.
+  static const double forcedRatio = 4 / 5;
 
-  Widget _img(int i, double ratio) =>
-      wrap(i, AspectRatio(aspectRatio: ratio, child: _NetImg(urls[i])));
-
-  Widget _row(int a, int b) => Row(
-        children: [
-          Expanded(child: _img(a, _ratio)),
-          const SizedBox(width: 2),
-          Expanded(child: _img(b, _ratio)),
-        ],
+  Widget _tile(int i) => wrap(
+        i,
+        SizedBox.expand(
+          child: _NetImg(urls[i]),
+        ),
       );
 
   @override
   Widget build(BuildContext context) {
     if (urls.isEmpty) return const SizedBox.shrink();
+
+    Widget grid;
     switch (urls.length) {
       case 1:
-        final sum = urls[0].codeUnits.fold<int>(0, (a, b) => a + b);
-        return _img(0, _heights[sum % _heights.length]);
+        grid = _tile(0);
+        break;
       case 2:
-        return _row(0, 1);
-      case 3:
-        return Column(
+        grid = Row(
           children: [
-            _img(0, 1.6),
-            const SizedBox(height: 2),
-            _row(1, 2),
+            Expanded(child: _tile(0)),
+            const SizedBox(width: 2),
+            Expanded(child: _tile(1)),
           ],
         );
-      default:
-        return Column(
+        break;
+      case 3:
+        grid = Column(
           children: [
-            _row(0, 1),
+            Expanded(flex: 3, child: _tile(0)),
             const SizedBox(height: 2),
-            _row(2, 3),
+            Expanded(
+              flex: 2,
+              child: Row(
+                children: [
+                  Expanded(child: _tile(1)),
+                  const SizedBox(width: 2),
+                  Expanded(child: _tile(2)),
+                ],
+              ),
+            ),
+          ],
+        );
+        break;
+      default:
+        grid = Column(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  Expanded(child: _tile(0)),
+                  const SizedBox(width: 2),
+                  Expanded(child: _tile(1)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 2),
+            Expanded(
+              child: Row(
+                children: [
+                  Expanded(child: _tile(2)),
+                  const SizedBox(width: 2),
+                  Expanded(child: _tile(3)),
+                ],
+              ),
+            ),
           ],
         );
     }
+
+    return AspectRatio(
+      aspectRatio: forcedRatio,
+      child: grid,
+    );
   }
 }
 

@@ -1080,20 +1080,20 @@ class _ChatScreenState extends State<ChatScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (pending) ...[
-          const Icon(Icons.schedule, size: 10, color: _grey),
-          const SizedBox(width: 3),
+          const Icon(Icons.schedule, size: 9, color: _grey),
+          const SizedBox(width: 2.5),
           const Text('Sending...',
-              style: TextStyle(color: _grey, fontSize: 9.5)),
+              style: TextStyle(color: _grey, fontSize: 8.8)),
         ] else ...[
           Text(
             edited ? 'Edited · $time' : time,
             style: TextStyle(
               color: light ? Colors.white70 : _grey,
-              fontSize: 9.8,
+              fontSize: 8.8,
             ),
           ),
           if (mine) ...[
-            const SizedBox(width: 5),
+            const SizedBox(width: 4),
             VReceipt(online: online, viewed: viewed, inChat: nowInChat),
           ],
         ],
@@ -1423,12 +1423,12 @@ class _ChatScreenState extends State<ChatScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
                             _timestampRow(m, light: mine && !deleted),
                           ],
                         ),
                       if (hasMedia || hasVoice || wholeLink != null) ...[
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 3),
                         if (!hasVoice)
                           Row(
                             mainAxisSize: MainAxisSize.min,
@@ -1477,14 +1477,14 @@ class _ChatScreenState extends State<ChatScreen> {
                 style: const TextStyle(color: Colors.white, fontSize: 15),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             const Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.schedule, size: 10.5, color: Colors.white70),
-                SizedBox(width: 3),
+                Icon(Icons.schedule, size: 9, color: Colors.white70),
+                SizedBox(width: 2.5),
                 Text('Sending...',
-                    style: TextStyle(color: Colors.white70, fontSize: 9.5)),
+                    style: TextStyle(color: Colors.white70, fontSize: 8.8)),
               ],
             ),
           ],

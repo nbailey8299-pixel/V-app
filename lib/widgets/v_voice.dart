@@ -41,7 +41,7 @@ Future<String> vUploadVoice(String path) async {
   }
 }
 
-/// Unique realistic waveform per voice note (seeded by url + duration)
+/// Unique spiky realistic waveform per voice note (seeded by url + duration)
 List<double> _barsFor(String seed, int ms, int count) {
   final fullSeed = '$seed|$ms';
   var h = 0x811c9dc5;
@@ -51,18 +51,24 @@ List<double> _barsFor(String seed, int ms, int count) {
   }
   final rnd = math.Random(h);
 
-  final f1 = 0.14 + rnd.nextDouble() * 0.18;
-  final f2 = 0.38 + rnd.nextDouble() * 0.28;
-  final p1 = rnd.nextDouble() * math.pi * 2;
-  final p2 = rnd.nextDouble() * math.pi * 2;
+  final bars = <double>[];
+  double cur = 0.35 + rnd.nextDouble() * 0.25;
 
-  return List<double>.generate(count, (i) {
-    final env =
-        (math.sin(i * f1 + p1) * 0.35 + math.sin(i * f2 + p2) * 0.25 + 0.48)
-            .clamp(0.0, 1.0);
-    final jitter = 0.25 + rnd.nextDouble() * 0.75;
-    return (0.14 + env * 0.50 + jitter * 0.30).clamp(0.12, 1.0);
-  });
+  for (var i = 0; i < count; i++) {
+    final r = rnd.nextDouble();
+    double delta = (rnd.nextDouble() - 0.5) * 0.38;
+    if (r < 0.16) {
+      delta += 0.42 + rnd.nextDouble() * 0.38; // occasional tall peak
+    } else if (r > 0.86) {
+      delta -= 0.22 + rnd.nextDouble() * 0.15; // occasional dip
+    }
+    cur = (cur + delta).clamp(0.14, 1.0);
+    // gently pull back toward mid so it keeps fluctuating
+    cur = (cur * 0.86 + 0.44 * 0.14).clamp(0.14, 1.0);
+    final harmonic = math.sin(i * 0.48 + (h % 7)) * 0.10;
+    bars.add((cur + harmonic).clamp(0.14, 1.0));
+  }
+  return bars;
 }
 
 String _fmtDur(Duration d) {
@@ -104,7 +110,7 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
   @override
   void initState() {
     super.initState();
-    _bars = _barsFor(widget.url, widget.ms, 36);
+    _bars = _barsFor(widget.url, widget.ms, 38);
     _dur = Duration(milliseconds: widget.ms > 0 ? widget.ms : 5000);
     _init();
   }
@@ -113,7 +119,7 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
   void didUpdateWidget(covariant VVoicePlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url || oldWidget.ms != widget.ms) {
-      _bars = _barsFor(widget.url, widget.ms, 36);
+      _bars = _barsFor(widget.url, widget.ms, 38);
       _dur = Duration(milliseconds: widget.ms > 0 ? widget.ms : 5000);
       _pos = Duration.zero;
       _playing = false;
@@ -217,48 +223,48 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
 
     return Container(
       width: pillWidth,
-      padding: const EdgeInsets.fromLTRB(12, 10, 14, 9),
+      padding: const EdgeInsets.fromLTRB(12, 9, 14, 8),
       decoration: BoxDecoration(
         color: _pillBg,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: _pillBorder, width: 0.9),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start, // align play with waveform top
         children: [
-          // Plain white play/pause triangle — NO circle
+          // Plain play/pause triangle — 24x24 aligns center with 24px waveform
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: _ready ? _toggle : null,
             child: SizedBox(
-              width: 26,
-              height: 26,
+              width: 24,
+              height: 24,
               child: Icon(
                 _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
                 color: Colors.white,
-                size: 24,
+                size: 23,
               ),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Thin vertical hairline bars distributed evenly, never stretched fat
+                // Thin spiky waveform bars, aligned with play button center
                 SizedBox(
-                  height: 26,
+                  height: 24,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       for (var i = 0; i < _bars.length; i++)
                         Container(
-                          width: 1.6, // thin hairline, fixed width
-                          height: 4 + (_bars[i] * 20),
+                          width: 1.5,
+                          height: 3 + (_bars[i] * 21),
                           decoration: BoxDecoration(
-                            color: i <= playedCount
+                            color: i < playedCount
                                 ? _waveActive
                                 : _waveIdle,
                             borderRadius: BorderRadius.circular(1.2),
@@ -267,15 +273,16 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 4),
-                // Bottom line: 00:05 left, timestamp + receipt right
+                const SizedBox(height: 2),
+                // Bottom line: smaller 00:05 left, smaller timestamp + receipt right
                 Row(
                   children: [
                     Text(
                       _fmtDur(_playing || _pos > Duration.zero ? _pos : _dur),
                       style: const TextStyle(
                         color: _grey,
-                        fontSize: 11,
+                        fontSize: 9.5,
+                        height: 1.0,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -431,8 +438,8 @@ class _VRecordBarState extends State<VRecordBar> {
           for (final v in showBars)
             AnimatedContainer(
               duration: const Duration(milliseconds: 90),
-              width: 1.6,
-              height: 4 + (v * 19),
+              width: 1.5,
+              height: 3 + (v * 21),
               decoration: BoxDecoration(
                 color: _paused
                     ? const Color(0xFF5C6278)
@@ -499,7 +506,7 @@ class _VRecordBarState extends State<VRecordBar> {
                           color: _paused
                               ? const Color(0xFFB8C0D4)
                               : Colors.white70,
-                          fontSize: 11.5,
+                          fontSize: 11,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -510,7 +517,7 @@ class _VRecordBarState extends State<VRecordBar> {
             ),
             const SizedBox(width: 8),
             GestureDetector(
-              onTap: (_starting || _finished) ? null : _finish,
+              onTap: (_starting || _finished) ? null : _send,
               child: Container(
                 width: 38,
                 height: 38,
@@ -526,5 +533,9 @@ class _VRecordBarState extends State<VRecordBar> {
         ),
       ),
     );
+  }
+
+  void _send() {
+    _finish();
   }
 }

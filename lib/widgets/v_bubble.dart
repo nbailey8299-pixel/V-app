@@ -69,11 +69,11 @@ class VReceipt extends StatelessWidget {
         ? const Color(0xFF4FA3FF)
         : const Color(0xFF80869A);
     return Container(
-      width: 11,
-      height: 11,
+      width: 8.5,
+      height: 8.5,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        border: Border.all(color: color, width: 1.5),
+        border: Border.all(color: color, width: 1.2),
         color: online ? color.withAlpha(60) : Colors.transparent,
       ),
     );
