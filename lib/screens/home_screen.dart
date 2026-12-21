@@ -13,6 +13,7 @@ import 'comms_screen.dart';
 import 'create_post_screen.dart';
 import 'home_widgets.dart';
 import 'notifications_page.dart';
+import 'profile_parts.dart' show loadHasStatus, loadProfilePosts;
 import 'profile_screen.dart';
 import 'search_screen.dart';
 import 'verified_badge.dart';
@@ -99,6 +100,8 @@ class _HomeScreenState extends State<HomeScreen> {
           .maybeSingle();
       return verifiedBadgeFor(me) != null;
     } catch (_) {
+      final cached = await OfflineCache.load('home_me');
+      if (cached is Map) return verifiedBadgeFor(cached) != null;
       return false;
     }
   }
@@ -532,6 +535,7 @@ class _HomeFeedState extends State<_HomeFeed>
   bool _pulling = false;
   bool _refreshing = false;
   bool _armed = false;
+  bool _prefetched = false;
 
   @override
   void initState() {
@@ -599,6 +603,119 @@ class _HomeFeedState extends State<_HomeFeed>
     setState(() {
       _posts = <Map<String, dynamic>>[...toAdd.reversed, ...kept];
     });
+    _prefetchPostMedia(_posts);
+  }
+
+  void _prefetchPostMedia(List<Map<String, dynamic>> posts) {
+    final urls = <String?>[];
+    for (final p in posts) {
+      final imgs = p['image_urls'];
+      if (imgs is List) {
+        for (final u in imgs) {
+          urls.add(u?.toString());
+        }
+      }
+      final prof = p['profiles'];
+      if (prof is Map) urls.add(prof['avatar_url']?.toString());
+      final comm = p['communities'];
+      if (comm is Map) urls.add(comm['avatar_url']?.toString());
+    }
+    VMediaCache.prefetch(urls.take(60));
+  }
+
+  Future<void> _prefetchAppData() async {
+    final uid = _sb.auth.currentUser?.id;
+    if (uid == null) return;
+    try {
+      // 1. Own full profile
+      final prof = await _sb
+          .from('profiles')
+          .select(
+              'username, display_name, avatar_url, banner_url, bio, game_tags, is_verified, account_type, paid_verified_until, game_uid, game_uid_game, links')
+          .eq('id', uid)
+          .maybeSingle();
+      if (prof != null) {
+        await OfflineCache.save('profile_$uid', prof);
+        VMediaCache.prefetch([
+          prof['avatar_url']?.toString(),
+          prof['banner_url']?.toString(),
+        ]);
+      }
+
+      // 2. Own posts
+      try {
+        final ownPosts = await loadProfilePosts(uid);
+        await OfflineCache.save('profile_posts_$uid', ownPosts);
+        _prefetchPostMedia(ownPosts);
+      } catch (_) {}
+
+      // 3. Own status
+      try {
+        final has = await loadHasStatus(uid);
+        await OfflineCache.save('profile_status_$uid', has);
+      } catch (_) {}
+
+      // 4. Comms chats
+      try {
+        final chats = await _sb.rpc('my_chats');
+        final list = [
+          for (final r in (chats as List)) Map<String, dynamic>.from(r as Map)
+        ];
+        await OfflineCache.save('comms_chats', list);
+        VMediaCache.prefetch(
+            list.map((c) => c['other_avatar']?.toString()));
+      } catch (_) {}
+
+      // 5. Comms groups
+      try {
+        final groups = await _sb.rpc('my_groups');
+        final list = [
+          for (final r in (groups as List)) Map<String, dynamic>.from(r as Map)
+        ];
+        await OfflineCache.save('comms_groups', list);
+        VMediaCache.prefetch(
+            list.map((g) => g['avatar_url']?.toString()));
+      } catch (_) {}
+
+      // 6. Communities overview + membership
+      try {
+        final mem = await _sb
+            .from('community_members')
+            .select('community_id, muted, role')
+            .eq('user_id', uid)
+            .eq('status', 'active');
+        final ids = <String>{};
+        final muted = <String, bool>{};
+        final roles = <String, String>{};
+        for (final r in mem) {
+          final id = r['community_id'].toString();
+          ids.add(id);
+          muted[id] = r['muted'] == true;
+          roles[id] = r['role'].toString();
+        }
+        final all = await _sb
+            .from('community_overview')
+            .select()
+            .order('is_verified', ascending: false)
+            .order('member_count', ascending: false)
+            .limit(120);
+        final allList = [
+          for (final r in all) Map<String, dynamic>.from(r as Map)
+        ];
+        final mine =
+            allList.where((c) => ids.contains(c['id'].toString())).toList();
+        final discover =
+            allList.where((c) => !ids.contains(c['id'].toString())).toList();
+        await OfflineCache.save('comm_mine', mine);
+        await OfflineCache.save('comm_discover', discover);
+        await OfflineCache.save('comm_muted', muted);
+        await OfflineCache.save('comm_roles', roles);
+        VMediaCache.prefetch([
+          for (final c in mine) c['avatar_url']?.toString(),
+          for (final c in discover.take(20)) c['avatar_url']?.toString(),
+        ]);
+      } catch (_) {}
+    } catch (_) {}
   }
 
   void _onScroll() {
@@ -609,7 +726,6 @@ class _HomeFeedState extends State<_HomeFeed>
   }
 
   Future<void> _loadInitial() async {
-    // 1. Instant cache hydration so offline cold start shows saved feed
     final cached = await OfflineCache.loadList('home_posts');
     if (mounted && cached.isNotEmpty && _posts.isEmpty) {
       setState(() {
@@ -617,6 +733,7 @@ class _HomeFeedState extends State<_HomeFeed>
         _initialLoading = false;
         _hasMore = cached.length >= 30;
       });
+      _prefetchPostMedia(cached);
     }
 
     if (mounted && _posts.isEmpty) {
@@ -626,7 +743,6 @@ class _HomeFeedState extends State<_HomeFeed>
       });
     }
 
-    // 2. Quiet network refresh while preserving any pending local uploads
     try {
       final posts = await _fetchPage(0);
       final cachedBefore = await OfflineCache.loadList('home_posts');
@@ -657,6 +773,13 @@ class _HomeFeedState extends State<_HomeFeed>
         _error = null;
       });
 
+      _prefetchPostMedia(merged);
+
+      if (!_prefetched) {
+        _prefetched = true;
+        unawaited(_prefetchAppData());
+      }
+
       unawaited(VMediaOutbox.flush());
     } catch (e) {
       final saved = await OfflineCache.loadList('home_posts');
@@ -669,10 +792,13 @@ class _HomeFeedState extends State<_HomeFeed>
           _hasMore = false;
           _error = null;
         });
+        _prefetchPostMedia(_posts);
       } else {
         setState(() {
           _initialLoading = false;
-          _error = '$e';
+          _error = vIsNetworkError(e)
+              ? "You're offline.\nConnect once to load your feed."
+              : 'Could not load posts. Pull down to try again.';
         });
       }
     }
@@ -701,6 +827,7 @@ class _HomeFeedState extends State<_HomeFeed>
         _hasMore = more.length >= 30;
         _loadingMore = false;
       });
+      _prefetchPostMedia(fresh);
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -834,6 +961,10 @@ class _HomeFeedState extends State<_HomeFeed>
       }
     }
     await OfflineCache.save('home_statuses', out);
+    VMediaCache.prefetch([
+      for (final s in out)
+        if (s['profiles'] is Map) (s['profiles'] as Map)['avatar_url']?.toString()
+    ]);
     return out;
   }
 
@@ -861,7 +992,15 @@ class _HomeFeedState extends State<_HomeFeed>
         return cached;
       }
     }
-    return await _fetchStatusesNetwork();
+    try {
+      return await _fetchStatusesNetwork();
+    } catch (_) {
+      final saved = await OfflineCache.load('home_statuses');
+      if (saved is List) {
+        return [for (final s in saved) Map<String, dynamic>.from(s as Map)];
+      }
+      return [];
+    }
   }
 
   Future<Map<String, dynamic>?> _fetchMeNetwork() async {
@@ -872,7 +1011,10 @@ class _HomeFeedState extends State<_HomeFeed>
         .select('avatar_url, display_name, username')
         .eq('id', user.id)
         .maybeSingle();
-    if (me != null) await OfflineCache.save('home_me', me);
+    if (me != null) {
+      await OfflineCache.save('home_me', me);
+      VMediaCache.downloadAndCache(me['avatar_url']?.toString());
+    }
     return me;
   }
 
@@ -891,7 +1033,11 @@ class _HomeFeedState extends State<_HomeFeed>
       unawaited(_refreshMeInBackground());
       return Map<String, dynamic>.from(saved);
     }
-    return await _fetchMeNetwork();
+    try {
+      return await _fetchMeNetwork();
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _reload() async {
@@ -1067,21 +1213,23 @@ class _HomeFeedState extends State<_HomeFeed>
         padding: const EdgeInsets.all(32),
         child: Center(
           child: Text(
-            'Could not load posts. Pull down to try again.\n\n$_error',
+            _error!,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: _grey, fontSize: 12),
+            style: const TextStyle(color: _grey, fontSize: 12.5, height: 1.4),
           ),
         ),
       );
     }
     if (_posts.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(32),
+      return Padding(
+        padding: const EdgeInsets.all(32),
         child: Center(
           child: Text(
-            'No posts yet. Tap + to make the first one.',
+            _offline
+                ? "You're offline.\nNo saved posts yet."
+                : 'No posts yet. Tap + to make the first one.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: _grey),
+            style: const TextStyle(color: _grey),
           ),
         ),
       );

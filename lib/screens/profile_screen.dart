@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../offline_cache.dart';
 import '../v_block.dart';
 import '../v_links.dart';
+import '../v_media_fast.dart';
 import 'chat_screen.dart';
 import 'home_widgets.dart';
 import 'photo_viewer_screen.dart';
@@ -52,13 +53,17 @@ class NormalProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<NormalProfileScreen> {
   final _sb = Supabase.instance.client;
-  late final String _uid = widget.userId ?? _sb.auth.currentUser!.id;
+  late final String _uid =
+      widget.userId ?? _sb.auth.currentUser?.id ?? 'unknown';
   late final bool _mine = _uid == _sb.auth.currentUser?.id;
   late Future<Map<String, dynamic>?> _profile = _loadProfileWithCache();
   late Future<List<Map<String, dynamic>>> _posts = _loadPostsWithCache();
   late Future<bool> _hasStatus = _loadHasStatusWithCache();
 
-  String get _me => _sb.auth.currentUser!.id;
+  bool _profileOffline = false;
+  bool _postsOffline = false;
+
+  String get _me => _sb.auth.currentUser?.id ?? '';
 
   Map<String, dynamic>? _conn;
   bool _connBusy = false;
@@ -68,6 +73,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
   @override
   void initState() {
     super.initState();
+    unawaited(VMediaCache.warm());
     _loadConn();
     vEnsureDeviceId();
     _loadBlock();
@@ -171,8 +177,10 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
       await _loadConn();
     } on PostgrestException catch (e) {
       _toast(e.message);
-    } catch (_) {
-      _toast('Something went wrong. Try again.');
+    } catch (e) {
+      _toast(vIsNetworkError(e)
+          ? 'No connection. Try again when online.'
+          : 'Something went wrong. Try again.');
     } finally {
       _connBusy = false;
     }
@@ -195,8 +203,10 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
           avatarUrl: p['avatar_url']?.toString(),
         ),
       ));
-    } catch (_) {
-      _toast('Could not open chat.');
+    } catch (e) {
+      _toast(vIsNetworkError(e)
+          ? 'No connection. Try again when online.'
+          : 'Could not open chat.');
     } finally {
       if (mounted) setState(() => _msgBusy = false);
     }
@@ -211,28 +221,20 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
         .maybeSingle();
   }
 
-  Future<Map<String, dynamic>?> _loadProfile() async {
-    final key = 'profile_$_uid';
-    try {
-      final row = await _fetchProfileNetwork();
-      if (row != null) await OfflineCache.save(key, row);
-      return row;
-    } catch (_) {
-      final cached = await OfflineCache.load(key);
-      if (cached is Map) return Map<String, dynamic>.from(cached);
-      rethrow;
-    }
-  }
-
   Future<void> _refreshProfileInBackground() async {
     try {
       final fresh = await _fetchProfileNetwork();
       if (fresh == null) return;
+      _profileOffline = false;
       await OfflineCache.save('profile_$_uid', fresh);
-      if (mounted) {
-        setState(() => _profile = Future.value(fresh));
-      }
-    } catch (_) {}
+      VMediaCache.prefetch([
+        fresh['avatar_url']?.toString(),
+        fresh['banner_url']?.toString(),
+      ]);
+      if (mounted) setState(() => _profile = Future.value(fresh));
+    } catch (e) {
+      if (vIsNetworkError(e)) _profileOffline = true;
+    }
   }
 
   Future<Map<String, dynamic>?> _loadProfileWithCache() async {
@@ -242,18 +244,32 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
       unawaited(_refreshProfileInBackground());
       return Map<String, dynamic>.from(cached);
     }
-    return await _loadProfile();
-  }
-
-  Future<List<Map<String, dynamic>>> _loadPosts() async {
-    final key = 'profile_posts_$_uid';
     try {
-      final list = await loadProfilePosts(_uid);
-      await OfflineCache.save(key, list);
-      return list;
-    } catch (_) {
-      final cached = await OfflineCache.loadList(key);
-      if (cached.isNotEmpty) return cached;
+      final fresh = await _fetchProfileNetwork();
+      if (fresh != null) {
+        await OfflineCache.save(key, fresh);
+        VMediaCache.prefetch([
+          fresh['avatar_url']?.toString(),
+          fresh['banner_url']?.toString(),
+        ]);
+      }
+      _profileOffline = false;
+      return fresh;
+    } catch (e) {
+      if (vIsNetworkError(e)) {
+        _profileOffline = true;
+        if (_mine) {
+          final homeMe = await OfflineCache.load('home_me');
+          if (homeMe is Map) {
+            return {
+              'username': homeMe['username'],
+              'display_name': homeMe['display_name'],
+              'avatar_url': homeMe['avatar_url'],
+            };
+          }
+        }
+        return null;
+      }
       rethrow;
     }
   }
@@ -261,11 +277,12 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
   Future<void> _refreshPostsInBackground() async {
     try {
       final fresh = await loadProfilePosts(_uid);
+      _postsOffline = false;
       await OfflineCache.save('profile_posts_$_uid', fresh);
-      if (mounted) {
-        setState(() => _posts = Future.value(fresh));
-      }
-    } catch (_) {}
+      if (mounted) setState(() => _posts = Future.value(fresh));
+    } catch (e) {
+      if (vIsNetworkError(e)) _postsOffline = true;
+    }
   }
 
   Future<List<Map<String, dynamic>>> _loadPostsWithCache() async {
@@ -275,19 +292,17 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
       unawaited(_refreshPostsInBackground());
       return cached;
     }
-    return await _loadPosts();
-  }
-
-  Future<bool> _loadHasStatus() async {
-    final key = 'profile_status_$_uid';
     try {
-      final v = await loadHasStatus(_uid);
-      await OfflineCache.save(key, v);
-      return v;
-    } catch (_) {
-      final cached = await OfflineCache.load(key);
-      if (cached is bool) return cached;
-      return false;
+      final fresh = await loadProfilePosts(_uid);
+      await OfflineCache.save(key, fresh);
+      _postsOffline = false;
+      return fresh;
+    } catch (e) {
+      if (vIsNetworkError(e)) {
+        _postsOffline = true;
+        return [];
+      }
+      rethrow;
     }
   }
 
@@ -295,9 +310,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     try {
       final fresh = await loadHasStatus(_uid);
       await OfflineCache.save('profile_status_$_uid', fresh);
-      if (mounted) {
-        setState(() => _hasStatus = Future.value(fresh));
-      }
+      if (mounted) setState(() => _hasStatus = Future.value(fresh));
     } catch (_) {}
   }
 
@@ -308,14 +321,20 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
       unawaited(_refreshStatusInBackground());
       return cached;
     }
-    return await _loadHasStatus();
+    try {
+      final fresh = await loadHasStatus(_uid);
+      await OfflineCache.save(key, fresh);
+      return fresh;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _reload() async {
     setState(() {
-      _profile = _loadProfile();
-      _posts = _loadPosts();
-      _hasStatus = _loadHasStatus();
+      _profile = _loadProfileWithCache();
+      _posts = _loadPostsWithCache();
+      _hasStatus = _loadHasStatusWithCache();
     });
     _loadConn();
     _loadBlock();
@@ -483,6 +502,8 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
 
   Future<void> _previewAvatar(String url) async {
     if (url.isEmpty) return;
+    final local = VMediaCache.localPath(url);
+    unawaited(VMediaCache.downloadAndCache(url));
     final open = await showDialog<bool>(
       context: context,
       barrierColor: Colors.black87,
@@ -493,21 +514,16 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
             child: SizedBox(
               width: 230,
               height: 230,
-              child: FutureBuilder<String?>(
-                future: OfflineCache.localPathForMedia(url),
-                builder: (context, snap) {
-                  final local = snap.data;
-                  if (local != null && local.isNotEmpty) {
-                    return Image.file(
-                      File(local),
+              child: local != null && File(local).existsSync()
+                  ? Image.file(File(local), fit: BoxFit.cover)
+                  : VMediaImage(
+                      url,
+                      width: 230,
+                      height: 230,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) =>
-                          Image.network(url, fit: BoxFit.cover),
-                    );
-                  }
-                  return Image.network(url, fit: BoxFit.cover);
-                },
-              ),
+                      backgroundColor: _dark,
+                      errorIcon: Icons.person,
+                    ),
             ),
           ),
         ),
@@ -554,7 +570,11 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
                 if (snap.connectionState != ConnectionState.done) {
                   return const _ProfileHeaderSkeleton();
                 }
-                if (snap.hasError || snap.data == null) {
+                if (snap.hasError) {
+                  return _offlineHeader(context);
+                }
+                if (snap.data == null) {
+                  if (_profileOffline) return _offlineHeader(context);
                   return _notFound(context);
                 }
                 return _header(context, snap.data!);
@@ -567,6 +587,28 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _offlineHeader(BuildContext context) {
+    return SafeArea(
+      bottom: false,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        IconButton(
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
+        ),
+        const Padding(
+          padding: EdgeInsets.all(40),
+          child: Center(
+            child: Text(
+              "You're offline.\nConnect once to load this profile.",
+              textAlign: TextAlign.center,
+              style: TextStyle(color: _grey, height: 1.4),
+            ),
+          ),
+        ),
+      ]),
     );
   }
 
@@ -610,6 +652,13 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     final top = MediaQuery.of(context).padding.top;
     final bannerH = top + 132;
     final hasUid = uid.isNotEmpty && uidGame.isNotEmpty;
+    final localBanner = VMediaCache.localPath(banner);
+    if (banner.startsWith('http') && localBanner == null) {
+      unawaited(VMediaCache.downloadAndCache(banner));
+    }
+    if (avatar.startsWith('http')) {
+      unawaited(VMediaCache.downloadAndCache(avatar));
+    }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(
@@ -624,32 +673,18 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
             child: Stack(fit: StackFit.expand, children: [
               if (banner.isEmpty)
                 const ColoredBox(color: _dark)
+              else if (localBanner != null && File(localBanner).existsSync())
+                Image.file(
+                  File(localBanner),
+                  fit: BoxFit.cover,
+                  errorBuilder: (c, e, s) => const ColoredBox(color: _dark),
+                )
               else
-                FutureBuilder<String?>(
-                  future: OfflineCache.localPathForMedia(banner),
-                  builder: (context, snap) {
-                    final local = snap.data;
-                    if (local != null && local.isNotEmpty) {
-                      return Image.file(
-                        File(local),
-                        fit: BoxFit.cover,
-                        errorBuilder: (c, e, s) => Image.network(
-                          banner,
-                          fit: BoxFit.cover,
-                          errorBuilder: (c2, e2, s2) =>
-                              const ColoredBox(color: _dark),
-                        ),
-                      );
-                    }
-                    return Image.network(
-                      banner,
-                      fit: BoxFit.cover,
-                      errorBuilder: (c, e, s) =>
-                          const ColoredBox(color: _dark),
-                    );
-                  },
+                Image.network(
+                  banner,
+                  fit: BoxFit.cover,
+                  errorBuilder: (c, e, s) => const ColoredBox(color: _dark),
                 ),
-              // Blended bottom into black
               const DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
@@ -786,7 +821,6 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     ]);
   }
 
-  /// Only Posts, centered, no box/circle and no Reposts.
   Widget _singlePostsTab() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(19, 18, 19, 0),
@@ -838,25 +872,37 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
           ]);
         }
         if (snap.hasError) {
-          return Padding(
-            padding: const EdgeInsets.all(32),
+          return const Padding(
+            padding: EdgeInsets.all(32),
             child: Center(
               child: Text(
-                  'Could not load posts. Pull down to try again.\n\n${snap.error}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: _grey, fontSize: 12)),
+                'Could not load posts. Pull down to try again.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: _grey, fontSize: 12.5, height: 1.4),
+              ),
             ),
           );
         }
         final posts = snap.data ?? [];
         if (posts.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.all(44),
+          return Padding(
+            padding: const EdgeInsets.all(44),
             child: Center(
-              child: Text('No posts yet.', style: TextStyle(color: _grey)),
+              child: Text(
+                _postsOffline
+                    ? "You're offline.\nNo saved posts yet."
+                    : 'No posts yet.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: _grey, height: 1.4),
+              ),
             ),
           );
         }
+        VMediaCache.prefetch([
+          for (final p in posts.take(15))
+            for (final u in (p['image_urls'] as List? ?? const []))
+              u?.toString(),
+        ]);
         return Column(children: [
           for (final p in posts)
             if ((p['image_urls'] as List? ?? const []).isNotEmpty)

@@ -11,8 +11,29 @@ import 'offline_cache.dart';
 
 class VMediaCache {
   VMediaCache._();
+
   static final Map<String, String> _mem = {};
+  static final Set<String> _downloading = {};
+  static final StreamController<String> _changes =
+      StreamController<String>.broadcast();
   static bool _warmed = false;
+
+  static Stream<String> get changes => _changes.stream;
+
+  static Directory _cacheDir() =>
+      Directory('${Directory.systemTemp.path}/v_media_cache');
+
+  static String _hashUrl(String url) {
+    var h1 = 0x811c9dc5;
+    var h2 = 0x9e3779b9;
+    for (final c in url.codeUnits) {
+      h1 ^= c;
+      h1 = (h1 * 0x01000193) & 0xFFFFFFFF;
+      h2 ^= (c + 31);
+      h2 = (h2 * 0x85ebca6b) & 0xFFFFFFFF;
+    }
+    return '${h1.toRadixString(16)}_${h2.toRadixString(16)}';
+  }
 
   static Future<void> warm() async {
     if (_warmed) return;
@@ -22,7 +43,9 @@ class VMediaCache {
       if (raw is Map) {
         for (final e in raw.entries) {
           final p = e.value?.toString() ?? '';
-          if (p.isNotEmpty) _mem[e.key.toString()] = p;
+          if (p.isNotEmpty && File(p).existsSync()) {
+            _mem[e.key.toString()] = p;
+          }
         }
       }
     } catch (_) {}
@@ -31,7 +54,7 @@ class VMediaCache {
         unawaited(VMediaOutbox.flush());
       });
     } catch (_) {}
-    Timer.periodic(const Duration(seconds: 20), (_) {
+    Timer.periodic(const Duration(seconds: 15), (_) {
       unawaited(VMediaOutbox.flush());
     });
     unawaited(VMediaOutbox.flush());
@@ -46,11 +69,67 @@ class VMediaCache {
       return null;
     }
     final cached = _mem[u];
-    if (cached != null && cached.isNotEmpty) {
-      if (File(cached).existsSync()) return cached;
-      _mem.remove(u);
+    if (cached != null && cached.isNotEmpty && File(cached).existsSync()) {
+      return cached;
     }
+    // Deterministic disk lookup independent of SharedPreferences map
+    try {
+      final dir = _cacheDir();
+      final path = '${dir.path}/${_hashUrl(u)}.vimg';
+      if (File(path).existsSync()) {
+        _mem[u] = path;
+        return path;
+      }
+    } catch (_) {}
     return null;
+  }
+
+  static Future<void> downloadAndCache(String? url) async {
+    if (url == null || url.isEmpty) return;
+    if (!url.startsWith('http://') && !url.startsWith('https://')) return;
+    if (kIsWeb) return;
+    if (_downloading.contains(url)) return;
+    if (localPath(url) != null) return;
+
+    _downloading.add(url);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      final res = await req.close();
+      if (res.statusCode != 200) return;
+
+      final bytes = BytesBuilder(copy: false);
+      var total = 0;
+      await for (final chunk in res) {
+        total += chunk.length;
+        if (total > 8 * 1024 * 1024) return; // cap at 8MB
+        bytes.add(chunk);
+      }
+      final data = bytes.takeBytes();
+      if (data.isEmpty) return;
+
+      final dir = _cacheDir();
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final file = File('${dir.path}/${_hashUrl(url)}.vimg');
+      await file.writeAsBytes(data, flush: false);
+      _mem[url] = file.path;
+      if (!_changes.isClosed) _changes.add(url);
+      await OfflineCache.registerMediaLocalPath(url, file.path);
+    } catch (_) {
+      // offline or network error: ignore
+    } finally {
+      _downloading.remove(url);
+      client.close(force: true);
+    }
+  }
+
+  static void prefetch(Iterable<String?> urls) {
+    for (final u in urls) {
+      if (u != null && u.isNotEmpty) {
+        unawaited(downloadAndCache(u));
+      }
+    }
   }
 
   static Future<String> saveBytes(Uint8List bytes, {String ext = 'jpg'}) async {
@@ -64,6 +143,12 @@ class VMediaCache {
   }
 
   static Future<String> saveFile(File src, {String ext = 'bin'}) async {
+    if (!src.existsSync()) return src.path;
+    try {
+      // Avoid copying large files (e.g. videos) to keep upload start instant
+      final len = await src.length();
+      if (len > 2 * 1024 * 1024) return src.path;
+    } catch (_) {}
     if (src.parent.path.contains('${Platform.pathSeparator}v_media')) {
       return src.path;
     }
@@ -188,7 +273,7 @@ class VMediaCache {
   }
 }
 
-class VMediaImage extends StatelessWidget {
+class VMediaImage extends StatefulWidget {
   const VMediaImage(
     this.url, {
     super.key,
@@ -206,31 +291,65 @@ class VMediaImage extends StatelessWidget {
   final Color backgroundColor;
   final IconData errorIcon;
 
+  @override
+  State<VMediaImage> createState() => _VMediaImageState();
+}
+
+class _VMediaImageState extends State<VMediaImage> {
+  StreamSubscription<String>? _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = VMediaCache.changes.listen((url) {
+      if (mounted && url == widget.url) setState(() {});
+    });
+    _tryCache();
+  }
+
+  @override
+  void didUpdateWidget(covariant VMediaImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) _tryCache();
+  }
+
+  void _tryCache() {
+    if (VMediaCache.localPath(widget.url) == null) {
+      unawaited(VMediaCache.downloadAndCache(widget.url));
+    }
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
   Widget _fallback() => Container(
-        width: width,
-        height: height,
-        color: backgroundColor,
-        child: Icon(errorIcon, color: const Color(0xFF8A8A8A)),
+        width: widget.width,
+        height: widget.height,
+        color: widget.backgroundColor,
+        child: Icon(widget.errorIcon, color: const Color(0xFF8A8A8A)),
       );
 
   @override
   Widget build(BuildContext context) {
-    final local = VMediaCache.localPath(url);
+    final local = VMediaCache.localPath(widget.url);
     if (local != null) {
       return Image.file(
         File(local),
-        width: width,
-        height: height,
-        fit: fit,
+        width: widget.width,
+        height: widget.height,
+        fit: widget.fit,
         errorBuilder: (c, e, s) => _fallback(),
       );
     }
-    if (url.startsWith('http')) {
+    if (widget.url.startsWith('http')) {
       return Image.network(
-        url,
-        width: width,
-        height: height,
-        fit: fit,
+        widget.url,
+        width: widget.width,
+        height: widget.height,
+        fit: widget.fit,
         loadingBuilder: (context, child, progress) =>
             progress == null ? child : _fallback(),
         errorBuilder: (c, e, s) => _fallback(),
@@ -406,6 +525,7 @@ class _VLocalVideoPreviewState extends State<VLocalVideoPreview> {
 
 class VMediaOutbox {
   VMediaOutbox._();
+
   static bool _flushing = false;
   static final ValueNotifier<int> homeFeedTick = ValueNotifier<int>(0);
 
@@ -413,7 +533,29 @@ class VMediaOutbox {
     if (_flushing) return;
     _flushing = true;
     try {
-      await OfflineCache.flushOutbox(_handle, maxAttempts: 999999);
+      // Parallel batch for chat media (3 at a time) to speed up multi-send
+      final actions = await OfflineCache.outbox();
+      final chatMedia = <Map<String, dynamic>>[
+        for (final a in actions)
+          if (a['type'] == 'chat_media') a
+      ];
+      for (var i = 0; i < chatMedia.length; i += 3) {
+        final end = (i + 3).clamp(0, chatMedia.length);
+        final chunk = chatMedia.sublist(i, end);
+        await Future.wait([
+          for (final a in chunk)
+            () async {
+              try {
+                final ok = await _uploadChatMedia(a);
+                if (ok) {
+                  await OfflineCache.removeAction(a['_local_id'].toString());
+                }
+              } catch (_) {}
+            }()
+        ]);
+      }
+
+      await OfflineCache.flushOutbox(_handle);
     } catch (_) {
     } finally {
       _flushing = false;
@@ -480,22 +622,23 @@ class VMediaOutbox {
 
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final bucket = payload['photo_bucket']?.toString() ?? 'post-images';
-    final localPaths = [
+    final localPaths = <String>[
       for (final p in (payload['image_local_paths'] as List? ?? const []))
         p.toString()
     ];
-    final ratios = [
+    final ratios = <double>[
       for (final r in (payload['image_ratios'] as List? ?? const []))
         (r as num).toDouble()
     ];
 
-    final urls = <String>[];
-    for (var i = 0; i < localPaths.length; i++) {
+    final urls = List<String?>.filled(localPaths.length, null);
+
+    Future<void> uploadPhoto(int i) async {
       final lp = localPaths[i];
-      if (!File(lp).existsSync()) continue;
+      if (!File(lp).existsSync()) return;
       var mime = VMediaCache.mimeFromName(lp);
       var ext = VMediaCache.extFromName(lp);
-      if (mime == 'application/octet-stream') {
+      if (mime == 'application/octet-stream' || ext == 'bin') {
         final bytes = await VMediaCache.readBytes(lp);
         mime = VMediaCache.detectMime(bytes);
         ext = VMediaCache.extForMime(mime, fallback: 'jpg');
@@ -508,12 +651,13 @@ class VMediaOutbox {
           );
       final url = sb.storage.from(bucket).getPublicUrl(remotePath);
       await VMediaCache.register(url, lp);
-      urls.add(url);
+      urls[i] = url;
     }
 
     String? videoUrl;
-    final vPath = payload['video_local_path']?.toString() ?? '';
-    if (vPath.isNotEmpty && File(vPath).existsSync()) {
+    Future<void> uploadVideo() async {
+      final vPath = payload['video_local_path']?.toString() ?? '';
+      if (vPath.isEmpty || !File(vPath).existsSync()) return;
       final vMime = payload['video_mime']?.toString() ?? 'video/mp4';
       final vExt = VMediaCache.extFromName(vPath);
       final remotePath = '$authorId/$stamp.$vExt';
@@ -523,12 +667,13 @@ class VMediaOutbox {
             fileOptions: FileOptions(contentType: vMime),
           );
       videoUrl = sb.storage.from('post-videos').getPublicUrl(remotePath);
-      await VMediaCache.register(videoUrl, vPath);
+      await VMediaCache.register(videoUrl!, vPath);
     }
 
     String? audioUrl;
-    final aPath = payload['audio_local_path']?.toString() ?? '';
-    if (aPath.isNotEmpty && File(aPath).existsSync()) {
+    Future<void> uploadAudio() async {
+      final aPath = payload['audio_local_path']?.toString() ?? '';
+      if (aPath.isEmpty || !File(aPath).existsSync()) return;
       final aMime = payload['audio_mime']?.toString() ?? 'audio/mp4';
       final aExt = payload['audio_ext']?.toString() ?? 'm4a';
       final remotePath = '$authorId/$stamp.$aExt';
@@ -538,14 +683,26 @@ class VMediaOutbox {
             fileOptions: FileOptions(contentType: aMime),
           );
       audioUrl = sb.storage.from('post-audio').getPublicUrl(remotePath);
-      await VMediaCache.register(audioUrl, aPath);
+      await VMediaCache.register(audioUrl!, aPath);
     }
+
+    // Upload photos + video + audio in parallel for much faster posts
+    await Future.wait([
+      for (var i = 0; i < localPaths.length; i++) uploadPhoto(i),
+      uploadVideo(),
+      uploadAudio(),
+    ]);
+
+    final finalUrls = <String>[
+      for (final u in urls)
+        if (u != null) u
+    ];
 
     final body = (payload['body'] ?? '').toString().trim();
     final row = await sb.from('posts').insert({
       'author_id': authorId,
       'body': body.isEmpty ? null : body,
-      'image_urls': urls,
+      'image_urls': finalUrls,
       'image_ratios': ratios,
       if ((payload['game_tags'] as List?)?.isNotEmpty == true)
         'game_tags': payload['game_tags'],

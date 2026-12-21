@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../offline_cache.dart';
+import '../v_media_fast.dart';
 import 'community_screen.dart';
 import 'community_widgets.dart';
 
@@ -10,7 +11,6 @@ const _soft = Color(0xFFD5DAE3);
 const _green = Color(0xFF4ADE80);
 const _line = Color(0xFF262A33);
 
-/// The "Community" tab of Comms.
 class CommunityTab extends StatefulWidget {
   const CommunityTab({super.key});
 
@@ -81,18 +81,26 @@ class _CommunityTabState extends State<CommunityTab> {
         _discover = cachedDiscover;
         _loading = false;
       });
+      VMediaCache.prefetch([
+        for (final c in _mine) c['avatar_url']?.toString(),
+        for (final c in _discover.take(20)) c['avatar_url']?.toString(),
+      ]);
     }
   }
 
   Future<void> _load() async {
+    await _hydrateFromCache();
     final uid = _sb.auth.currentUser?.id;
     if (uid == null) {
-      await _hydrateFromCache();
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          if (_mine.isEmpty && _discover.isEmpty) _offline = true;
+        });
+      }
       return;
     }
 
-    await _hydrateFromCache();
     if (mounted && (_mine.isNotEmpty || _discover.isNotEmpty)) {
       _loading = false;
     }
@@ -137,6 +145,10 @@ class _CommunityTabState extends State<CommunityTab> {
         _loading = false;
         _offline = false;
       });
+      VMediaCache.prefetch([
+        for (final c in mine) c['avatar_url']?.toString(),
+        for (final c in other.take(20)) c['avatar_url']?.toString(),
+      ]);
     } catch (e) {
       if (!mounted) return;
       if (_mine.isNotEmpty || _discover.isNotEmpty) {
@@ -145,8 +157,13 @@ class _CommunityTabState extends State<CommunityTab> {
           _offline = true;
         });
       } else {
-        setState(() => _loading = false);
-        _toast('Could not load communities: $e', secs: 8);
+        setState(() {
+          _loading = false;
+          _offline = vIsNetworkError(e);
+        });
+        if (!vIsNetworkError(e)) {
+          _toast('Could not load communities.');
+        }
       }
     }
   }
@@ -194,10 +211,14 @@ class _CommunityTabState extends State<CommunityTab> {
         _toast('Could not join: ${e.message}');
       }
     } catch (e) {
-      final t = e.toString();
-      _toast(t.contains('removed')
-          ? "You can't join this community."
-          : 'Could not join. Try again.');
+      if (vIsNetworkError(e)) {
+        _toast('No connection. Try again when online.');
+      } else {
+        final t = e.toString();
+        _toast(t.contains('removed')
+            ? "You can't join this community."
+            : 'Could not join. Try again.');
+      }
     }
   }
 
@@ -686,11 +707,14 @@ class _CommunityTabState extends State<CommunityTab> {
                   padding: const EdgeInsets.all(48),
                   child: Center(
                     child: Text(
-                      _query.isEmpty
-                          ? 'No communities yet.'
-                          : 'No communities match "$_query".',
+                      _query.isNotEmpty
+                          ? 'No communities match "$_query".'
+                          : (_offline
+                              ? "You're offline.\nConnect once to load communities."
+                              : 'No communities yet.'),
                       textAlign: TextAlign.center,
-                      style: const TextStyle(color: _grey, fontSize: 13),
+                      style: const TextStyle(
+                          color: _grey, fontSize: 13, height: 1.4),
                     ),
                   ),
                 ),

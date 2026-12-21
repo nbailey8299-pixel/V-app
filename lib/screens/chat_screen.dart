@@ -103,6 +103,7 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _recording = false;
   bool _blocked = false;
   bool _otherTyping = false;
+  bool _offline = false;
   Timer? _typingDebounce;
 
   Map<String, dynamic>? _receipt;
@@ -288,6 +289,7 @@ class _ChatScreenState extends State<ChatScreen> {
           .maybeSingle();
       if (mounted && p != null) {
         setState(() => _otherProfile = Map<String, dynamic>.from(p));
+        VMediaCache.downloadAndCache(p['avatar_url']?.toString());
       }
     } catch (_) {}
   }
@@ -314,8 +316,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _loadBlock() async {
-    final b = await vIsBlocked(widget.otherId);
-    if (mounted) setState(() => _blocked = b);
+    try {
+      final b = await vIsBlocked(widget.otherId);
+      if (mounted) setState(() => _blocked = b);
+    } catch (_) {}
   }
 
   @override
@@ -359,9 +363,10 @@ class _ChatScreenState extends State<ChatScreen> {
         _msgs = list;
         _loading = false;
         _hasMore = list.length == 50;
+        _offline = false;
       });
       _markRead();
-    } catch (_) {
+    } catch (e) {
       final saved = await OfflineCache.load('chat_${widget.conversationId}');
       if (!mounted) return;
       if (saved is List) {
@@ -370,9 +375,13 @@ class _ChatScreenState extends State<ChatScreen> {
             for (final x in saved) Map<String, dynamic>.from(x as Map),
           ];
           _loading = false;
+          _offline = vIsNetworkError(e);
         });
       } else {
-        setState(() => _loading = false);
+        setState(() {
+          _loading = false;
+          _offline = vIsNetworkError(e);
+        });
       }
     }
   }
@@ -392,10 +401,13 @@ class _ChatScreenState extends State<ChatScreen> {
         setState(() {
           _msgs = list;
           _loading = false;
+          _offline = false;
         });
         _markRead();
         unawaited(_loadPending());
-      }, onError: (_) {});
+      }, onError: (_) {
+        if (mounted) setState(() => _offline = true);
+      });
     } catch (_) {}
   }
 
@@ -618,13 +630,13 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final x = await ImagePicker().pickVideo(
         source: camera ? ImageSource.camera : ImageSource.gallery,
-        maxDuration: const Duration(seconds: 90),
+        maxDuration: const Duration(seconds: 60),
       );
       if (x == null) return;
       final f = File(x.path);
       if (!f.existsSync()) return;
-      if (await f.length() > 30 * 1024 * 1024) {
-        _toast('Video is over 30 MB. Pick a shorter clip.');
+      if (await f.length() > 25 * 1024 * 1024) {
+        _toast('Video is over 25 MB. Pick a shorter clip.');
         return;
       }
       final name = x.name.isNotEmpty ? x.name : x.path.split('/').last;
@@ -650,8 +662,8 @@ class _ChatScreenState extends State<ChatScreen> {
       String localPath;
       final ext = VMediaCache.extFromName(f.name);
       if (f.path.isNotEmpty && File(f.path).existsSync()) {
-        localPath =
-            await VMediaCache.saveFile(File(f.path), ext: ext.isEmpty ? 'bin' : ext);
+        localPath = await VMediaCache.saveFile(File(f.path),
+            ext: ext.isEmpty ? 'bin' : ext);
       } else {
         final bytes = await f.readAsBytes();
         localPath =
@@ -975,17 +987,13 @@ class _ChatScreenState extends State<ChatScreen> {
                 child: const Icon(Icons.broken_image, color: _grey),
               ),
             )
-          : Image.network(
+          : VMediaImage(
               url,
               width: 220,
               height: 220,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Container(
-                width: 200,
-                height: 140,
-                color: const Color(0xFF1A1A1A),
-                child: const Icon(Icons.broken_image, color: _grey),
-              ),
+              backgroundColor: const Color(0xFF1A1A1A),
+              errorIcon: Icons.broken_image,
             );
       return Padding(
         padding: const EdgeInsets.only(bottom: 6),
@@ -1306,7 +1314,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       cursorColor: Colors.white,
                       style: const TextStyle(color: Colors.white, fontSize: 16),
                       decoration: InputDecoration(
-                        hintText: 'Message',
+                        hintText: _offline ? 'Offline — message will queue' : 'Message',
                         hintStyle: const TextStyle(color: _grey),
                         suffixIcon: has
                             ? null
@@ -1370,6 +1378,18 @@ class _ChatScreenState extends State<ChatScreen> {
       body: Column(children: [
         _header(),
         Container(height: 1, color: _line),
+        if (_offline && (_msgs.isNotEmpty || pendingAll.isNotEmpty))
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+            color: const Color(0xFF101216),
+            child: const Row(children: [
+              Icon(Icons.cloud_off_rounded, size: 14, color: _grey),
+              SizedBox(width: 8),
+              Text("You're offline. Showing saved messages.",
+                  style: TextStyle(color: _grey, fontSize: 12)),
+            ]),
+          ),
         Expanded(
           child: _loading
               ? const SingleChildScrollView(
@@ -1378,9 +1398,15 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 )
               : (_msgs.isEmpty && pendingAll.isEmpty)
-                  ? const Center(
-                      child: Text('Say hi',
-                          style: TextStyle(color: _grey, fontSize: 16)),
+                  ? Center(
+                      child: Text(
+                        _offline
+                            ? "You're offline.\nNo saved messages yet."
+                            : 'Say hi',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: _grey, fontSize: 16, height: 1.4),
+                      ),
                     )
                   : ListView.builder(
                       controller: _scroll,

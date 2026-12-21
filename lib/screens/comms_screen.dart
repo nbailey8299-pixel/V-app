@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../offline_cache.dart';
+import '../v_media_fast.dart';
 import 'chat_screen.dart';
 import 'community_tab.dart';
 import 'group_chat_screen.dart';
@@ -28,12 +29,68 @@ class _CommsScreenState extends State<CommsScreen> {
   late Future<List<Map<String, dynamic>>> _chats = _loadChats();
   late Future<List<Map<String, dynamic>>> _groups = _loadGroups();
 
-  String get _me => _sb.auth.currentUser!.id;
+  String get _me => _sb.auth.currentUser?.id ?? '';
 
   List<Map<String, dynamic>>? _cachedChats;
   List<Map<String, dynamic>>? _cachedGroups;
   bool _offline = false;
   bool _groupsOffline = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_warmOffline());
+  }
+
+  Future<void> _warmOffline() async {
+    try {
+      await _fetchChatsNetwork();
+    } catch (_) {}
+    try {
+      await _fetchGroupsNetwork();
+    } catch (_) {}
+    try {
+      await _prefetchCommunities();
+    } catch (_) {}
+  }
+
+  Future<void> _prefetchCommunities() async {
+    final uid = _sb.auth.currentUser?.id;
+    if (uid == null) return;
+    final mem = await _sb
+        .from('community_members')
+        .select('community_id, muted, role')
+        .eq('user_id', uid)
+        .eq('status', 'active');
+    final ids = <String>{};
+    final muted = <String, bool>{};
+    final roles = <String, String>{};
+    for (final r in mem) {
+      final id = r['community_id'].toString();
+      ids.add(id);
+      muted[id] = r['muted'] == true;
+      roles[id] = r['role'].toString();
+    }
+    final all = await _sb
+        .from('community_overview')
+        .select()
+        .order('is_verified', ascending: false)
+        .order('member_count', ascending: false)
+        .limit(120);
+    final allList = [for (final r in all) Map<String, dynamic>.from(r as Map)];
+    final mine =
+        allList.where((c) => ids.contains(c['id'].toString())).toList();
+    final discover =
+        allList.where((c) => !ids.contains(c['id'].toString())).toList();
+    await OfflineCache.save('comm_mine', mine);
+    await OfflineCache.save('comm_discover', discover);
+    await OfflineCache.save('comm_muted', muted);
+    await OfflineCache.save('comm_roles', roles);
+    VMediaCache.prefetch([
+      for (final c in mine) c['avatar_url']?.toString(),
+      for (final c in discover.take(20)) c['avatar_url']?.toString(),
+    ]);
+  }
 
   Future<List<Map<String, dynamic>>> _fetchChatsNetwork() async {
     try {
@@ -44,8 +101,9 @@ class _CommsScreenState extends State<CommsScreen> {
       _cachedChats = list;
       _offline = false;
       await OfflineCache.save('comms_chats', list);
+      VMediaCache.prefetch(list.map((c) => c['other_avatar']?.toString()));
       return list;
-    } catch (_) {
+    } catch (e) {
       final cached =
           _cachedChats ?? await OfflineCache.loadList('comms_chats');
       if (cached.isNotEmpty) {
@@ -64,6 +122,7 @@ class _CommsScreenState extends State<CommsScreen> {
         setState(() {
           _cachedChats = fresh;
           _chats = Future.value(fresh);
+          _offline = false;
         });
       }
     } catch (_) {
@@ -108,8 +167,9 @@ class _CommsScreenState extends State<CommsScreen> {
       _cachedGroups = list;
       _groupsOffline = false;
       await OfflineCache.save('comms_groups', list);
+      VMediaCache.prefetch(list.map((g) => g['avatar_url']?.toString()));
       return list;
-    } catch (_) {
+    } catch (e) {
       final cached =
           _cachedGroups ?? await OfflineCache.loadList('comms_groups');
       if (cached.isNotEmpty) {
@@ -128,6 +188,7 @@ class _CommsScreenState extends State<CommsScreen> {
         setState(() {
           _cachedGroups = fresh;
           _groups = Future.value(fresh);
+          _groupsOffline = false;
         });
       }
     } catch (_) {
@@ -309,9 +370,14 @@ class _CommsScreenState extends State<CommsScreen> {
                   );
                 }
                 if (snap.hasError) {
-                  return const Center(
-                    child: Text('Could not load your connections.',
-                        style: TextStyle(color: _grey)),
+                  return Center(
+                    child: Text(
+                      vIsNetworkError(snap.error)
+                          ? "You're offline.\nConnect to start a new chat."
+                          : 'Could not load your connections.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: _grey),
+                    ),
                   );
                 }
                 final people = snap.data ?? [];
@@ -549,14 +615,21 @@ class _CommsScreenState extends State<CommsScreen> {
             );
           }
           if (snap.hasError) {
+            final cached = _cachedGroups;
+            if (cached != null && cached.isNotEmpty) {
+              return _groupRows(cached);
+            }
+            final off = vIsNetworkError(snap.error);
             return ListView(children: [
               const SizedBox(height: 120),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32),
+                padding: const EdgeInsets.symmetric(horizontal: 40),
                 child: Text(
-                  'Could not load groups.\n\n${snap.error}',
+                  off
+                      ? "You're offline.\nConnect once to load your groups. They'll stay saved after that."
+                      : "Could not load groups.\nPull down to try again.",
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: _grey, fontSize: 12),
+                  style: const TextStyle(color: _grey, height: 1.45),
                 ),
               ),
             ]);
@@ -583,26 +656,30 @@ class _CommsScreenState extends State<CommsScreen> {
               ),
             ]);
           }
-          return ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 76),
-            itemCount: groups.length + (_groupsOffline ? 1 : 0),
-            itemBuilder: (context, i) {
-              if (_groupsOffline && i == 0) {
-                return const Padding(
-                  padding: EdgeInsets.only(bottom: 10),
-                  child: Row(children: [
-                    Icon(Icons.wifi_off_rounded, size: 16, color: _grey),
-                    SizedBox(width: 8),
-                    Text("You're offline. Showing saved groups.",
-                        style: TextStyle(color: _grey, fontSize: 13)),
-                  ]),
-                );
-              }
-              return _groupCard(groups[_groupsOffline ? i - 1 : i]);
-            },
-          );
+          return _groupRows(groups);
         },
       ),
+    );
+  }
+
+  Widget _groupRows(List<Map<String, dynamic>> groups) {
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 76),
+      itemCount: groups.length + (_groupsOffline ? 1 : 0),
+      itemBuilder: (context, i) {
+        if (_groupsOffline && i == 0) {
+          return const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Row(children: [
+              Icon(Icons.wifi_off_rounded, size: 16, color: _grey),
+              SizedBox(width: 8),
+              Text("You're offline. Showing saved groups.",
+                  style: TextStyle(color: _grey, fontSize: 13)),
+            ]),
+          );
+        }
+        return _groupCard(groups[_groupsOffline ? i - 1 : i]);
+      },
     );
   }
 
@@ -768,22 +845,25 @@ class _CommsScreenState extends State<CommsScreen> {
         builder: (context, snap) {
           final cached = _cachedChats;
           if (snap.connectionState != ConnectionState.done) {
-            if (cached != null) return _chatRows(cached);
+            if (cached != null && cached.isNotEmpty) return _chatRows(cached);
             return const Center(
               child: CircularProgressIndicator(
                   strokeWidth: 2, color: Colors.white),
             );
           }
           if (snap.hasError) {
-            if (cached != null) return _chatRows(cached);
-            return ListView(children: const [
-              SizedBox(height: 120),
+            if (cached != null && cached.isNotEmpty) return _chatRows(cached);
+            final off = vIsNetworkError(snap.error);
+            return ListView(children: [
+              const SizedBox(height: 120),
               Padding(
-                padding: EdgeInsets.symmetric(horizontal: 40),
+                padding: const EdgeInsets.symmetric(horizontal: 40),
                 child: Text(
-                  "Can't reach V right now.\nCheck your internet, then pull down to try again.",
+                  off
+                      ? "You're offline.\nConnect once to load your chats. They'll stay saved after that."
+                      : "Can't reach V right now.\nCheck your internet, then pull down to try again.",
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: _grey, height: 1.4),
+                  style: const TextStyle(color: _grey, height: 1.45),
                 ),
               ),
             ]);
@@ -1015,9 +1095,14 @@ class _NewGroupSheetState extends State<_NewGroupSheet> {
                   );
                 }
                 if (snap.hasError) {
-                  return const Center(
-                    child: Text('Could not load your connections.',
-                        style: TextStyle(color: _grey)),
+                  return Center(
+                    child: Text(
+                      vIsNetworkError(snap.error)
+                          ? "You're offline.\nConnect to create a group."
+                          : 'Could not load your connections.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: _grey),
+                    ),
                   );
                 }
                 final people = snap.data ?? [];
