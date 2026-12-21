@@ -11,8 +11,8 @@ const String kVoiceText = '🎤 Voice message';
 const _grey = Color(0xFF8A8A8A);
 const _waveIdle = Color(0xFF5C6278);
 const _waveActive = Color(0xFFFFFFFF);
-const _pillBg = Color(0xFF1B1E2B);
-const _pillBorder = Color(0xFF262A3B);
+const _pillBg = Color(0xFF181B26);
+const _pillBorder = Color(0xFF252A3B);
 
 Future<String> vUploadVoice(String path) async {
   final sb = Supabase.instance.client;
@@ -43,7 +43,7 @@ List<double> _barsFor(String seed, int count) {
   final h = seed.hashCode;
   final rnd = math.Random(h);
   return List<double>.generate(count, (i) {
-    final wave = math.sin(i * 0.55) * 0.35 + 0.65;
+    final wave = math.sin(i * 0.52) * 0.34 + 0.66;
     final rand = 0.55 + rnd.nextDouble() * 0.45;
     return (wave * rand).clamp(0.22, 1.0);
   });
@@ -85,7 +85,7 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
   @override
   void initState() {
     super.initState();
-    _bars = _barsFor(widget.url, 34);
+    _bars = _barsFor(widget.url, 32);
     _dur = Duration(milliseconds: widget.ms > 0 ? widget.ms : 5000);
     _init();
   }
@@ -131,8 +131,6 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
       if (_playing) {
         await _player.pause();
       } else {
-        // IMPORTANT: do not await play(); just_audio's play() completes
-        // only when playback ends/pauses, which would hang the button.
         unawaited(_player.play());
       }
     } catch (_) {}
@@ -149,36 +147,36 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
         GestureDetector(
           onTap: _ready ? _toggle : null,
           child: Container(
-            width: 36,
-            height: 36,
+            width: 32,
+            height: 32,
             decoration: const BoxDecoration(
-              color: Color(0xFF2B3046),
+              color: Color(0xFF252A3D),
               shape: BoxShape.circle,
             ),
             child: Icon(
               _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
               color: Colors.white,
-              size: 22,
+              size: 20,
             ),
           ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 9),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
-              height: 28,
-              width: 150,
+              height: 24,
+              width: 126,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   for (var i = 0; i < _bars.length; i++)
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 1.4),
+                      padding: const EdgeInsets.symmetric(horizontal: 1.05),
                       child: Container(
-                        width: 2.2,
-                        height: 6 + (_bars[i] * 20),
+                        width: 1.6,
+                        height: 5 + (_bars[i] * 18),
                         decoration: BoxDecoration(
                           color: i <= playedCount ? _waveActive : _waveIdle,
                           borderRadius: BorderRadius.circular(2),
@@ -188,10 +186,10 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
                 ],
               ),
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 1),
             Text(
               _fmtDur(_playing || _pos > Duration.zero ? _pos : _dur),
-              style: const TextStyle(color: _grey, fontSize: 10.5),
+              style: const TextStyle(color: _grey, fontSize: 10),
             ),
           ],
         ),
@@ -204,10 +202,10 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
     if (widget.bare) return _content();
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
+      padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
       decoration: BoxDecoration(
         color: _pillBg,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: _pillBorder),
       ),
       child: _content(),
@@ -257,7 +255,6 @@ class _VRecordBarState extends State<VRecordBar> {
       await _rec.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: p);
       _path = p;
 
-      // Live amplitude trace
       try {
         _ampSub = _rec
             .onAmplitudeChanged(const Duration(milliseconds: 80))
@@ -280,13 +277,12 @@ class _VRecordBarState extends State<VRecordBar> {
 
   void _onAmp(Amplitude amp) {
     if (!mounted || _paused || _finished) return;
-    // dB typically between -45 and -10 for speech
     final db = amp.current;
     final norm = ((db + 45) / 45).clamp(0.08, 1.0);
     _smooth = (_smooth * 0.65 + norm * 0.35).clamp(0.08, 1.0);
     setState(() {
       _bars.add(_smooth);
-      if (_bars.length > 36) _bars.removeAt(0);
+      if (_bars.length > 34) _bars.removeAt(0);
     });
   }
 
@@ -345,23 +341,21 @@ class _VRecordBarState extends State<VRecordBar> {
   }
 
   Widget _liveWave() {
-    final showBars = _bars.isEmpty
-        ? List<double>.filled(28, 0.18)
-        : _bars;
+    final showBars = _bars.isEmpty ? List<double>.filled(28, 0.18) : _bars;
 
     return SizedBox(
-      height: 26,
+      height: 24,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           for (final v in showBars)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1.2),
+              padding: const EdgeInsets.symmetric(horizontal: 1.05),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 90),
-                width: 2.2,
-                height: 5 + (v * 19),
+                width: 1.6,
+                height: 5 + (v * 18),
                 decoration: BoxDecoration(
                   color: _paused
                       ? const Color(0xFF5C6278)
@@ -398,16 +392,16 @@ class _VRecordBarState extends State<VRecordBar> {
             GestureDetector(
               onTap: _togglePause,
               child: Container(
-                width: 36,
-                height: 36,
+                width: 34,
+                height: 34,
                 decoration: const BoxDecoration(
-                  color: Color(0xFF2B3046),
+                  color: Color(0xFF252A3D),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
                   _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
                   color: Colors.white,
-                  size: 21,
+                  size: 20,
                 ),
               ),
             ),
@@ -423,9 +417,9 @@ class _VRecordBarState extends State<VRecordBar> {
                     children: [
                       if (!_paused)
                         const Padding(
-                          padding: EdgeInsets.only(right: 6),
+                          padding: EdgeInsets.only(right: 5),
                           child: Icon(Icons.fiber_manual_record,
-                              color: Color(0xFFFF4D67), size: 10),
+                              color: Color(0xFFFF4D67), size: 9),
                         ),
                       Text(
                         _paused ? 'Paused  0:$label' : '0:$label',
@@ -433,7 +427,7 @@ class _VRecordBarState extends State<VRecordBar> {
                           color: _paused
                               ? const Color(0xFFB8C0D4)
                               : Colors.white70,
-                          fontSize: 12,
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -446,14 +440,14 @@ class _VRecordBarState extends State<VRecordBar> {
             GestureDetector(
               onTap: (_starting || _finished) ? null : _finish,
               child: Container(
-                width: 40,
-                height: 40,
+                width: 38,
+                height: 38,
                 decoration: const BoxDecoration(
                   color: Color(0xFF6D5DF6),
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(Icons.arrow_upward_rounded,
-                    color: Colors.white, size: 20),
+                    color: Colors.white, size: 19),
               ),
             ),
           ],

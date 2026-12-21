@@ -1153,6 +1153,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     return '$h:$m';
   }
 
+  bool _isVoiceBody(String raw) =>
+      raw.trim() == kVoiceText ||
+      raw.trim() == '🎤 Voice message' ||
+      raw.trim() == '🎤';
+
   Widget _timePill(Map<String, dynamic> m) {
     final pending = m['_pending'] == true;
     return Container(
@@ -1181,7 +1186,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final url = (m['attachment_url'] ?? '').toString();
     final type = (m['attachment_type'] ?? 'image').toString();
     final pending = m['_pending'] == true;
-    final maxW = MediaQuery.of(context).size.width * 0.72;
+    final maxW = MediaQuery.of(context).size.width * 0.68;
     final local = VMediaCache.localPath(url);
 
     if (type == 'video') {
@@ -1253,7 +1258,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final badge = verifiedBadgeFor(p, size: 12);
     final maxW = MediaQuery.of(context).size.width * 0.72;
 
-    final rawBody = (m['body'] ?? '').toString().trim();
+    final rawBody = (m['body'] ?? '').toString();
     final quoted = msgs.where((x) => x['id'] == m['reply_to']);
     final reacts = _reactions
         .where((r) => r['message_id'].toString() == m['id'].toString())
@@ -1275,12 +1280,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         (m['attachment_type'] ?? '') == 'video';
     final hasMedia = hasImage || hasVideo;
     final hasVoice = !deleted && (m['audio_url'] ?? '').toString().isNotEmpty;
+    final isVoiceBody = _isVoiceBody(rawBody);
 
     final mediaOnly = hasMedia &&
-        (rawBody.isEmpty ||
-            rawBody == '📷 Photo' ||
-            rawBody == '🎥 Video' ||
-            rawBody == '🖼️ Image') &&
+        (rawBody.trim().isEmpty ||
+            rawBody.trim() == '📷 Photo' ||
+            rawBody.trim() == '🎥 Video' ||
+            rawBody.trim() == '🖼️ Image') &&
         quoted.isEmpty;
 
     Widget timestampRow({bool light = false}) => Row(
@@ -1320,7 +1326,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           ],
         );
 
-    // Bezel-less media
+    // 1) Bezel-less media
     if (mediaOnly) {
       return Padding(
         padding: const EdgeInsets.only(top: 6, bottom: 4),
@@ -1369,8 +1375,77 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       );
     }
 
+    // 2) Compact voice pill
+    if (hasVoice && !quoted.isNotEmpty) {
+      return Padding(
+        padding: EdgeInsets.only(top: firstOfRun ? 6 : 2, bottom: 6),
+        child: Row(
+          mainAxisAlignment:
+              mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (!mine) ...[
+              ChatAvatar(url: p?['avatar_url']?.toString(), size: 28),
+              const SizedBox(width: 7),
+            ],
+            VHold(
+              onHold: () => _actions(m),
+              onSwipe: (_canSend && !pending) ? () => _startReply(m) : null,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 11, 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF181B26),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                          color: const Color(0xFF252A3B), width: 1),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        VVoicePlayer(
+                          url: m['audio_url'].toString(),
+                          ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
+                          bare: true,
+                        ),
+                        const SizedBox(width: 10),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 1),
+                          child: timestampRow(light: true),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (hasBadge)
+                    Positioned(
+                      right: 6,
+                      bottom: -10,
+                      child: VWhatsAppReactionBadge(
+                        counts: counts,
+                        mine: myR,
+                        onTap: (e) => _toggleReact(m['id'].toString(), e),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // 3) Normal hugging bubble
+    final showCaption = rawBody.trim().isNotEmpty &&
+        !isVoiceBody &&
+        rawBody.trim() != '📷 Photo' &&
+        rawBody.trim() != '🎥 Video' &&
+        rawBody.trim() != '🖼️ Image';
+
     return Padding(
-      padding: EdgeInsets.only(top: firstOfRun ? 8 : 2, bottom: 4),
+      padding: EdgeInsets.only(top: firstOfRun ? 6 : 2, bottom: 4),
       child: Row(
         mainAxisAlignment:
             mine ? MainAxisAlignment.end : MainAxisAlignment.start,
@@ -1392,7 +1467,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 clipBehavior: Clip.none,
                 children: [
                   Container(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 10, 7),
                     decoration: deleted
                         ? BoxDecoration(
                             borderRadius: BorderRadius.circular(20),
@@ -1416,34 +1491,44 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                                     quoted.first['sender_id'].toString()),
                             text: (quoted.first['body'] ?? '').toString(),
                           ),
-                        if (hasMedia && !mediaOnly)
+                        if (hasMedia)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 6),
                             child: _mediaWidget(m),
                           ),
-                        if (hasVoice)
-                          VVoicePlayer(
-                            url: m['audio_url'].toString(),
-                            ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
-                            bare: true,
-                          )
-                        else if (deleted || rawBody.isNotEmpty)
-                          Text(
-                            deleted ? 'Message deleted' : rawBody,
-                            style: TextStyle(
-                              color: deleted ? _grey : Colors.white,
-                              fontSize: 14.5,
-                              height: 1.3,
-                              fontStyle: deleted
-                                  ? FontStyle.italic
-                                  : FontStyle.normal,
-                            ),
+                        if (hasMedia || showCaption || deleted)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  deleted
+                                      ? 'Message deleted'
+                                      : (showCaption ? rawBody : ''),
+                                  style: TextStyle(
+                                    color: deleted ? _grey : Colors.white,
+                                    fontSize: 14.5,
+                                    height: 1.3,
+                                    fontStyle: deleted
+                                        ? FontStyle.italic
+                                        : FontStyle.normal,
+                                  ),
+                                ),
+                              ),
+                              if (showCaption || deleted) ...[
+                                const SizedBox(width: 8),
+                                timestampRow(light: mine && !deleted),
+                              ],
+                            ],
                           ),
-                        const SizedBox(height: 3),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: timestampRow(light: mine && !deleted),
-                        ),
+                        if (!showCaption && !deleted) ...[
+                          const SizedBox(height: 3),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [timestampRow(light: mine)],
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -1499,7 +1584,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   Widget _messages() {
-    if (!_messagesLoaded && _msgs.isEmpty && _optimistic.isEmpty && _pendingMedia.isEmpty) {
+    if (!_messagesLoaded &&
+        _msgs.isEmpty &&
+        _optimistic.isEmpty &&
+        _pendingMedia.isEmpty) {
       return const Center(
         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
       );
@@ -1583,7 +1671,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(height: 8),
           ListTile(
-            leading: const Icon(Icons.photo_outlined, color: Colors.white, size: 21),
+            leading:
+                const Icon(Icons.photo_outlined, color: Colors.white, size: 21),
             title: const Text('Photos',
                 style: TextStyle(color: Colors.white, fontSize: 15)),
             onTap: () {

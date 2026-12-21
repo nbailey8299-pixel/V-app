@@ -802,7 +802,8 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(height: 8),
           ListTile(
-            leading: const Icon(Icons.photo_outlined, color: Colors.white, size: 21),
+            leading: const Icon(Icons.photo_outlined,
+                color: Colors.white, size: 21),
             title: const Text('Photos',
                 style: TextStyle(color: Colors.white, fontSize: 15)),
             onTap: () {
@@ -1061,7 +1062,7 @@ class _ChatScreenState extends State<ChatScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (pending) ...[
-          const Icon(Icons.schedule, size: 10.5, color: _grey),
+          const Icon(Icons.schedule, size: 10, color: _grey),
           const SizedBox(width: 3),
           const Text('Sending...',
               style: TextStyle(color: _grey, fontSize: 9.5)),
@@ -1070,7 +1071,7 @@ class _ChatScreenState extends State<ChatScreen> {
             edited ? 'Edited · $time' : time,
             style: TextStyle(
               color: light ? Colors.white70 : _grey,
-              fontSize: 10,
+              fontSize: 9.8,
             ),
           ),
           if (mine) ...[
@@ -1082,6 +1083,11 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  bool _isVoiceBody(String raw) =>
+      raw.trim() == kVoiceText ||
+      raw.trim() == '🎤 Voice message' ||
+      raw.trim() == '🎤';
+
   Widget _bezellessMedia(Map<String, dynamic> m) {
     final url = (m['attachment_url'] ?? '').toString();
     final type = (m['attachment_type'] ?? '').toString();
@@ -1089,7 +1095,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final pending = m['_pending'] == true;
     if (url.isEmpty) return const SizedBox.shrink();
     final local = VMediaCache.localPath(url);
-    final maxW = MediaQuery.of(context).size.width * 0.72;
+    final maxW = MediaQuery.of(context).size.width * 0.68;
 
     if (type == 'image') {
       return GestureDetector(
@@ -1177,7 +1183,7 @@ class _ChatScreenState extends State<ChatScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       decoration: BoxDecoration(
-        color: const Color(0xFF1B1E2B),
+        color: const Color(0xFF181B26),
         borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
@@ -1207,7 +1213,7 @@ class _ChatScreenState extends State<ChatScreen> {
         (m['attachment_url'] ?? '').toString().isNotEmpty;
     final hasVoice = !deleted && (m['audio_url'] ?? '').toString().isNotEmpty;
 
-    final maxW = MediaQuery.of(context).size.width * 0.78;
+    final maxW = MediaQuery.of(context).size.width * 0.74;
     final quoted = _msgs.where((x) => x['id'] == m['reply_to']);
     final reacts = _reactions
         .where((r) => r['message_id'].toString() == m['id'].toString())
@@ -1223,13 +1229,15 @@ class _ChatScreenState extends State<ChatScreen> {
     final rawBody = (m['body'] ?? '').toString();
     final wholeLink = !deleted ? VLink.parse(vClean(rawBody)) : null;
 
+    final isVoiceBody = _isVoiceBody(rawBody);
     final showCaption = rawBody.trim().isNotEmpty &&
+        !isVoiceBody &&
         rawBody.trim() != '📷 Photo' &&
         rawBody.trim() != '🖥️ Image' &&
         rawBody.trim() != '🖼️ Image' &&
         rawBody.trim() != '🎥 Video';
 
-    // Bezelless photo / video without caption text
+    // 1) Bezel-less photo / video without caption
     if (hasMedia && !showCaption && quoted.isEmpty) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
@@ -1259,7 +1267,7 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // Voice message pill (thin waveform + circle receipt, no double ticks)
+    // 2) Compact dark voice pill (exact target look)
     if (hasVoice && !showCaption && quoted.isEmpty) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
@@ -1272,11 +1280,12 @@ class _ChatScreenState extends State<ChatScreen> {
               clipBehavior: Clip.none,
               children: [
                 Container(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
+                  padding: const EdgeInsets.fromLTRB(8, 8, 11, 8),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1B1E2B),
+                    color: const Color(0xFF181B26),
                     borderRadius: BorderRadius.circular(22),
-                    border: Border.all(color: const Color(0xFF262A3B)),
+                    border: Border.all(
+                        color: const Color(0xFF252A3B), width: 1),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1287,9 +1296,9 @@ class _ChatScreenState extends State<ChatScreen> {
                         ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
                         bare: true,
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 10),
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 2),
+                        padding: const EdgeInsets.only(bottom: 1),
                         child: _timestampRow(m, light: true),
                       ),
                     ],
@@ -1312,6 +1321,43 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
+    // 3) Shared post card (clean rounded clipping, no stretched gap)
+    final sharedId =
+        (!deleted && !hasVoice && !hasMedia) ? sharedPostId(rawBody) : null;
+    if (sharedId != null && quoted.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Align(
+          alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+          child: VHold(
+            onHold: () => _options(m),
+            onSwipe: pending ? null : () => setState(() => _replyTo = m),
+            child: Container(
+              constraints: BoxConstraints(maxWidth: maxW),
+              padding: const EdgeInsets.all(8),
+              decoration: vBubbleDecoration(mine),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: SharedPost(postId: sharedId, color: Colors.white),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [_timestampRow(m, light: true)],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // 4) Normal hugging bubble (text stays compact, timestamp at bottom-right)
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Align(
@@ -1327,7 +1373,7 @@ class _ChatScreenState extends State<ChatScreen> {
               clipBehavior: Clip.none,
               children: [
                 Container(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 10, 7),
                   decoration: deleted
                       ? BoxDecoration(
                           borderRadius: BorderRadius.circular(20),
@@ -1344,36 +1390,52 @@ class _ChatScreenState extends State<ChatScreen> {
                               : widget.name,
                           text: (quoted.first['body'] ?? '').toString(),
                         ),
+                      if (hasMedia)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: _bezellessMedia(m),
+                        ),
                       if (hasVoice)
                         VVoicePlayer(
                           url: m['audio_url'].toString(),
                           ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
                           bare: true,
                         )
-                      else if (hasMedia)
-                        _bezellessMedia(m)
-                      else if (!deleted && sharedPostId(rawBody) != null)
-                        SharedPost(
-                            postId: sharedPostId(rawBody)!,
-                            color: Colors.white)
                       else if (wholeLink != null)
                         VLinkCard(link: wholeLink)
                       else
-                        Text(
-                          deleted ? 'This message was deleted' : rawBody,
-                          style: TextStyle(
-                            color: deleted ? _grey : Colors.white,
-                            fontSize: 15,
-                            height: 1.3,
-                            fontStyle:
-                                deleted ? FontStyle.italic : FontStyle.normal,
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                deleted
+                                    ? 'This message was deleted'
+                                    : rawBody,
+                                style: TextStyle(
+                                  color: deleted ? _grey : Colors.white,
+                                  fontSize: 15,
+                                  height: 1.3,
+                                  fontStyle: deleted
+                                      ? FontStyle.italic
+                                      : FontStyle.normal,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _timestampRow(m, light: mine && !deleted),
+                          ],
                         ),
-                      const SizedBox(height: 3),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: _timestampRow(m, light: mine && !deleted),
-                      ),
+                      if (hasMedia || hasVoice || wholeLink != null) ...[
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _timestampRow(m, light: mine && !deleted)
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -1400,30 +1462,29 @@ class _ChatScreenState extends State<ChatScreen> {
       alignment: Alignment.centerRight,
       child: Container(
         constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * 0.78),
+            maxWidth: MediaQuery.of(context).size.width * 0.74),
         margin: const EdgeInsets.only(bottom: 6),
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
         decoration: vBubbleDecoration(true),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Text(
-              (p['body'] ?? '').toString(),
-              style: const TextStyle(color: Colors.white, fontSize: 15),
-            ),
-            const SizedBox(height: 3),
-            const Align(
-              alignment: Alignment.centerRight,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.schedule, size: 11, color: Colors.white70),
-                  SizedBox(width: 4),
-                  Text('Sending...',
-                      style: TextStyle(color: Colors.white70, fontSize: 9.5)),
-                ],
+            Flexible(
+              child: Text(
+                (p['body'] ?? '').toString(),
+                style: const TextStyle(color: Colors.white, fontSize: 15),
               ),
+            ),
+            const SizedBox(width: 8),
+            const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.schedule, size: 10.5, color: Colors.white70),
+                SizedBox(width: 3),
+                Text('Sending...',
+                    style: TextStyle(color: Colors.white70, fontSize: 9.5)),
+              ],
             ),
           ],
         ),

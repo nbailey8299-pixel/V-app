@@ -297,9 +297,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
         }
       });
       await OfflineCache.save(_k('profiles'), _profiles);
-      VMediaCache.prefetch([
-        for (final r in rows) (r as Map)['avatar_url']?.toString(),
-      ]);
     } catch (_) {}
   }
 
@@ -744,11 +741,16 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
+  bool _isVoiceBody(String raw) =>
+      raw.trim() == kVoiceText ||
+      raw.trim() == '🎤 Voice message' ||
+      raw.trim() == '🎤';
+
   Widget _mediaWidget(Map<String, dynamic> m, {bool overlayTime = false}) {
     final url = (m['attachment_url'] ?? '').toString();
     final type = (m['attachment_type'] ?? 'image').toString();
     final pending = m['_pending'] == true;
-    final maxW = MediaQuery.of(context).size.width * 0.72;
+    final maxW = MediaQuery.of(context).size.width * 0.68;
     final local = VMediaCache.localPath(url);
 
     if (type == 'video') {
@@ -810,7 +812,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final mine = sid == _me;
     final p = _profiles[sid];
     final badge = verifiedBadgeFor(p, size: 12);
-    final maxW = MediaQuery.of(context).size.width * 0.76;
+    final maxW = MediaQuery.of(context).size.width * 0.72;
     final pending = m['_pending'] == true;
     final mid = m['id'].toString();
 
@@ -823,12 +825,15 @@ class _CommunityScreenState extends State<CommunityScreen> {
         (m['attachment_type'] ?? '') == 'video';
     final hasMedia = hasImage || hasVideo;
     final hasVoice = (m['audio_url'] ?? '').toString().isNotEmpty;
+    final isVoiceBody = _isVoiceBody(rawBody);
 
     final mediaOnly = hasMedia &&
         (rawBody.isEmpty ||
             rawBody == '📷 Photo' ||
             rawBody == '🎥 Video' ||
             rawBody == '🖼️ Image');
+
+    final showCaption = rawBody.isNotEmpty && !isVoiceBody && !mediaOnly;
 
     final reacts = _reactions
         .where((r) => r['message_id'].toString() == mid)
@@ -848,7 +853,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
         onTap: () => Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => ProfileScreen(userId: sid),
         )),
-        child: VAvatar(url: p?['avatar_url']?.toString(), size: 30),
+        child: VAvatar(url: p?['avatar_url']?.toString(), size: 28),
       );
     }
 
@@ -861,7 +866,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: kCommAccent,
-                  fontSize: 12.5,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -886,7 +891,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           ],
         );
 
-    // Bezel-less image/video
+    // 1) Bezel-less image/video
     if (mediaOnly) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
@@ -897,7 +902,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           children: [
             if (!mine) ...[
               avatarWidget!,
-              const SizedBox(width: 8),
+              const SizedBox(width: 7),
             ],
             VHold(
               onHold: () => _actions(m),
@@ -934,7 +939,79 @@ class _CommunityScreenState extends State<CommunityScreen> {
       );
     }
 
-    // Normal / voice bubble
+    // 2) Compact voice pill
+    if (hasVoice && !showCaption) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
+        child: Row(
+          mainAxisAlignment:
+              mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (!mine) ...[
+              avatarWidget!,
+              const SizedBox(width: 7),
+            ],
+            VHold(
+              onHold: () => _actions(m),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!mine)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4, left: 2),
+                          child: senderLine(),
+                        ),
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(8, 8, 11, 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF181B26),
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                              color: const Color(0xFF252A3B), width: 1),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            VVoicePlayer(
+                              url: m['audio_url'].toString(),
+                              ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
+                              bare: true,
+                            ),
+                            const SizedBox(width: 10),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 1),
+                              child: timestampRow(),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (hasBadge)
+                    Positioned(
+                      right: 6,
+                      bottom: -9,
+                      child: VWhatsAppReactionBadge(
+                        counts: counts,
+                        mine: myR,
+                        onTap: (e) => _toggleReact(mid, e),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // 3) Normal hugging text bubble
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       child: Row(
@@ -943,7 +1020,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
         children: [
           if (!mine) ...[
             avatarWidget!,
-            const SizedBox(width: 8),
+            const SizedBox(width: 7),
           ],
           VHold(
             onHold: () => _actions(m),
@@ -954,7 +1031,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 clipBehavior: Clip.none,
                 children: [
                   Container(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 10, 7),
                     decoration: vBubbleDecoration(mine),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -965,30 +1042,36 @@ class _CommunityScreenState extends State<CommunityScreen> {
                             padding: const EdgeInsets.only(bottom: 3),
                             child: senderLine(),
                           ),
-                        if (hasMedia && !mediaOnly)
+                        if (hasMedia)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 6),
                             child: _mediaWidget(m),
                           ),
-                        if (hasVoice)
-                          VVoicePlayer(
-                            url: m['audio_url'].toString(),
-                            ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
-                            bare: true,
+                        if (showCaption || !hasMedia)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  rawBody,
+                                  style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14.5,
+                                      height: 1.3),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              timestampRow(),
+                            ],
                           )
-                        else if (rawBody.isNotEmpty)
-                          Text(
-                            rawBody,
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 14.5,
-                                height: 1.3),
+                        else ...[
+                          const SizedBox(height: 3),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [timestampRow()],
                           ),
-                        const SizedBox(height: 3),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: timestampRow(),
-                        ),
+                        ],
                       ],
                     ),
                   ),

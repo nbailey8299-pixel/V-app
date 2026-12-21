@@ -67,7 +67,8 @@ class _BubblePainter extends CustomPainter {
       old.color != color || old.filled != filled;
 }
 
-/// Comms icon (#3): two overlapping round bubbles, smooth curves
+/// Comms icon (#3): two overlapping rounded bubbles with tails
+/// Matches the top-right 3rd icon, sized to match Home/Search/Trade in nav bar.
 class VCommsIcon extends StatelessWidget {
   const VCommsIcon({
     super.key,
@@ -82,25 +83,33 @@ class VCommsIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final icon = CustomPaint(
-      size: Size.square(size),
-      painter: _CommsPainter(color),
+    // Optical boost so size:21 from home_screen still looks ~26px like siblings
+    final box = size * 1.24;
+
+    final icon = SizedBox(
+      width: box,
+      height: box,
+      child: CustomPaint(
+        size: Size.square(box),
+        painter: _CommsPainter(color),
+      ),
     );
+
     if (!badge) return icon;
     return Stack(
       clipBehavior: Clip.none,
       children: [
         icon,
         Positioned(
-          right: -2,
-          top: -1,
+          right: -1,
+          top: 0,
           child: Container(
-            width: 7,
-            height: 7,
+            width: 7.5,
+            height: 7.5,
             decoration: BoxDecoration(
               color: const Color(0xFFFF3B4F),
               shape: BoxShape.circle,
-              border: Border.all(color: Colors.black, width: 1.2),
+              border: Border.all(color: Colors.black, width: 1.3),
             ),
           ),
         ),
@@ -113,10 +122,119 @@ class _CommsPainter extends CustomPainter {
   _CommsPainter(this.color);
   final Color color;
 
+  Path _bubblePath({
+    required Rect rect,
+    required double radius,
+    required bool tailLeft,
+    double inflate = 0,
+  }) {
+    final g = inflate;
+    final r = Rect.fromLTRB(
+      rect.left - g,
+      rect.top - g,
+      rect.right + g,
+      rect.bottom + g,
+    );
+    final rr = Radius.circular(radius + g);
+    final body = Path()..addRRect(RRect.fromRectAndRadius(r, rr));
+
+    final w = r.width;
+    final h = r.height;
+    final tail = Path();
+
+    if (tailLeft) {
+      // Bottom-left tail
+      final pEdge = Offset(r.left + w * 0.06, r.top + h * 0.58);
+      final pBottom = Offset(r.left + w * 0.38, r.bottom - h * 0.03);
+      final tip = Offset(
+        r.left + w * 0.01 - g * 0.6,
+        r.bottom + h * 0.24 + g * 0.6,
+      );
+
+      tail
+        ..moveTo(pEdge.dx, pEdge.dy)
+        ..quadraticBezierTo(
+          pEdge.dx - w * 0.03,
+          pEdge.dy + (tip.dy - pEdge.dy) * 0.55,
+          tip.dx,
+          tip.dy,
+        )
+        ..quadraticBezierTo(
+          pBottom.dx - w * 0.12,
+          pBottom.dy + h * 0.04,
+          pBottom.dx,
+          pBottom.dy,
+        )
+        ..close();
+    } else {
+      // Bottom-right tail
+      final pEdge = Offset(r.right - w * 0.06, r.top + h * 0.58);
+      final pBottom = Offset(r.right - w * 0.38, r.bottom - h * 0.03);
+      final tip = Offset(
+        r.right - w * 0.01 + g * 0.6,
+        r.bottom + h * 0.24 + g * 0.6,
+      );
+
+      tail
+        ..moveTo(pEdge.dx, pEdge.dy)
+        ..quadraticBezierTo(
+          pEdge.dx + w * 0.03,
+          pEdge.dy + (tip.dy - pEdge.dy) * 0.55,
+          tip.dx,
+          tip.dy,
+        )
+        ..quadraticBezierTo(
+          pBottom.dx + w * 0.12,
+          pBottom.dy + h * 0.04,
+          pBottom.dx,
+          pBottom.dy,
+        )
+        ..close();
+    }
+
+    return Path.combine(PathOperation.union, body, tail);
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
-    final stroke = s * 0.062;
+    final stroke = s * 0.088;
+    final gapInflate = stroke * 1.35;
+
+    // Back bubble: upper-right
+    final backRect = Rect.fromLTRB(
+      s * 0.41,
+      s * 0.06,
+      s * 0.95,
+      s * 0.55,
+    );
+
+    // Front bubble: lower-left
+    final frontRect = Rect.fromLTRB(
+      s * 0.05,
+      s * 0.37,
+      s * 0.59,
+      s * 0.86,
+    );
+
+    final front = _bubblePath(
+      rect: frontRect,
+      radius: s * 0.135,
+      tailLeft: true,
+    );
+
+    final back = _bubblePath(
+      rect: backRect,
+      radius: s * 0.135,
+      tailLeft: false,
+    );
+
+    final frontCut = _bubblePath(
+      rect: frontRect,
+      radius: s * 0.135,
+      tailLeft: true,
+      inflate: gapInflate,
+    );
 
     final line = Paint()
       ..color = color
@@ -126,55 +244,16 @@ class _CommsPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
 
-    // Back bubble (top-right)
-    final backRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(s * 0.36, s * 0.14, s * 0.48, s * 0.38),
-      Radius.circular(s * 0.16),
-    );
-    final back = Path()..addRRect(backRect);
-    // smooth tail bottom-right of back bubble
-    final backTail = Path()
-      ..moveTo(s * 0.75, s * 0.50)
-      ..quadraticBezierTo(s * 0.80, s * 0.56, s * 0.86, s * 0.62)
-      ..quadraticBezierTo(s * 0.76, s * 0.58, s * 0.70, s * 0.52)
-      ..close();
-    back.addPath(backTail, Offset.zero);
+    // Draw back bubble with clean cutout around front bubble
+    canvas.save();
+    final screenRect = Path()
+      ..addRect(Rect.fromLTWH(-s, -s, s * 3, s * 3));
+    final clip = Path.combine(PathOperation.difference, screenRect, frontCut);
+    canvas.clipPath(clip);
+    canvas.drawPath(back, line);
+    canvas.restore();
 
-    // Front bubble (bottom-left)
-    final frontRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(s * 0.14, s * 0.36, s * 0.52, s * 0.42),
-      Radius.circular(s * 0.17),
-    );
-    final front = Path()..addRRect(frontRect);
-    // smooth tail bottom-left of front bubble
-    final frontTail = Path()
-      ..moveTo(s * 0.26, s * 0.76)
-      ..quadraticBezierTo(s * 0.20, s * 0.82, s * 0.13, s * 0.90)
-      ..quadraticBezierTo(s * 0.24, s * 0.85, s * 0.34, s * 0.78)
-      ..close();
-    front.addPath(frontTail, Offset.zero);
-
-    // Expand front slightly to cut a gap into back bubble so they look separate
-    final frontCut = Path()
-      ..addRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(
-            s * 0.14 - stroke * 0.8,
-            s * 0.36 - stroke * 0.8,
-            s * 0.52 + stroke * 1.6,
-            s * 0.42 + stroke * 1.6,
-          ),
-          Radius.circular(s * 0.17 + stroke * 0.8),
-        ),
-      );
-
-    final backVisible = Path.combine(
-      PathOperation.difference,
-      back,
-      frontCut,
-    );
-
-    canvas.drawPath(backVisible, line);
+    // Draw front bubble on top
     canvas.drawPath(front, line);
   }
 
