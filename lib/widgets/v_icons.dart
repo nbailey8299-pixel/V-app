@@ -113,81 +113,59 @@ class _CommsPainter extends CustomPainter {
   _CommsPainter(this.color);
   final Color color;
 
-  Path _bubble({
-    required Rect rect,
-    required double radius,
-    required bool tailLeft,
-  }) {
+  Path _bubble({required Rect rect, required double radius, required bool tailLeft}) {
     final w = rect.width;
     final h = rect.height;
-    final body = Path()
-      ..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
+    final body = Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
 
     final tail = Path();
     if (tailLeft) {
-      // Bottom-left sharp-ish tail
-      final p1 = Offset(rect.left + w * 0.06, rect.bottom - h * 0.08);
-      final p2 = Offset(rect.left + w * 0.28, rect.bottom - h * 0.02);
-      final tip = Offset(rect.left - w * 0.02, rect.bottom + h * 0.20);
+      // Short clean tail at bottom-left pointing down-left
+      final p1 = Offset(rect.left + w * 0.08, rect.bottom - h * 0.06);
+      final p2 = Offset(rect.left + w * 0.30, rect.bottom - h * 0.02);
+      final tip = Offset(rect.left + w * 0.02, rect.bottom + h * 0.18);
       tail
         ..moveTo(p1.dx, p1.dy)
-        ..lineTo(tip.dx, tip.dy)
-        ..lineTo(p2.dx, p2.dy)
+        ..quadraticBezierTo(
+            rect.left + w * 0.04, rect.bottom + h * 0.06, tip.dx, tip.dy)
+        ..quadraticBezierTo(
+            rect.left + w * 0.18, rect.bottom + h * 0.06, p2.dx, p2.dy)
         ..close();
     } else {
-      // Bottom-right sharp-ish tail
-      final p1 = Offset(rect.right - w * 0.06, rect.bottom - h * 0.08);
-      final p2 = Offset(rect.right - w * 0.28, rect.bottom - h * 0.02);
-      final tip = Offset(rect.right + w * 0.02, rect.bottom + h * 0.20);
+      // Short clean tail at bottom-right pointing down-right
+      final p1 = Offset(rect.right - w * 0.08, rect.bottom - h * 0.06);
+      final p2 = Offset(rect.right - w * 0.30, rect.bottom - h * 0.02);
+      final tip = Offset(rect.right - w * 0.02, rect.bottom + h * 0.18);
       tail
         ..moveTo(p1.dx, p1.dy)
-        ..lineTo(tip.dx, tip.dy)
-        ..lineTo(p2.dx, p2.dy)
+        ..quadraticBezierTo(
+            rect.right - w * 0.04, rect.bottom + h * 0.06, tip.dx, tip.dy)
+        ..quadraticBezierTo(
+            rect.right - w * 0.18, rect.bottom + h * 0.06, p2.dx, p2.dy)
         ..close();
     }
+
     return Path.combine(PathOperation.union, body, tail);
   }
 
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
-    final stroke = s * 0.078;
+    final stroke = s * 0.075;
 
-    final frontRect = Rect.fromLTRB(
-      s * 0.07,
-      s * 0.36,
-      s * 0.57,
-      s * 0.76,
-    );
-    final backRect = Rect.fromLTRB(
-      s * 0.43,
-      s * 0.15,
-      s * 0.93,
-      s * 0.55,
-    );
+    final frontRect = Rect.fromLTRB(s * 0.06, s * 0.35, s * 0.55, s * 0.77);
+    final backRect = Rect.fromLTRB(s * 0.41, s * 0.14, s * 0.91, s * 0.56);
+    final radius = s * 0.095;
 
-    final front = _bubble(
-      rect: frontRect,
-      radius: s * 0.095,
-      tailLeft: true,
-    );
+    final front = _bubble(rect: frontRect, radius: radius, tailLeft: true);
+    final back = _bubble(rect: backRect, radius: radius, tailLeft: false);
 
-    final back = _bubble(
-      rect: backRect,
-      radius: s * 0.095,
-      tailLeft: false,
-    );
-
-    // Inflated front cutout for clean gap between bubbles
-    final gap = stroke * 1.35;
+    // Inflate front to cut clean gap into back bubble
+    final g = stroke * 1.25;
     final frontCut = _bubble(
       rect: Rect.fromLTRB(
-        frontRect.left - gap,
-        frontRect.top - gap,
-        frontRect.right + gap,
-        frontRect.bottom + gap,
-      ),
-      radius: s * 0.095 + gap,
+          frontRect.left - g, frontRect.top - g, frontRect.right + g, frontRect.bottom + g),
+      radius: radius + g,
       tailLeft: true,
     );
 
@@ -199,14 +177,12 @@ class _CommsPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
 
-    // Back bubble minus front cutout
     canvas.save();
     final all = Path()..addRect(Rect.fromLTWH(-s, -s, s * 3, s * 3));
     canvas.clipPath(Path.combine(PathOperation.difference, all, frontCut));
     canvas.drawPath(back, line);
     canvas.restore();
 
-    // Front bubble on top
     canvas.drawPath(front, line);
   }
 
