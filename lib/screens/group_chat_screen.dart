@@ -12,7 +12,7 @@ import '../widgets/v_bubble.dart';
 import '../widgets/v_voice.dart';
 import 'chat_screen.dart' show ChatAvatar;
 import 'group_info_screen.dart';
-import 'tournament_room_screen.dart';
+import 'tournament_screen.dart';
 import 'verified_badge.dart';
 import 'video_post_player.dart';
 
@@ -330,12 +330,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   Future<void> _loadRooms() async {
     try {
-      await _sb.rpc('process_expired_rooms');
-      final r = await _sb.rpc('active_tournament_rooms', params: {'p_group': _cid});
+      final rows = await _sb
+          .from('tournament_rooms')
+          .select()
+          .eq('group_id', _cid)
+          .neq('status', 'closed')
+          .gt('expires_at', DateTime.now().toUtc().toIso8601String())
+          .order('created_at', ascending: false);
       if (!mounted) return;
       setState(() {
         _rooms = [
-          for (final x in (r as List)) Map<String, dynamic>.from(x as Map),
+          for (final r in rows) Map<String, dynamic>.from(r as Map),
         ];
       });
     } catch (_) {}
@@ -812,205 +817,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     }
   }
 
-  Future<Set<String>> _usersInActiveRooms() async {
-    final busy = <String>{};
-    for (final r in _rooms) {
-      try {
-        final rows = await _sb
-            .from('conversation_members')
-            .select('user_id')
-            .eq('conversation_id', r['conversation_id'].toString());
-        for (final x in rows) {
-          busy.add(x['user_id'].toString());
-        }
-      } catch (_) {}
-    }
-    return busy;
-  }
-
-  Future<void> _openTournamentCreator() async {
-    if (!_isAdmin) return;
-
-    final gm = await _sb.rpc('group_members', params: {'p_cid': _cid});
-    final busy = await _usersInActiveRooms();
-
-    final candidates = [
-      for (final r in (gm as List))
-        if ((r as Map)['user_id'].toString() != _me &&
-            !busy.contains((r as Map)['user_id'].toString()))
-          Map<String, dynamic>.from(r),
-    ];
-
-    if (candidates.length < 2) {
-      _toast('Need at least 2 other members not already in a room.');
-      return;
-    }
-
-    final picked = <String>{};
-    String? hostId;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF14171B),
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (sheet) => StatefulBuilder(
-        builder: (sheet, set) {
-          final ready = picked.length >= 2 && picked.length <= 6;
-          return SafeArea(
-            child: SizedBox(
-              height: MediaQuery.of(sheet).size.height * 0.78,
-              child: Column(
-                children: [
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Tournament Room',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
-                    child: Text(
-                      'Pick 2 to 6 players. Secret room expires after 24h.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: _grey, fontSize: 12.5),
-                    ),
-                  ),
-                  Expanded(
-                    child: ListView.builder(
-                      itemCount: candidates.length,
-                      itemBuilder: (_, i) {
-                        final p = candidates[i];
-                        final id = p['user_id'].toString();
-                        final on = picked.contains(id);
-                        final isHost = hostId == id;
-                        final name =
-                            (p['display_name'] ?? p['username'] ?? 'Member')
-                                .toString();
-                        return CheckboxListTile(
-                          value: on,
-                          activeColor: Colors.white,
-                          checkColor: Colors.black,
-                          secondary: ChatAvatar(
-                            url: p['avatar_url']?.toString(),
-                            size: 40,
-                          ),
-                          title: Row(
-                            children: [
-                              Flexible(
-                                child: Text(name,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        color: Colors.white)),
-                              ),
-                              if (isHost) ...[
-                                const SizedBox(width: 6),
-                                const Text(
-                                  'HOST',
-                                  style: TextStyle(
-                                    color: _amber,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                          subtitle: on
-                              ? GestureDetector(
-                                  onTap: () => set(() => hostId = id),
-                                  child: Text(
-                                    isHost
-                                        ? 'Tap to keep host'
-                                        : 'Tap to make host',
-                                    style: const TextStyle(
-                                        color: Color(0xFF4DA3FF),
-                                        fontSize: 11.5),
-                                  ),
-                                )
-                              : null,
-                          onChanged: (v) {
-                            set(() {
-                              if (v == true) {
-                                if (picked.length < 6) picked.add(id);
-                                hostId ??= id;
-                              } else {
-                                picked.remove(id);
-                                if (hostId == id) {
-                                  hostId = picked.isEmpty ? null : picked.first;
-                                }
-                              }
-                            });
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-                    child: SizedBox(
-                      width: double.infinity,
-                      height: 46,
-                      child: ElevatedButton(
-                        onPressed: ready
-                            ? () async {
-                                Navigator.pop(sheet);
-                                try {
-                                  final cid = await _sb.rpc(
-                                    'create_tournament_room',
-                                    params: {
-                                      'p_group': _cid,
-                                      'p_members': picked.toList(),
-                                      'p_host': hostId ?? picked.first,
-                                      'p_topic': 'Tournament',
-                                    },
-                                  );
-                                  if (!mounted) return;
-                                  await _loadRooms();
-                                  await Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => TournamentRoomScreen(
-                                        roomId: cid.toString(),
-                                        groupId: _cid,
-                                      ),
-                                    ),
-                                  );
-                                  _loadRooms();
-                                } catch (e) {
-                                  _toast('Could not create room.');
-                                }
-                              }
-                            : null,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: Colors.black,
-                          disabledBackgroundColor: const Color(0xFF2A2A2A),
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                        child: Text(
-                          ready
-                              ? 'Start room with ${picked.length}'
-                              : 'Pick 2–6 players',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
+  Future<void> _openTournamentScreen({int tab = 0}) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TournamentScreen(
+          ownerType: 'group',
+          ownerId: _cid,
+          initialTab: tab,
+        ),
       ),
     );
+    _loadRooms();
   }
 
   Widget _floatingRoomBubble() {
@@ -1021,17 +838,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         children: [
           for (final r in _rooms)
             GestureDetector(
-              onTap: () async {
-                await Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => TournamentRoomScreen(
-                      roomId: r['conversation_id'].toString(),
-                      groupId: _cid,
-                    ),
-                  ),
-                );
-                _loadRooms();
-              },
+              onTap: () => _openTournamentScreen(tab: 1),
               child: Container(
                 margin: const EdgeInsets.only(bottom: 6),
                 padding:
@@ -1049,7 +856,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                     const SizedBox(width: 7),
                     Flexible(
                       child: Text(
-                        '${r['room_topic'] ?? 'Tournament'}  •  ${r['member_count']}/6  •  tap to enter',
+                        '${r['title'] ?? 'Tournament Room'}  •  up to ${r['max_players'] ?? 6} players  •  tap to enter',
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: Colors.white,
@@ -1331,7 +1138,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           ],
         );
 
-    // 1) Bezel-less media
     if (mediaOnly) {
       return Padding(
         padding: const EdgeInsets.only(top: 6, bottom: 4),
@@ -1380,7 +1186,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       );
     }
 
-    // 2) Compact voice pill with timestamp inside bottom-right
     if (hasVoice && quoted.isEmpty) {
       return Padding(
         padding: EdgeInsets.only(top: firstOfRun ? 6 : 2, bottom: 6),
@@ -1434,7 +1239,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       );
     }
 
-    // 3) Normal hugging bubble
     final showCaption = rawBody.trim().isNotEmpty &&
         !isVoiceBody &&
         rawBody.trim() != '📷 Photo' &&
@@ -1953,7 +1757,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             color: const Color(0xFF14151A),
             icon: const Icon(Icons.more_vert, color: Colors.white),
             onSelected: (v) {
-              if (v == 'tournament') _openTournamentCreator();
+              if (v == 'tournament') _openTournamentScreen(tab: 0);
               if (v == 'leave') _leaveGroup(delete: false);
               if (v == 'delete') _leaveGroup(delete: true);
             },
@@ -1961,7 +1765,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               if (_isAdmin)
                 const PopupMenuItem(
                   value: 'tournament',
-                  child: Text('Tournament Room',
+                  child: Text('Tournament',
                       style: TextStyle(color: Colors.white)),
                 ),
               const PopupMenuItem(

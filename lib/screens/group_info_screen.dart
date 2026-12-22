@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'chat_screen.dart' show ChatAvatar;
 import 'group_edit_screen.dart';
 import 'group_settings_screen.dart';
+import 'tournament_screen.dart';
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -311,6 +312,16 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         );
         if (mounted) _load();
         break;
+      case 'tournament':
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => TournamentScreen(
+              ownerType: 'group',
+              ownerId: widget.conversationId,
+            ),
+          ),
+        );
+        break;
       case 'posts':
         _toast('Group posts are coming soon');
         break;
@@ -491,6 +502,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             _menuItem('info', Icons.info_outline_rounded, 'Group info'),
             if (_isAdmin)
               _menuItem('edit', Icons.edit_outlined, 'Edit group'),
+            _menuItem('tournament', Icons.emoji_events_outlined, 'Tournament'),
             _menuItem('settings', Icons.settings_outlined, 'Settings'),
             _menuItem('posts', Icons.dynamic_feed_rounded, 'Posts'),
           ],

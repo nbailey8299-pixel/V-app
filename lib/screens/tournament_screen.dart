@@ -103,7 +103,19 @@ class _TournamentScreenState extends State<TournamentScreen> {
         final role = (m?['role'] ?? 'member').toString();
         _isAdmin = role == 'owner' || role == 'admin';
       } else {
-        _isAdmin = true;
+        try {
+          final r =
+              await _sb.rpc('group_state', params: {'p_cid': widget.ownerId});
+          final list = r as List;
+          if (list.isNotEmpty) {
+            final s = Map<String, dynamic>.from(list.first as Map);
+            _isAdmin = s['my_role'] == 'admin';
+          } else {
+            _isAdmin = true;
+          }
+        } catch (_) {
+          _isAdmin = true;
+        }
       }
 
       await _loadLatestBracket();
