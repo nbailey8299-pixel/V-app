@@ -418,7 +418,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
               ),
               const SizedBox(height: 12),
               const Text(
-                'Active benefits:\n• Blue badge\n• Video posting\n• Followers count visibility\n• Top comment priority & search placement\n• Higher trust for trades\n• No ads\n• Small video promo boost\n• V Premium & Rage Block discount',
+                'Active benefits:\n• Blue badge\n• Video posting\n• Top comment priority & search placement\n• Higher trust for trades\n• No ads\n• Small video promo boost\n• V Premium & Rage Block discount',
                 style: TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.4),
               ),
               const SizedBox(height: 16),
