@@ -67,8 +67,11 @@ class _BubblePainter extends CustomPainter {
       old.color != color || old.filled != filled;
 }
 
-/// Comms icon: Center icon (Row 2, Col 2)
-/// Clean rounded-square bubble with short crisp bottom-left tail.
+/// Comms icon: two overlapping chat bubbles, drawn to match the reference
+/// picture. The bubble in front (lower left) has its tail at the bottom left.
+/// The bubble behind it (upper right) has its tail at the bottom right and
+/// slips behind the front one. One thin line, no fill, so it takes the grey
+/// and the blue to purple colouring of the bottom bar like the other icons.
 /// Optically scaled so size: 21 in home_screen matches Home/Search/Trade.
 class VCommsIcon extends StatelessWidget {
   const VCommsIcon({
@@ -127,44 +130,67 @@ class _CommsPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final s = size.width;
 
-    // Stroke weight matching Home / Search / Trade (~0.070 * s)
-    final stroke = s * 0.070;
+    // The drawing is laid out on a 0..100 grid, then shrunk a little around
+    // the centre so it has the same optical size as Home / Search / Trade.
+    // Change k to make the whole icon bigger or smaller.
+    const k = 0.92;
+    double u(double v) => (50 + (v - 50) * k) / 100 * s;
+    final corner = Radius.circular(12 * k / 100 * s);
 
-    // Normalized 0..100 coordinates mapped to canvas
-    double u(double v) => v / 100.0 * s;
-
-    // Rounded-square bubble body + short crisp bottom-left tail (Center icon)
-    final path = Path()
-      // Top-left corner end -> top edge
-      ..moveTo(u(27), u(12))
-      ..lineTo(u(73), u(12))
-      // Top-right corner
-      ..quadraticBezierTo(u(88), u(12), u(88), u(27))
-      // Right edge
-      ..lineTo(u(88), u(54))
-      // Bottom-right corner
-      ..quadraticBezierTo(u(88), u(69), u(73), u(69))
-      // Bottom edge to tail base
-      ..lineTo(u(40), u(69))
-      // Down-left to sharp tail tip
-      ..lineTo(u(7), u(89))
-      // Back up to left edge
-      ..lineTo(u(12), u(51))
-      // Left edge up
-      ..lineTo(u(12), u(27))
-      // Top-left corner
-      ..quadraticBezierTo(u(12), u(12), u(27), u(12))
+    // Bubble in front: lower left, pointed tail at the bottom left.
+    final front = Path()
+      ..moveTo(u(16), u(30))
+      ..lineTo(u(47), u(30))
+      ..arcToPoint(Offset(u(59), u(42)), radius: corner, clockwise: true)
+      ..lineTo(u(59), u(56))
+      ..arcToPoint(Offset(u(47), u(68)), radius: corner, clockwise: true)
+      ..lineTo(u(35), u(68))
+      ..lineTo(u(14), u(84))
+      ..lineTo(u(20), u(68))
+      ..lineTo(u(16), u(68))
+      ..arcToPoint(Offset(u(4), u(56)), radius: corner, clockwise: true)
+      ..lineTo(u(4), u(42))
+      ..arcToPoint(Offset(u(16), u(30)), radius: corner, clockwise: true)
       ..close();
 
-    final paint = Paint()
+    // Bubble behind: upper right, pointed tail at the bottom right.
+    final back = Path()
+      ..moveTo(u(53), u(16))
+      ..lineTo(u(84), u(16))
+      ..arcToPoint(Offset(u(96), u(28)), radius: corner, clockwise: true)
+      ..lineTo(u(96), u(42))
+      ..arcToPoint(Offset(u(84), u(54)), radius: corner, clockwise: true)
+      ..lineTo(u(80), u(54))
+      ..lineTo(u(86), u(70))
+      ..lineTo(u(65), u(54))
+      ..lineTo(u(53), u(54))
+      ..arcToPoint(Offset(u(41), u(42)), radius: corner, clockwise: true)
+      ..lineTo(u(41), u(28))
+      ..arcToPoint(Offset(u(53), u(16)), radius: corner, clockwise: true)
+      ..close();
+
+    // Same line weight as the Search and Trade icons.
+    final line = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke
+      ..strokeWidth = s * 0.065
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
 
-    canvas.drawPath(path, paint);
+    // The back bubble is cut away wherever the front bubble covers it. No
+    // fill is used, so the colour of the bar shows through cleanly.
+    final outsideFront = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Rect.fromLTWH(-s, -s, s * 3, s * 3))
+      ..addPath(front, Offset.zero);
+
+    canvas.save();
+    canvas.clipPath(outsideFront);
+    canvas.drawPath(back, line);
+    canvas.restore();
+
+    canvas.drawPath(front, line);
   }
 
   @override
