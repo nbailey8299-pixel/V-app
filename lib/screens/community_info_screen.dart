@@ -4,13 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'community_tournament_room_screen.dart';
 import 'community_widgets.dart';
 import 'create_post_screen.dart';
 import 'home_widgets.dart' show VAvatar;
 import 'profile_screen.dart';
-import 'tournament_bracket_screen.dart';
-import 'tournament_create_sheet.dart';
+import 'tournament_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _red = Color(0xFFF43F5E);
@@ -27,7 +25,6 @@ String _date(String iso) {
   return '${t.day} ${m[t.month - 1]} ${t.year}, $hh:$mm';
 }
 
-/// Community "profile". Pops with `true` when the user leaves.
 class CommunityInfoScreen extends StatefulWidget {
   const CommunityInfoScreen({super.key, required this.communityId});
 
@@ -114,8 +111,6 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
       }
     }
   }
-
-  // ------------------------------------------------------------ actions
 
   Future<void> _setRole(String uid, String role) async {
     try {
@@ -205,49 +200,14 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     if (saved == true) _load();
   }
 
-  Future<void> _openBracket() async {
-    await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => TournamentBracketScreen(
+  void _openTournament() {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => TournamentScreen(
         ownerType: 'community',
         ownerId: widget.communityId,
       ),
     ));
   }
-
-  Future<void> _openCreateTournament() async {
-    final id = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF14171B),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (_) => TournamentCreateSheet(
-        ownerType: 'community',
-        ownerId: widget.communityId,
-      ),
-    );
-    if (!mounted) return;
-    if (id != null && id.isNotEmpty) {
-      await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => TournamentBracketScreen(
-          ownerType: 'community',
-          ownerId: widget.communityId,
-          tournamentId: id,
-        ),
-      ));
-    }
-  }
-
-  Future<void> _openTournamentRoom() async {
-    await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => CommunityTournamentRoomScreen(
-        communityId: widget.communityId,
-      ),
-    ));
-  }
-
-  // ------------------------------------------------------------- sheets
 
   Widget _sheetRow(String label, String value) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 11),
@@ -457,8 +417,6 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     ));
   }
 
-  // ------------------------------------------------------------- pieces
-
   PopupMenuItem<String> _item(String v, IconData icon, String label,
           {Color color = Colors.white}) =>
       PopupMenuItem<String>(
@@ -491,14 +449,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
             case 'post':
               _post();
               break;
-            case 'tournaments':
-              _openBracket();
-              break;
-            case 'create_tournament':
-              _openCreateTournament();
-              break;
-            case 'tournament_room':
-              _openTournamentRoom();
+            case 'tournament':
+              _openTournament();
               break;
             case 'settings':
               _settings();
@@ -509,13 +461,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
           _item('details', Icons.info_outline, 'Community details'),
           if (_isAdmin) _item('edit', Icons.edit_outlined, 'Edit community'),
           _item('verify', Icons.verified_outlined, 'Verification'),
-          _item('tournaments', Icons.emoji_events_outlined,
-              'Tournament bracket'),
-          if (_isAdmin)
-            _item('create_tournament', Icons.add_circle_outline,
-                'Create tournament'),
-          _item('tournament_room', Icons.meeting_room_outlined,
-              'Tournament room'),
+          _item('tournament', Icons.emoji_events_outlined, 'Tournament'),
           if (_role != 'owner')
             _item('leave', Icons.logout, 'Leave community', color: _red),
           if (_isAdmin) _item('post', Icons.dynamic_feed_outlined, 'Post'),

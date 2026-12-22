@@ -12,12 +12,10 @@ import '../widgets/v_bubble.dart';
 import '../widgets/v_skeleton.dart';
 import '../widgets/v_voice.dart';
 import 'community_info_screen.dart';
-import 'community_tournament_room_screen.dart';
 import 'community_widgets.dart' hide VerifiedBadge;
 import 'home_widgets.dart' show VAvatar;
 import 'profile_screen.dart';
-import 'tournament_bracket_screen.dart';
-import 'tournament_create_sheet.dart';
+import 'tournament_screen.dart';
 import 'verified_badge.dart';
 import 'video_post_player.dart';
 
@@ -41,6 +39,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   final _focus = FocusNode();
   StreamSubscription<dynamic>? _msgSub;
   StreamSubscription<dynamic>? _reactSub;
+  StreamSubscription<dynamic>? _roomSub;
 
   Map<String, dynamic>? _community;
   String _role = 'member';
@@ -53,6 +52,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   List<Map<String, dynamic>> _messages = [];
   List<Map<String, dynamic>> _reactions = [];
   List<Map<String, dynamic>> _optimistic = [];
+  List<Map<String, dynamic>> _activeRooms = [];
   final Map<String, Map<String, dynamic>> _profiles = {};
   final Set<String> _admins = {};
 
@@ -79,6 +79,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   void dispose() {
     _msgSub?.cancel();
     _reactSub?.cancel();
+    _roomSub?.cancel();
     _ctrl.dispose();
     _focus.dispose();
     super.dispose();
@@ -234,6 +235,44 @@ class _CommunityScreenState extends State<CommunityScreen> {
         if (!mounted) return;
         setState(() => _reactions = list);
         OfflineCache.save(_k('reacts'), list);
+      }, onError: (_) {});
+
+      try {
+        final nowIso = DateTime.now().toUtc().toIso8601String();
+        final roomRows = await _sb
+            .from('tournament_rooms')
+            .select()
+            .eq('community_id', _cid)
+            .neq('status', 'closed')
+            .gt('expires_at', nowIso)
+            .order('created_at', ascending: false);
+        if (mounted) {
+          setState(() => _activeRooms = [
+                for (final r in roomRows) Map<String, dynamic>.from(r as Map)
+              ]);
+        }
+      } catch (_) {}
+
+      _roomSub?.cancel();
+      _roomSub = _sb
+          .from('tournament_rooms')
+          .stream(primaryKey: ['id'])
+          .eq('community_id', _cid)
+          .listen((rows) {
+        final now = DateTime.now().toUtc();
+        final active = [
+          for (final r in rows)
+            if (r['status'] != 'closed' &&
+                DateTime.tryParse((r['expires_at'] ?? '').toString())
+                        ?.isAfter(now) ==
+                    true)
+              Map<String, dynamic>.from(r as Map),
+        ];
+        active.sort((a, b) => (b['created_at'] ?? '')
+            .toString()
+            .compareTo((a['created_at'] ?? '').toString()));
+        if (!mounted) return;
+        setState(() => _activeRooms = active);
       }, onError: (_) {});
 
       if (!mounted) return;
@@ -585,44 +624,117 @@ class _CommunityScreenState extends State<CommunityScreen> {
     _reloadCommunity();
   }
 
-  Future<void> _openBracket() async {
+  Future<void> _openTournament({int tab = 0}) async {
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => TournamentBracketScreen(
+      builder: (_) => TournamentScreen(
         ownerType: 'community',
         ownerId: _cid,
+        initialTab: tab,
       ),
     ));
   }
 
-  Future<void> _openCreateTournament() async {
-    final id = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF14171B),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (_) => TournamentCreateSheet(
-        ownerType: 'community',
-        ownerId: _cid,
+  String _roomCountdown(String iso) {
+    final exp = DateTime.tryParse(iso)?.toLocal();
+    if (exp == null) return '';
+    final diff = exp.difference(DateTime.now());
+    if (diff.isNegative) return 'Expired';
+    return '${diff.inHours}h ${diff.inMinutes % 60}m';
+  }
+
+  Widget _floatingRoomBar() {
+    if (_activeRooms.isEmpty) return const SizedBox.shrink();
+    final room = _activeRooms.first;
+    final title = (room['title'] ?? 'Tournament Room').toString();
+    final maxP = (room['max_players'] as num? ?? 6).toInt();
+    final locked = room['status'] == 'locked';
+    final left = _roomCountdown((room['expires_at'] ?? '').toString());
+
+    return GestureDetector(
+      onTap: () => _openTournament(tab: 1),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: const Color(0xF014171F),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFF262B3A), width: 1),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color:
+                    locked ? const Color(0xFFE0A24A) : const Color(0xFF2DD4BF),
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (_activeRooms.length > 1) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          '+${_activeRooms.length - 1}',
+                          style: const TextStyle(
+                            color: Color(0xFF8AB4F8),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${locked ? 'Locked' : 'Live'} • 2–$maxP players • $left left',
+                    style: const TextStyle(
+                      color: Color(0xFF8A8A8A),
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: const Color(0xFF8AB4F8),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                'Enter',
+                style: TextStyle(
+                  color: Colors.black,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
-    if (!mounted) return;
-    if (id != null && id.isNotEmpty) {
-      await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => TournamentBracketScreen(
-          ownerType: 'community',
-          ownerId: _cid,
-          tournamentId: id,
-        ),
-      ));
-    }
-  }
-
-  Future<void> _openTournamentRoom() async {
-    await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => CommunityTournamentRoomScreen(communityId: _cid),
-    ));
   }
 
   void _actions(Map<String, dynamic> m) {
@@ -953,7 +1065,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
           ],
         );
 
-    // 1) Bezel-less image/video
     if (mediaOnly) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
@@ -1001,7 +1112,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
       );
     }
 
-    // 2) Compact voice pill
     if (hasVoice && !showCaption) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
@@ -1054,7 +1164,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
       );
     }
 
-    // 3) Normal hugging text bubble
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       child: Row(
@@ -1311,9 +1420,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             icon: const Icon(Icons.more_vert, color: Colors.white),
             onSelected: (v) async {
               if (v == 'info') _openInfo();
-              if (v == 'tournaments') _openBracket();
-              if (v == 'create_tournament') _openCreateTournament();
-              if (v == 'tournament_room') _openTournamentRoom();
+              if (v == 'tournament') _openTournament(tab: 0);
               if (v == 'leave') {
                 await _sb.rpc('leave_community', params: {'cid': _cid});
                 if (mounted) Navigator.of(context).pop();
@@ -1327,20 +1434,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
                     style: TextStyle(color: Colors.white)),
               ),
               const PopupMenuItem(
-                value: 'tournaments',
-                child: Text('Tournament bracket',
-                    style: TextStyle(color: Colors.white)),
-              ),
-              if (_isAdmin)
-                const PopupMenuItem(
-                  value: 'create_tournament',
-                  child: Text('Create tournament',
-                      style: TextStyle(color: Colors.white)),
-                ),
-              const PopupMenuItem(
-                value: 'tournament_room',
-                child: Text('Tournament room',
-                    style: TextStyle(color: Colors.white)),
+                value: 'tournament',
+                child:
+                    Text('Tournament', style: TextStyle(color: Colors.white)),
               ),
               if (!_isOwner)
                 const PopupMenuItem(
@@ -1377,20 +1473,31 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   ]),
                 ),
               Expanded(
-                child: roots.isEmpty
-                    ? const Center(
-                        child: Text('No messages yet.',
-                            style: TextStyle(color: _grey)),
-                      )
-                    : ListView.builder(
-                        reverse: true,
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        itemCount: roots.length,
-                        itemBuilder: (context, i) => KeyedSubtree(
-                          key: ValueKey(roots[i]['id'].toString()),
-                          child: _bubble(roots[i]),
-                        ),
+                child: Stack(
+                  children: [
+                    roots.isEmpty
+                        ? const Center(
+                            child: Text('No messages yet.',
+                                style: TextStyle(color: _grey)),
+                          )
+                        : ListView.builder(
+                            reverse: true,
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            itemCount: roots.length,
+                            itemBuilder: (context, i) => KeyedSubtree(
+                              key: ValueKey(roots[i]['id'].toString()),
+                              child: _bubble(roots[i]),
+                            ),
+                          ),
+                    if (_activeRooms.isNotEmpty)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 4,
+                        child: _floatingRoomBar(),
                       ),
+                  ],
+                ),
               ),
               _composer(),
             ]),
