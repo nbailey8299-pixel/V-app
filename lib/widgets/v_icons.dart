@@ -133,7 +133,7 @@ class _CommsPainter extends CustomPainter {
     // The drawing is laid out on a 0..100 grid, then shrunk a little around
     // the centre so it has the same optical size as Home / Search / Trade.
     // Change k to make the whole icon bigger or smaller.
-    const k = 0.92;
+    const k = 1.0;
     double u(double v) => (50 + (v - 50) * k) / 100 * s;
     final corner = Radius.circular(12 * k / 100 * s);
 
@@ -144,9 +144,9 @@ class _CommsPainter extends CustomPainter {
       ..arcToPoint(Offset(u(59), u(42)), radius: corner, clockwise: true)
       ..lineTo(u(59), u(56))
       ..arcToPoint(Offset(u(47), u(68)), radius: corner, clockwise: true)
-      ..lineTo(u(35), u(68))
-      ..lineTo(u(14), u(84))
-      ..lineTo(u(20), u(68))
+      ..lineTo(u(34), u(68))
+      ..lineTo(u(18), u(79))
+      ..lineTo(u(21), u(68))
       ..lineTo(u(16), u(68))
       ..arcToPoint(Offset(u(4), u(56)), radius: corner, clockwise: true)
       ..lineTo(u(4), u(42))
@@ -160,9 +160,9 @@ class _CommsPainter extends CustomPainter {
       ..arcToPoint(Offset(u(96), u(28)), radius: corner, clockwise: true)
       ..lineTo(u(96), u(42))
       ..arcToPoint(Offset(u(84), u(54)), radius: corner, clockwise: true)
-      ..lineTo(u(80), u(54))
-      ..lineTo(u(86), u(70))
-      ..lineTo(u(65), u(54))
+      ..lineTo(u(81), u(54))
+      ..lineTo(u(83), u(65))
+      ..lineTo(u(66), u(54))
       ..lineTo(u(53), u(54))
       ..arcToPoint(Offset(u(41), u(42)), radius: corner, clockwise: true)
       ..lineTo(u(41), u(28))
