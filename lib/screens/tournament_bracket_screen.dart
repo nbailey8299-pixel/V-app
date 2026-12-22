@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'tournament_create_sheet.dart';
+
 const _bg = Color(0xFF000000);
 const _card = Color(0xFF121212);
 const _cardBorder = Color(0xFF1F1F1F);
@@ -59,6 +61,7 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
   }
 
   Future<void> _boot() async {
+    setState(() => _loading = true);
     try {
       String? tid = widget.tournamentId;
       if (tid == null || tid.isEmpty) {
@@ -72,7 +75,14 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
             .limit(1)
             .maybeSingle();
         if (row == null) {
-          if (mounted) setState(() => _loading = false);
+          if (mounted) {
+            setState(() {
+              _tid = null;
+              _tournament = null;
+              _matches = [];
+              _loading = false;
+            });
+          }
           return;
         }
         _tournament = Map<String, dynamic>.from(row as Map);
@@ -91,6 +101,7 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
       _tid = tid;
       await _loadMatches(tid!);
 
+      await _sub?.cancel();
       _sub = _sb
           .from('tournament_matches')
           .stream(primaryKey: ['id'])
@@ -136,6 +147,26 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
     });
   }
 
+  Future<void> _createNew() async {
+    final id = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF14171B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => TournamentCreateSheet(
+        ownerType: widget.ownerType,
+        ownerId: widget.ownerId,
+      ),
+    );
+    if (!mounted) return;
+    if (id != null && id.isNotEmpty) {
+      _tid = id;
+      await _boot();
+    }
+  }
+
   List<String> get _roundKeys {
     final keys = <String>{for (final m in _matches) m['round_key'].toString()};
     const order = ['R16', 'QF', 'SF', 'F'];
@@ -170,7 +201,7 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
   @override
   Widget build(BuildContext context) {
     final keys = _roundKeys;
-    final title = (_tournament?['title'] ?? 'Tournament').toString();
+    final title = (_tournament?['title'] ?? 'Tournament Table').toString();
 
     return Scaffold(
       backgroundColor: _bg,
@@ -185,9 +216,15 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
         ),
         actions: [
           IconButton(
-            onPressed: _share,
-            icon: const Icon(Icons.share_outlined, color: Colors.white),
+            onPressed: _createNew,
+            icon: const Icon(Icons.add_circle_outline, color: Colors.white),
+            tooltip: 'New tournament',
           ),
+          if (_tid != null)
+            IconButton(
+              onPressed: _share,
+              icon: const Icon(Icons.share_outlined, color: Colors.white),
+            ),
         ],
       ),
       body: _loading
@@ -198,11 +235,25 @@ class _TournamentBracketScreenState extends State<TournamentBracketScreen> {
               ),
             )
           : keys.isEmpty
-              ? const Center(
-                  child: Text(
-                    'No bracket yet.\nCreate a tournament from the 3-dot menu.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: _muted),
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'No tournament table yet.',
+                        style: TextStyle(color: _muted, fontSize: 14),
+                      ),
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _pillActive,
+                          foregroundColor: Colors.black,
+                        ),
+                        onPressed: _createNew,
+                        icon: const Icon(Icons.add),
+                        label: const Text('Create Tournament'),
+                      ),
+                    ],
                   ),
                 )
               : Column(
