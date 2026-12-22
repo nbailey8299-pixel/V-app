@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'verified_badge.dart';
+import 'screens/verified_badge.dart';
 
 class VVerification {
   VVerification._();

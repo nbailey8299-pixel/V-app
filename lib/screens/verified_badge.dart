@@ -1,45 +1,48 @@
 import 'package:flutter/material.dart';
 
-/// ONE badge for every verified account everywhere:
-/// Home, Profile, Comments, Search, Chat, Group, Community.
-/// Matches the Community info badge look (blue seal with black tick).
-const vVerifiedBlue = Color(0xFF3B9BFF);
+const _verifiedBlue = Color(0xFF4F8FE8);
+
+/// True if profile has an active blue badge:
+/// - Official account (account_type == 'official')
+/// - Paid / normal verified (is_verified == true or paid_verified_until in future)
+bool isProfileVerifiedActive(Map? p) {
+  if (p == null) return false;
+
+  final dueRaw = p['paid_verified_until'];
+  if (dueRaw != null && dueRaw.toString().isNotEmpty) {
+    final due = DateTime.tryParse(dueRaw.toString());
+    if (due != null) {
+      return due.toUtc().isAfter(DateTime.now().toUtc());
+    }
+  }
+
+  final type = (p['account_type'] ?? '').toString().toLowerCase();
+  final verified = p['is_verified'] == true;
+  return type == 'official' || verified;
+}
+
+Widget? verifiedBadgeFor(Map? profile, {double size = 15}) {
+  if (!isProfileVerifiedActive(profile)) return null;
+  return VerifiedBadge(size: size);
+}
 
 class VerifiedBadge extends StatelessWidget {
-  const VerifiedBadge({
-    super.key,
-    this.size = 15,
-  });
+  const VerifiedBadge({super.key, this.size = 15});
 
   final double size;
 
   @override
-  Widget build(BuildContext context) =>
-      Icon(Icons.verified, size: size, color: vVerifiedBlue);
-}
-
-Widget? verifiedBadgeFor(
-  Map? profile, {
-  double size = 15,
-  bool officialOnly = false,
-}) {
-  if (profile == null) return null;
-
-  final isOfficial = profile['account_type'] == 'official';
-  if (isOfficial) {
-    return VerifiedBadge(size: size);
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Icon(Icons.verified_rounded, color: _verifiedBlue, size: size),
+          Icon(Icons.check_rounded, color: Colors.black, size: size * 0.55),
+        ],
+      ),
+    );
   }
-
-  if (officialOnly) return null;
-
-  if (profile['is_verified'] == true) {
-    return VerifiedBadge(size: size);
-  }
-
-  final until = DateTime.tryParse('${profile['paid_verified_until']}');
-  if (until != null && until.isAfter(DateTime.now())) {
-    return VerifiedBadge(size: size);
-  }
-
-  return null;
 }
