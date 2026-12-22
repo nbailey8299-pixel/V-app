@@ -10,6 +10,7 @@ import '../offline_cache.dart';
 import '../v_block.dart';
 import '../v_links.dart';
 import '../v_media_fast.dart';
+import '../v_verification.dart';
 import 'chat_screen.dart';
 import 'home_widgets.dart';
 import 'photo_viewer_screen.dart';
@@ -368,7 +369,84 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     );
   }
 
-  Future<void> _menu() async {
+  Future<void> _openVerification(Map<String, dynamic>? p) async {
+    final active = isProfileVerifiedActive(p);
+    if (!active) {
+      await VVerification.showPaidVerificationSheet(context);
+      if (mounted) _reload();
+      return;
+    }
+
+    final untilRaw = p?['paid_verified_until']?.toString();
+    final until = untilRaw != null && untilRaw.isNotEmpty
+        ? DateTime.tryParse(untilRaw)?.toLocal()
+        : null;
+    final permanent = until == null;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0F121B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.verified_rounded, color: Color(0xFF4F8FE8), size: 22),
+                  SizedBox(width: 8),
+                  Text(
+                    'Verified active',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                permanent
+                    ? 'Your verification is active permanently.'
+                    : 'Expires: ${until!.year}-${until.month.toString().padLeft(2, '0')}-${until.day.toString().padLeft(2, '0')} ${until.hour.toString().padLeft(2, '0')}:${until.minute.toString().padLeft(2, '0')}',
+                style: const TextStyle(color: Color(0xFF8A8A8A), fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Active benefits:\n• Blue badge\n• Video posting\n• Followers count visibility\n• Top comment priority & search placement\n• Higher trust for trades\n• No ads\n• Small video promo boost\n• V Premium & Rage Block discount',
+                style: TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.4),
+              ),
+              const SizedBox(height: 16),
+              if (!permanent)
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () async {
+                      Navigator.pop(sheet);
+                      await VVerification.showPaidVerificationSheet(context);
+                      if (mounted) _reload();
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF6D5DF6),
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(double.infinity, 46),
+                    ),
+                    child: const Text('Renew verification'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _menu(Map<String, dynamic>? profile) async {
     void soon(String what) => _toast('$what is coming soon');
     final items = _mine
         ? [
@@ -386,7 +464,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
             ),
             _MenuItem('Settings', Icons.settings_outlined, _openSettings),
             _MenuItem('Verification', Icons.verified_outlined,
-                () => soon('Verification')),
+                () => _openVerification(profile)),
           ]
         : [
             _MenuItem(_connLabel, _connIcon, _connTap),
@@ -713,7 +791,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
             top: top + 4,
             right: 4,
             child: IconButton(
-              onPressed: _menu,
+              onPressed: () => _menu(p),
               icon: const Icon(Icons.more_horiz, color: Colors.white),
             ),
           ),
