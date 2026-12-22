@@ -12,9 +12,12 @@ import '../widgets/v_bubble.dart';
 import '../widgets/v_skeleton.dart';
 import '../widgets/v_voice.dart';
 import 'community_info_screen.dart';
+import 'community_tournament_room_screen.dart';
 import 'community_widgets.dart' hide VerifiedBadge;
 import 'home_widgets.dart' show VAvatar;
 import 'profile_screen.dart';
+import 'tournament_bracket_screen.dart';
+import 'tournament_create_sheet.dart';
 import 'verified_badge.dart';
 import 'video_post_player.dart';
 
@@ -345,7 +348,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
         if (payloadRaw is! Map) continue;
         final payload = <String, dynamic>{};
         for (final e in payloadRaw.entries) {
-          if (!e.key.toString().startsWith('_')) payload[e.key.toString()] = e.value;
+          if (!e.key.toString().startsWith('_')) {
+            payload[e.key.toString()] = e.value;
+          }
         }
         final lid = a['_local_id']?.toString() ?? '';
         try {
@@ -370,8 +375,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
           }
           await OfflineCache.removeAction(lid);
           if (mounted) {
-            setState(() =>
-                _optimistic.removeWhere((o) => o['_local_id']?.toString() == lid));
+            setState(() => _optimistic
+                .removeWhere((o) => o['_local_id']?.toString() == lid));
           }
         } catch (_) {
           break;
@@ -578,6 +583,46 @@ class _CommunityScreenState extends State<CommunityScreen> {
       return;
     }
     _reloadCommunity();
+  }
+
+  Future<void> _openBracket() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => TournamentBracketScreen(
+        ownerType: 'community',
+        ownerId: _cid,
+      ),
+    ));
+  }
+
+  Future<void> _openCreateTournament() async {
+    final id = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF14171B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => TournamentCreateSheet(
+        ownerType: 'community',
+        ownerId: _cid,
+      ),
+    );
+    if (!mounted) return;
+    if (id != null && id.isNotEmpty) {
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => TournamentBracketScreen(
+          ownerType: 'community',
+          ownerId: _cid,
+          tournamentId: id,
+        ),
+      ));
+    }
+  }
+
+  Future<void> _openTournamentRoom() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => CommunityTournamentRoomScreen(communityId: _cid),
+    ));
   }
 
   void _actions(Map<String, dynamic> m) {
@@ -836,10 +881,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final rawBody = (m['body'] ?? '').toString().trim();
     final hasImage =
         (m['attachment_url'] ?? '').toString().isNotEmpty &&
-        (m['attachment_type'] ?? '') == 'image';
+            (m['attachment_type'] ?? '') == 'image';
     final hasVideo =
         (m['attachment_url'] ?? '').toString().isNotEmpty &&
-        (m['attachment_type'] ?? '') == 'video';
+            (m['attachment_type'] ?? '') == 'video';
     final hasMedia = hasImage || hasVideo;
     final hasVoice = (m['audio_url'] ?? '').toString().isNotEmpty;
     final isVoiceBody = _isVoiceBody(rawBody);
@@ -1177,7 +1222,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                             onPressed: () =>
                                 setState(() => _announce = !_announce),
                             icon: Icon(Icons.campaign,
-                                color: _announce ? kCommAccent : Colors.white70,
+                                color:
+                                    _announce ? kCommAccent : Colors.white70,
                                 size: 21),
                           ),
                         ],
@@ -1265,6 +1311,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
             icon: const Icon(Icons.more_vert, color: Colors.white),
             onSelected: (v) async {
               if (v == 'info') _openInfo();
+              if (v == 'tournaments') _openBracket();
+              if (v == 'create_tournament') _openCreateTournament();
+              if (v == 'tournament_room') _openTournamentRoom();
               if (v == 'leave') {
                 await _sb.rpc('leave_community', params: {'cid': _cid});
                 if (mounted) Navigator.of(context).pop();
@@ -1274,8 +1323,24 @@ class _CommunityScreenState extends State<CommunityScreen> {
             itemBuilder: (_) => [
               const PopupMenuItem(
                 value: 'info',
-                child:
-                    Text('Community info', style: TextStyle(color: Colors.white)),
+                child: Text('Community info',
+                    style: TextStyle(color: Colors.white)),
+              ),
+              const PopupMenuItem(
+                value: 'tournaments',
+                child: Text('Tournament bracket',
+                    style: TextStyle(color: Colors.white)),
+              ),
+              if (_isAdmin)
+                const PopupMenuItem(
+                  value: 'create_tournament',
+                  child: Text('Create tournament',
+                      style: TextStyle(color: Colors.white)),
+                ),
+              const PopupMenuItem(
+                value: 'tournament_room',
+                child: Text('Tournament room',
+                    style: TextStyle(color: Colors.white)),
               ),
               if (!_isOwner)
                 const PopupMenuItem(

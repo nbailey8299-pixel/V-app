@@ -4,10 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'community_tournament_room_screen.dart';
 import 'community_widgets.dart';
 import 'create_post_screen.dart';
 import 'home_widgets.dart' show VAvatar;
 import 'profile_screen.dart';
+import 'tournament_bracket_screen.dart';
+import 'tournament_create_sheet.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _red = Color(0xFFF43F5E);
@@ -84,7 +87,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
 
       final list = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
       list.sort((a, b) {
-        final byRank = _rank(a['role'].toString()).compareTo(_rank(b['role'].toString()));
+        final byRank = _rank(a['role'].toString())
+            .compareTo(_rank(b['role'].toString()));
         return byRank != 0
             ? byRank
             : a['joined_at'].toString().compareTo(b['joined_at'].toString());
@@ -199,6 +203,48 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
       builder: (_) => CommunityEditScreen(community: _c),
     ));
     if (saved == true) _load();
+  }
+
+  Future<void> _openBracket() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => TournamentBracketScreen(
+        ownerType: 'community',
+        ownerId: widget.communityId,
+      ),
+    ));
+  }
+
+  Future<void> _openCreateTournament() async {
+    final id = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF14171B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => TournamentCreateSheet(
+        ownerType: 'community',
+        ownerId: widget.communityId,
+      ),
+    );
+    if (!mounted) return;
+    if (id != null && id.isNotEmpty) {
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => TournamentBracketScreen(
+          ownerType: 'community',
+          ownerId: widget.communityId,
+          tournamentId: id,
+        ),
+      ));
+    }
+  }
+
+  Future<void> _openTournamentRoom() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => CommunityTournamentRoomScreen(
+        communityId: widget.communityId,
+      ),
+    ));
   }
 
   // ------------------------------------------------------------- sheets
@@ -445,6 +491,15 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
             case 'post':
               _post();
               break;
+            case 'tournaments':
+              _openBracket();
+              break;
+            case 'create_tournament':
+              _openCreateTournament();
+              break;
+            case 'tournament_room':
+              _openTournamentRoom();
+              break;
             case 'settings':
               _settings();
               break;
@@ -454,10 +509,16 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
           _item('details', Icons.info_outline, 'Community details'),
           if (_isAdmin) _item('edit', Icons.edit_outlined, 'Edit community'),
           _item('verify', Icons.verified_outlined, 'Verification'),
+          _item('tournaments', Icons.emoji_events_outlined,
+              'Tournament bracket'),
+          if (_isAdmin)
+            _item('create_tournament', Icons.add_circle_outline,
+                'Create tournament'),
+          _item('tournament_room', Icons.meeting_room_outlined,
+              'Tournament room'),
           if (_role != 'owner')
             _item('leave', Icons.logout, 'Leave community', color: _red),
-          if (_isAdmin)
-            _item('post', Icons.dynamic_feed_outlined, 'Post'),
+          if (_isAdmin) _item('post', Icons.dynamic_feed_outlined, 'Post'),
           _item('settings', Icons.settings_outlined, 'Settings'),
         ],
       );
@@ -483,8 +544,10 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     final role = m['role'].toString();
     final isMe = uid == _me;
     final name = (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
-    final canManage =
-        !isMe && role != 'owner' && _isAdmin && !(role == 'admin' && _role != 'owner');
+    final canManage = !isMe &&
+        role != 'owner' &&
+        _isAdmin &&
+        !(role == 'admin' && _role != 'owner');
 
     return InkWell(
       onTap: () => Navigator.of(context).push(
@@ -630,7 +693,9 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                     child: Text(_c['description'].toString(),
                         textAlign: TextAlign.center,
                         style: const TextStyle(
-                            color: Colors.white70, fontSize: 14.5, height: 1.35)),
+                            color: Colors.white70,
+                            fontSize: 14.5,
+                            height: 1.35)),
                   ),
                 if (_isAdmin || _c['members_can_add'] != false)
                   Padding(
@@ -771,10 +836,12 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
         ].take(3).toList(),
       };
       if (_avatarFile != null && _avatarBytes != null) {
-        update['avatar_url'] = await _upload('avatar', _avatarFile!, _avatarBytes!);
+        update['avatar_url'] =
+            await _upload('avatar', _avatarFile!, _avatarBytes!);
       }
       if (_bannerFile != null && _bannerBytes != null) {
-        update['banner_url'] = await _upload('banner', _bannerFile!, _bannerBytes!);
+        update['banner_url'] =
+            await _upload('banner', _bannerFile!, _bannerBytes!);
       }
       await _sb
           .from('communities')
@@ -948,7 +1015,6 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
     );
   }
 }
-
 
 // ====================================================================
 // Add members
