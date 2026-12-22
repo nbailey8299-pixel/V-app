@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -542,6 +543,9 @@ class _HomeFeedState extends State<_HomeFeed>
   bool _armed = false;
   bool _prefetched = false;
 
+  // changes on every refresh so the server mixes the feed differently
+  int _seed = math.Random().nextInt(1000000) + 1;
+
   @override
   void initState() {
     super.initState();
@@ -852,13 +856,20 @@ class _HomeFeedState extends State<_HomeFeed>
       try {
         raw = await _sb.rpc(
           'get_v_feed_ranked',
-          params: {'p_limit': 30, 'p_offset': offset},
+          params: {'p_limit': 30, 'p_offset': offset, 'p_seed': _seed},
         );
       } catch (_) {
-        raw = await _sb.rpc(
-          'get_v_feed',
-          params: {'p_limit': 30, 'p_offset': offset},
-        );
+        try {
+          raw = await _sb.rpc(
+            'get_v_feed_ranked',
+            params: {'p_limit': 30, 'p_offset': offset},
+          );
+        } catch (_) {
+          raw = await _sb.rpc(
+            'get_v_feed',
+            params: {'p_limit': 30, 'p_offset': offset},
+          );
+        }
       }
       posts = [
         for (final r in (raw as List)) Map<String, dynamic>.from(r as Map),
@@ -1072,6 +1083,12 @@ class _HomeFeedState extends State<_HomeFeed>
       _refreshing = true;
     });
     _shimmer.repeat();
+    // save what the user just looked at, so it is not shown again
+    try {
+      VImpressions.flush();
+    } catch (_) {}
+    await Future.delayed(const Duration(milliseconds: 350));
+    _seed = math.Random().nextInt(1000000) + 1;
     await _reload();
     await Future.delayed(const Duration(milliseconds: 500));
     if (mounted) {
