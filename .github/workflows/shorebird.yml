@@ -152,9 +152,10 @@ jobs:
         shell: bash
         run: |
           set -e
-          curl -Ss https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh | bash
-          echo "$HOME/.shorebird/bin" >> "$GITHUB_PATH"
-          "$HOME/.shorebird/bin/shorebird" --version
+          curl -fsSL https://shorebird.dev/install.sh | bash
+          echo "$HOME/.config/shorebird/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.config/shorebird/bin:$PATH"
+          shorebird --version
 
       - name: Create the Shorebird app and save its settings
         if: ${{ inputs.action == 'setup' }}
