@@ -8,6 +8,7 @@ import 'community_widgets.dart';
 import 'create_post_screen.dart';
 import 'home_widgets.dart' show VAvatar;
 import 'profile_screen.dart';
+import 'spin_board_screen.dart';
 import 'tournament_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -27,7 +28,6 @@ String _date(String iso) {
 
 class CommunityInfoScreen extends StatefulWidget {
   const CommunityInfoScreen({super.key, required this.communityId});
-
   final String communityId;
 
   @override
@@ -67,11 +67,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
 
   Future<void> _load() async {
     try {
-      final c = await _sb
-          .from('communities')
-          .select()
-          .eq('id', widget.communityId)
-          .single();
+      final c = await _sb.from('communities').select().eq('id', widget.communityId).single();
       final rows = await _sb
           .from('community_members')
           .select('user_id, role, muted, joined_at, '
@@ -79,13 +75,11 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
           .eq('community_id', widget.communityId)
           .eq('status', 'active')
           .order('joined_at');
-      final stats = await _sb
-          .rpc('community_stats', params: {'cid': widget.communityId});
+      final stats = await _sb.rpc('community_stats', params: {'cid': widget.communityId});
 
       final list = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
       list.sort((a, b) {
-        final byRank = _rank(a['role'].toString())
-            .compareTo(_rank(b['role'].toString()));
+        final byRank = _rank(a['role'].toString()).compareTo(_rank(b['role'].toString()));
         return byRank != 0
             ? byRank
             : a['joined_at'].toString().compareTo(b['joined_at'].toString());
@@ -130,8 +124,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1A1A1A),
-        title: Text(title,
-            style: const TextStyle(color: Colors.white, fontSize: 18)),
+        title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 18)),
         content: Text(body, style: const TextStyle(color: _grey)),
         actions: [
           TextButton(
@@ -149,10 +142,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
   }
 
   Future<void> _remove(String uid, String name) async {
-    if (!await _confirm('Remove $name?',
-        'They will be removed and can\'t rejoin.', 'Remove')) {
-      return;
-    }
+    if (!await _confirm('Remove $name?', 'They will be removed and can\'t rejoin.', 'Remove')) return;
     try {
       await _sb.rpc('remove_community_member', params: {
         'cid': widget.communityId,
@@ -166,9 +156,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
 
   Future<void> _leave() async {
     if (!await _confirm('Leave community?',
-        'You will stop receiving messages from ${_c['name']}.', 'Leave')) {
-      return;
-    }
+        'You will stop receiving messages from ${_c['name']}.', 'Leave')) return;
     try {
       await _sb.rpc('leave_community', params: {'cid': widget.communityId});
       if (mounted) Navigator.of(context).pop(true);
@@ -209,18 +197,22 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     ));
   }
 
+  void _openSpinBoard() {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => SpinBoardScreen(
+        ownerType: 'community',
+        ownerId: widget.communityId,
+      ),
+    ));
+  }
+
   Widget _sheetRow(String label, String value) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 11),
         child: Row(children: [
-          Expanded(
-            child: Text(label,
-                style: const TextStyle(color: _grey, fontSize: 15.5)),
-          ),
+          Expanded(child: Text(label, style: const TextStyle(color: _grey, fontSize: 15.5))),
           Text(value,
               style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w600)),
+                  color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w600)),
         ]),
       );
 
@@ -245,8 +237,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
       const Align(
         alignment: Alignment.centerLeft,
         child: Text('Community details',
-            style: TextStyle(
-                color: Colors.white, fontSize: 19, fontWeight: FontWeight.w600)),
+            style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w600)),
       ),
       const SizedBox(height: 8),
       _sheetRow('Created', _date((_stats['created_at'] ?? '').toString())),
@@ -258,14 +249,29 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     ]));
   }
 
-  void _verification() {
+  // =========================================================================
+  // VERIFICATION (new flow: eligibility + admin force verify)
+  // =========================================================================
+  Future<void> _verification() async {
+    Map<String, dynamic>? status;
+    try {
+      final r = await _sb.rpc('community_verification_status',
+          params: {'p_cid': widget.communityId});
+      status = Map<String, dynamic>.from(r as Map);
+    } catch (_) {}
+
+    if (!mounted) return;
+    final verified = _c['is_verified'] == true;
+    final eligible = status?['eligible'] == true;
+    final isPlatformAdmin = status?['is_platform_admin'] == true;
+    final members = (status?['members'] as num?)?.toInt() ?? 0;
+    final tournaments = (status?['tournaments'] as num?)?.toInt() ?? 0;
+
     _sheet(Column(mainAxisSize: MainAxisSize.min, children: [
       const Icon(Icons.verified, color: Color(0xFF3B9BFF), size: 44),
       const SizedBox(height: 12),
       Text(
-        _c['is_verified'] == true
-            ? 'This community is verified'
-            : 'Get your community verified',
+        verified ? 'This community is verified' : 'Get your community verified',
         style: const TextStyle(
             color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
       ),
@@ -276,22 +282,113 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
         style: TextStyle(color: _grey, fontSize: 14.5),
       ),
       const SizedBox(height: 16),
-      if (_c['is_verified'] != true)
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton(
-            style: FilledButton.styleFrom(
-                backgroundColor: kCommAccent, foregroundColor: Colors.black),
-            onPressed: () {
-              Navigator.pop(context);
-              _toast('Verification requests are coming soon.');
-            },
-            child: const Text('Request verification'),
+      if (!verified) ...[
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFF101216),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFF262B3A)),
+          ),
+          child: Column(
+            children: [
+              _reqRow('Active members', members, 75, members >= 75),
+              const SizedBox(height: 10),
+              _reqRow('Tournaments played', tournaments, 20, tournaments >= 20),
+            ],
           ),
         ),
+        const SizedBox(height: 14),
+        if (eligible)
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: kCommAccent, foregroundColor: Colors.black),
+              onPressed: () {
+                Navigator.pop(context);
+                _buyVerification();
+              },
+              child: const Text('Buy verification'),
+            ),
+          )
+        else
+          const Text(
+            'Hit both requirements to unlock verification.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: _grey, fontSize: 12.5),
+          ),
+        if (isPlatformAdmin) ...[
+          const SizedBox(height: 14),
+          const Divider(color: Color(0xFF242A30)),
+          const SizedBox(height: 6),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFE0A24A),
+                side: const BorderSide(color: Color(0xFFE0A24A)),
+              ),
+              onPressed: () {
+                Navigator.pop(context);
+                _adminForceVerify();
+              },
+              icon: const Icon(Icons.bolt_rounded, size: 18),
+              label: const Text('Force verify (admin)'),
+            ),
+          ),
+        ],
+      ],
     ]));
   }
 
+  Widget _reqRow(String label, int have, int need, bool done) {
+    return Row(
+      children: [
+        Icon(done ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
+            color: done ? const Color(0xFF3DDC84) : _grey, size: 20),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(label,
+              style: const TextStyle(color: Colors.white, fontSize: 13.5)),
+        ),
+        Text('$have / $need',
+            style: TextStyle(
+              color: done ? const Color(0xFF3DDC84) : Colors.white70,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+            )),
+      ],
+    );
+  }
+
+  Future<void> _buyVerification() async {
+    // Placeholder: right now this marks as verified directly.
+    // Later: run Paystack checkout → on success call same RPC.
+    try {
+      await _sb.rpc('mark_community_verified_paid',
+          params: {'p_cid': widget.communityId});
+      _toast('Community verified!');
+      _load();
+    } catch (e) {
+      _toast(e.toString().replaceFirst('PostgrestException: ', ''));
+    }
+  }
+
+  Future<void> _adminForceVerify() async {
+    try {
+      await _sb.rpc('admin_force_verify_community',
+          params: {'p_cid': widget.communityId});
+      _toast('Community force-verified');
+      _load();
+    } catch (e) {
+      _toast(e.toString().replaceFirst('PostgrestException: ', ''));
+    }
+  }
+
+  // =========================================================================
+  // SETTINGS
+  // =========================================================================
   void _settings() {
     var muted = _muted;
     var react = _c['allow_reactions'] != false;
@@ -314,15 +411,12 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                   alignment: Alignment.centerLeft,
                   child: Text('Settings',
                       style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 19,
-                          fontWeight: FontWeight.w600)),
+                          color: Colors.white, fontSize: 19, fontWeight: FontWeight.w600)),
                 ),
               ),
               SwitchListTile(
                 activeColor: kCommAccent,
-                title: const Text('Mute notifications',
-                    style: TextStyle(color: Colors.white)),
+                title: const Text('Mute notifications', style: TextStyle(color: Colors.white)),
                 value: muted,
                 onChanged: (v) async {
                   set(() => muted = v);
@@ -340,20 +434,15 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
               if (_isAdmin)
                 SwitchListTile(
                   activeColor: kCommAccent,
-                  title: const Text('Private community',
-                      style: TextStyle(color: Colors.white)),
-                  subtitle: const Text(
-                      'Hidden from discovery. People join only when added.',
+                  title: const Text('Private community', style: TextStyle(color: Colors.white)),
+                  subtitle: const Text('Hidden from discovery. People join only when added.',
                       style: TextStyle(color: _grey)),
                   value: priv,
                   onChanged: (v) async {
                     set(() => priv = v);
                     _c['is_private'] = v;
                     try {
-                      await _sb
-                          .from('communities')
-                          .update({'is_private': v}).eq(
-                              'id', widget.communityId);
+                      await _sb.from('communities').update({'is_private': v}).eq('id', widget.communityId);
                     } catch (_) {
                       _toast('Could not update.');
                     }
@@ -362,8 +451,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
               if (_isAdmin)
                 SwitchListTile(
                   activeColor: kCommAccent,
-                  title: const Text('Members can add members',
-                      style: TextStyle(color: Colors.white)),
+                  title: const Text('Members can add members', style: TextStyle(color: Colors.white)),
                   subtitle: const Text('Turn off so only admins can add people',
                       style: TextStyle(color: _grey)),
                   value: canAdd,
@@ -371,10 +459,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                     set(() => canAdd = v);
                     _c['members_can_add'] = v;
                     try {
-                      await _sb
-                          .from('communities')
-                          .update({'members_can_add': v}).eq(
-                              'id', widget.communityId);
+                      await _sb.from('communities').update({'members_can_add': v}).eq('id', widget.communityId);
                     } catch (_) {
                       _toast('Could not update.');
                     }
@@ -383,19 +468,14 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
               if (_isAdmin)
                 SwitchListTile(
                   activeColor: kCommAccent,
-                  title: const Text('Allow reactions',
-                      style: TextStyle(color: Colors.white)),
-                  subtitle: const Text('Members can react to messages',
-                      style: TextStyle(color: _grey)),
+                  title: const Text('Allow reactions', style: TextStyle(color: Colors.white)),
+                  subtitle: const Text('Members can react to messages', style: TextStyle(color: _grey)),
                   value: react,
                   onChanged: (v) async {
                     set(() => react = v);
                     _c['allow_reactions'] = v;
                     try {
-                      await _sb
-                          .from('communities')
-                          .update({'allow_reactions': v}).eq(
-                              'id', widget.communityId);
+                      await _sb.from('communities').update({'allow_reactions': v}).eq('id', widget.communityId);
                     } catch (_) {
                       _toast('Could not update.');
                     }
@@ -452,6 +532,9 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
             case 'tournament':
               _openTournament();
               break;
+            case 'spin_board':
+              _openSpinBoard();
+              break;
             case 'settings':
               _settings();
               break;
@@ -462,6 +545,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
           if (_isAdmin) _item('edit', Icons.edit_outlined, 'Edit community'),
           _item('verify', Icons.verified_outlined, 'Verification'),
           _item('tournament', Icons.emoji_events_outlined, 'Tournament'),
+          _item('spin_board', Icons.casino_outlined, 'Spin Board'),
           if (_role != 'owner')
             _item('leave', Icons.logout, 'Leave community', color: _red),
           if (_isAdmin) _item('post', Icons.dynamic_feed_outlined, 'Post'),
@@ -543,19 +627,16 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                 if (role == 'member')
                   const PopupMenuItem(
                     value: 'admin',
-                    child: Text('Make admin',
-                        style: TextStyle(color: Colors.white)),
+                    child: Text('Make admin', style: TextStyle(color: Colors.white)),
                   ),
                 if (role == 'admin')
                   const PopupMenuItem(
                     value: 'member',
-                    child: Text('Remove as admin',
-                        style: TextStyle(color: Colors.white)),
+                    child: Text('Remove as admin', style: TextStyle(color: Colors.white)),
                   ),
                 const PopupMenuItem(
                   value: 'remove',
-                  child: Text('Remove from community',
-                      style: TextStyle(color: _red)),
+                  child: Text('Remove from community', style: TextStyle(color: _red)),
                 ),
               ],
             )
@@ -584,8 +665,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
       ),
       body: _loading
           ? const Center(
-              child: CircularProgressIndicator(
-                  strokeWidth: 2, color: Colors.white),
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
             )
           : ListView(
               padding: EdgeInsets.zero,
@@ -593,8 +673,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                 Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    CommunityBanner(
-                        url: _c['banner_url']?.toString(), height: 230),
+                    CommunityBanner(url: _c['banner_url']?.toString(), height: 230),
                     Positioned(
                       left: 0,
                       right: 0,
@@ -606,8 +685,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                             color: Colors.black,
                             borderRadius: BorderRadius.circular(36),
                           ),
-                          child: CommunityAvatar(
-                              url: _c['avatar_url']?.toString(), size: 98),
+                          child: CommunityAvatar(url: _c['avatar_url']?.toString(), size: 98),
                         ),
                       ),
                     ),
@@ -619,9 +697,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                     child: Text(_c['name'].toString(),
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w600)),
+                            color: Colors.white, fontSize: 22, fontWeight: FontWeight.w600)),
                   ),
                   if (_c['is_verified'] == true) ...[
                     const SizedBox(width: 7),
@@ -639,9 +715,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                     child: Text(_c['description'].toString(),
                         textAlign: TextAlign.center,
                         style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 14.5,
-                            height: 1.35)),
+                            color: Colors.white70, fontSize: 14.5, height: 1.35)),
                   ),
                 if (_isAdmin || _c['members_can_add'] != false)
                   Padding(
@@ -657,8 +731,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                         child: const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.person_add_alt_1,
-                                color: kCommAccent, size: 18),
+                            Icon(Icons.person_add_alt_1, color: kCommAccent, size: 18),
                             SizedBox(width: 8),
                             Text('Add members',
                                 style: TextStyle(
@@ -690,7 +763,6 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
 
 class CommunityEditScreen extends StatefulWidget {
   const CommunityEditScreen({super.key, required this.community});
-
   final Map<String, dynamic> community;
 
   @override
@@ -782,17 +854,12 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
         ].take(3).toList(),
       };
       if (_avatarFile != null && _avatarBytes != null) {
-        update['avatar_url'] =
-            await _upload('avatar', _avatarFile!, _avatarBytes!);
+        update['avatar_url'] = await _upload('avatar', _avatarFile!, _avatarBytes!);
       }
       if (_bannerFile != null && _bannerBytes != null) {
-        update['banner_url'] =
-            await _upload('banner', _bannerFile!, _bannerBytes!);
+        update['banner_url'] = await _upload('banner', _bannerFile!, _bannerBytes!);
       }
-      await _sb
-          .from('communities')
-          .update(update)
-          .eq('id', widget.community['id']);
+      await _sb.from('communities').update(update).eq('id', widget.community['id']);
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
       if (mounted) {
@@ -833,14 +900,11 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
                 ? const SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white),
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                   )
                 : const Text('Save',
                     style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600)),
+                        color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
           ),
         ],
       ),
@@ -861,8 +925,7 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
                 child: GestureDetector(
                   onTap: () => _pick(false),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 9),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                     decoration: BoxDecoration(
                       color: Colors.black54,
                       borderRadius: BorderRadius.circular(20),
@@ -909,8 +972,7 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
                               shape: BoxShape.circle,
                               border: Border.all(color: Colors.black, width: 3),
                             ),
-                            child: const Icon(Icons.camera_alt,
-                                color: Colors.white, size: 16),
+                            child: const Icon(Icons.camera_alt, color: Colors.white, size: 16),
                           ),
                         ),
                       ],
@@ -968,7 +1030,6 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
 
 class _AddMembersSheet extends StatefulWidget {
   const _AddMembersSheet({required this.communityId, required this.existing});
-
   final String communityId;
   final Set<String> existing;
 
@@ -1011,14 +1072,10 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
     final q = raw.trim().replaceAll(RegExp(r'[%,()*\\]'), '');
     setState(() => _loading = true);
     try {
-      var query = _sb
-          .from('profiles')
-          .select('id, username, display_name, avatar_url');
+      var query = _sb.from('profiles').select('id, username, display_name, avatar_url');
       final rows = q.isEmpty
           ? await query.limit(40)
-          : await query
-              .or('username.ilike.%$q%,display_name.ilike.%$q%')
-              .limit(40);
+          : await query.or('username.ilike.%$q%,display_name.ilike.%$q%').limit(40);
       if (!mounted || run != _run) return;
       final me = _sb.auth.currentUser?.id;
       setState(() {
@@ -1061,10 +1118,7 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
         child: Column(children: [
           const SizedBox(height: 16),
           const Text('Add members',
-              style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600)),
+              style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: TextField(
@@ -1088,29 +1142,23 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
           Expanded(
             child: _loading
                 ? const Center(
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white))
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                 : _results.isEmpty
                     ? const Center(
-                        child: Text('No one to add.',
-                            style: TextStyle(color: _grey)))
+                        child: Text('No one to add.', style: TextStyle(color: _grey)))
                     : ListView(children: [
                         for (final p in _results)
                           Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 6),
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                             child: Row(children: [
-                              VAvatar(
-                                  url: p['avatar_url']?.toString(), size: 42),
+                              VAvatar(url: p['avatar_url']?.toString(), size: 42),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                        (p['display_name'] ??
-                                                p['username'] ??
-                                                'V user')
+                                        (p['display_name'] ?? p['username'] ?? 'V user')
                                             .toString(),
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
@@ -1118,15 +1166,13 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
                                             fontSize: 15,
                                             fontWeight: FontWeight.w600)),
                                     Text('@${p['username'] ?? ''}',
-                                        style: const TextStyle(
-                                            color: _grey, fontSize: 12.5)),
+                                        style: const TextStyle(color: _grey, fontSize: 12.5)),
                                   ],
                                 ),
                               ),
                               _added.contains(p['id'].toString())
                                   ? const Text('Added',
-                                      style: TextStyle(
-                                          color: _grey, fontSize: 13))
+                                      style: TextStyle(color: _grey, fontSize: 13))
                                   : GestureDetector(
                                       onTap: () => _add(p['id'].toString()),
                                       child: Container(
@@ -1134,8 +1180,7 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
                                             horizontal: 16, vertical: 7),
                                         decoration: BoxDecoration(
                                           color: kCommAccentSoft,
-                                          borderRadius:
-                                              BorderRadius.circular(12),
+                                          borderRadius: BorderRadius.circular(12),
                                         ),
                                         child: const Text('Add',
                                             style: TextStyle(
