@@ -47,6 +47,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   final _sb = Supabase.instance.client;
   final _picker = ImagePicker();
   final _text = TextEditingController();
+  final _linkCtrl = TextEditingController();
   final List<_Pic> _pics = [];
   final _rec = AudioRecorder();
 
@@ -60,12 +61,18 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   int _seconds = 0;
   Timer? _timer;
 
+  bool _allowComments = true;
+  bool _allowShare = true;
+
   bool _posting = false;
   String _name = '';
   String? _avatar;
   Map<String, dynamic>? _meProfile;
   String? _communityId;
   String? _communityName;
+
+  // 'public' | 'connected' | 'only_you'
+  String _audience = 'public';
 
   @override
   void initState() {
@@ -80,6 +87,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     _timer?.cancel();
     _rec.dispose();
     _text.dispose();
+    _linkCtrl.dispose();
     super.dispose();
   }
 
@@ -295,7 +303,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           final filtered = query.trim().isEmpty
               ? options
               : options
-                  .where((g) => g.toLowerCase().contains(query.trim().toLowerCase()))
+                  .where((g) =>
+                      g.toLowerCase().contains(query.trim().toLowerCase()))
                   .toList();
 
           return SafeArea(
@@ -391,8 +400,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                               ),
                             )
                           : ListView.builder(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 12),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
                               itemCount: filtered.length,
                               itemBuilder: (_, i) {
                                 final g = filtered[i];
@@ -527,6 +536,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       }
 
       final body = _text.text.trim();
+      final link = _linkCtrl.text.trim();
       final profileMap = <String, dynamic>{
         if (_meProfile != null) ...Map<String, dynamic>.from(_meProfile!),
         'id': uid,
@@ -539,11 +549,16 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         '_pending': true,
         'author_id': uid,
         'body': body.isEmpty ? null : body,
+        'link': link.isEmpty ? null : link,
+        'allow_comments': _allowComments,
+        'allow_share': _allowShare,
         'image_urls': localPaths,
         'image_ratios': ratios,
         'created_at': DateTime.now().toUtc().toIso8601String(),
         'game_tags': _gameTags,
         'community_id': _communityId,
+        'audience': _communityId != null ? 'community' : _audience,
+        'visibility': _communityId != null ? 'community' : _audience,
         'liked': false,
         'like_count': 0,
         'comment_count': 0,
@@ -567,10 +582,15 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           'optimistic_id': optimisticId,
           'author_id': uid,
           'body': body,
+          'link': link.isEmpty ? null : link,
+          'allow_comments': _allowComments,
+          'allow_share': _allowShare,
           'image_local_paths': localPaths,
           'image_ratios': ratios,
           'game_tags': _gameTags,
           'community_id': _communityId,
+          'audience': _communityId != null ? 'community' : _audience,
+          'visibility': _communityId != null ? 'community' : _audience,
           'photo_bucket': 'post-images',
           'audio_local_path': localAudioPath,
           'audio_ext': _audioExt,
@@ -591,7 +611,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
   }
 
-  Future<void> _pickCommunity() async {
+  Future<void> _pickAudience() async {
+    List<Map<String, dynamic>> communities = [];
     try {
       final rows = await _sb
           .from('community_members')
@@ -599,46 +620,93 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           .eq('user_id', _sb.auth.currentUser!.id)
           .eq('status', 'active')
           .or('role.eq.owner,role.eq.admin');
-
-      final list = [
+      communities = [
         for (final r in rows)
           if (r['communities'] != null)
             Map<String, dynamic>.from(r['communities'] as Map),
       ];
+    } catch (_) {}
 
-      if (!mounted) return;
+    if (!mounted) return;
 
-      final picked = await showModalBottomSheet<Map<String, dynamic>>(
-        context: context,
-        backgroundColor: _panel,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        builder: (sheet) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 14),
-              const Text(
-                'Who can see this?',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w600,
+    final picked = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      backgroundColor: _panel,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 14),
+            const Text(
+              'Who can see this?',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 15.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.public, color: _grey, size: 20),
+              title: const Text('Public',
+                  style: TextStyle(color: Colors.white, fontSize: 14)),
+              subtitle: const Text('Anyone on V',
+                  style: TextStyle(color: _grey, fontSize: 11.5)),
+              trailing: _communityId == null && _audience == 'public'
+                  ? const Icon(Icons.check, color: _purple, size: 19)
+                  : null,
+              onTap: () => Navigator.of(sheet)
+                  .pop(<String, dynamic>{'kind': 'audience', 'value': 'public'}),
+            ),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.people_alt_outlined,
+                  color: _grey, size: 20),
+              title: const Text('Private (Connected)',
+                  style: TextStyle(color: Colors.white, fontSize: 14)),
+              subtitle: const Text('Only your connected friends can see this',
+                  style: TextStyle(color: _grey, fontSize: 11.5)),
+              trailing: _communityId == null && _audience == 'connected'
+                  ? const Icon(Icons.check, color: _purple, size: 19)
+                  : null,
+              onTap: () => Navigator.of(sheet).pop(
+                  <String, dynamic>{'kind': 'audience', 'value': 'connected'}),
+            ),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.lock_outline, color: _grey, size: 20),
+              title: const Text('Only you',
+                  style: TextStyle(color: Colors.white, fontSize: 14)),
+              subtitle: const Text('Private to yourself',
+                  style: TextStyle(color: _grey, fontSize: 11.5)),
+              trailing: _communityId == null && _audience == 'only_you'
+                  ? const Icon(Icons.check, color: _purple, size: 19)
+                  : null,
+              onTap: () => Navigator.of(sheet).pop(
+                  <String, dynamic>{'kind': 'audience', 'value': 'only_you'}),
+            ),
+            if (communities.isNotEmpty) ...[
+              const Divider(color: Color(0xFF24242A), height: 18),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'POST TO COMMUNITY',
+                    style: TextStyle(
+                      color: _grey,
+                      fontSize: 10.5,
+                      letterSpacing: 0.7,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(height: 6),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.public, color: _grey, size: 20),
-                title: const Text('Public',
-                    style: TextStyle(color: Colors.white, fontSize: 14)),
-                trailing: _communityId == null
-                    ? const Icon(Icons.check, color: _purple, size: 19)
-                    : null,
-                onTap: () => Navigator.of(sheet).pop(<String, dynamic>{}),
-              ),
-              for (final c in list)
+              for (final c in communities)
                 ListTile(
                   dense: true,
                   leading:
@@ -649,22 +717,64 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                   trailing: _communityId == c['id'].toString()
                       ? const Icon(Icons.check, color: _purple, size: 19)
                       : null,
-                  onTap: () => Navigator.of(sheet).pop(c),
+                  onTap: () => Navigator.of(sheet)
+                      .pop(<String, dynamic>{'kind': 'community', 'data': c}),
                 ),
-              const SizedBox(height: 8),
             ],
-          ),
+            const SizedBox(height: 8),
+          ],
         ),
-      );
+      ),
+    );
 
-      if (picked == null) return;
-      setState(() {
-        _communityId = picked['id']?.toString();
-        _communityName = picked['name']?.toString();
-      });
-    } catch (_) {
-      if (mounted) showAuthError(context, 'Could not load your communities.');
+    if (picked == null) return;
+    setState(() {
+      if (picked['kind'] == 'community') {
+        final c = Map<String, dynamic>.from(picked['data'] as Map);
+        _communityId = c['id']?.toString();
+        _communityName = c['name']?.toString();
+      } else {
+        _communityId = null;
+        _communityName = null;
+        _audience = picked['value']?.toString() ?? 'public';
+      }
+    });
+  }
+
+  String get _audienceLabel {
+    if (_communityId != null) return _communityName ?? 'Community';
+    switch (_audience) {
+      case 'connected':
+        return 'Private';
+      case 'only_you':
+        return 'Only you';
+      default:
+        return 'Public';
     }
+  }
+
+  IconData get _audienceIcon {
+    if (_communityId != null) return Icons.hub_rounded;
+    switch (_audience) {
+      case 'connected':
+        return Icons.people_alt_outlined;
+      case 'only_you':
+        return Icons.lock_outline;
+      default:
+        return Icons.public;
+    }
+  }
+
+  String get _bottomVisibilityText {
+    if (_communityId != null) {
+      return 'Visible in ${_communityName ?? 'Community'}  •  ${_allowComments ? 'Comments on' : 'Comments off'}  •  ${_allowShare ? 'Share on' : 'Share off'}';
+    }
+    final vis = _audience == 'connected'
+        ? 'Connected only'
+        : _audience == 'only_you'
+            ? 'Only you'
+            : 'Public';
+    return 'Visible to $vis  •  ${_allowComments ? 'Comments on' : 'Comments off'}  •  ${_allowShare ? 'Share on' : 'Share off'}';
   }
 
   Widget _pillBtn({
@@ -732,8 +842,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                     shape: BoxShape.circle,
                     border: Border.all(color: const Color(0xFF33333A)),
                   ),
-                  child: const Icon(Icons.close,
-                      size: 13, color: Colors.white),
+                  child: const Icon(Icons.close, size: 13, color: Colors.white),
                 ),
               ),
             ),
@@ -818,6 +927,50 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     );
   }
 
+  Widget _settingSwitch({
+    required IconData icon,
+    required String label,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _border),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: _grey, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          Transform.scale(
+            scale: 0.8,
+            child: Switch(
+              value: value,
+              onChanged: onChanged,
+              activeThumbColor: Colors.white,
+              activeTrackColor: _purple,
+              inactiveThumbColor: const Color(0xFF9A9AA2),
+              inactiveTrackColor: const Color(0xFF1E1E24),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final charCount = _text.text.length;
@@ -865,8 +1018,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color:
-                            _ok ? Colors.white : const Color(0xFF1B1B1F),
+                        color: _ok ? Colors.white : const Color(0xFF1B1B1F),
                         borderRadius: BorderRadius.circular(17),
                       ),
                       child: _posting
@@ -894,11 +1046,11 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // ---- Avatar + Public ▼ (top right) ----
+                    // ---- Avatar + Audience pill (top right) ----
                     Row(
                       children: [
                         Container(
@@ -932,26 +1084,26 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                         ),
                         const Spacer(),
                         GestureDetector(
-                          onTap: _pickCommunity,
+                          onTap: _pickAudience,
                           child: Container(
-                            height: 32,
+                            height: 34,
                             padding: const EdgeInsets.symmetric(horizontal: 11),
                             decoration: BoxDecoration(
                               color: const Color(0xFF111114),
-                              borderRadius: BorderRadius.circular(16),
+                              borderRadius: BorderRadius.circular(17),
                               border: Border.all(color: _border),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(Icons.public,
+                                Icon(_audienceIcon,
                                     color: Colors.white70, size: 14),
                                 const SizedBox(width: 6),
                                 ConstrainedBox(
                                   constraints:
                                       const BoxConstraints(maxWidth: 110),
                                   child: Text(
-                                    _communityName ?? 'Public',
+                                    _audienceLabel,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
                                       color: Colors.white,
@@ -972,7 +1124,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
                     const SizedBox(height: 14),
 
-                    // ---- Clean borderless text area ----
+                    // ---- Text area ----
                     TextField(
                       controller: _text,
                       autofocus: true,
@@ -1006,7 +1158,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
                     const SizedBox(height: 8),
 
-                    // ---- Counter + Mic above hairline ----
+                    // ---- Counter + Mic ----
                     Row(
                       children: [
                         Text(
@@ -1120,7 +1272,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              // Game tag pill
+                              // Game tag pill (no hardcoded CODM)
                               GestureDetector(
                                 onTap: _pickGame,
                                 child: Container(
@@ -1145,7 +1297,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                                             maxWidth: 140),
                                         child: Text(
                                           _gameTags.isEmpty
-                                              ? 'CODM'
+                                              ? 'Tag game'
                                               : _gameTags.join(', '),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
@@ -1170,7 +1322,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
                     const SizedBox(height: 14),
 
-                    // ---- Bottom quick pills ----
+                    // ---- Quick pills ----
                     Row(
                       children: [
                         _pillBtn(
@@ -1204,14 +1356,87 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                       ),
                     ],
 
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 20),
+
+                    // ---- Post settings: Comments / Share / Link ----
+                    const Text(
+                      'POST SETTINGS',
+                      style: TextStyle(
+                        color: _grey,
+                        fontSize: 11,
+                        letterSpacing: 0.8,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _settingSwitch(
+                      icon: Icons.mode_comment_outlined,
+                      label: 'Allow comments',
+                      value: _allowComments,
+                      onChanged: (v) => setState(() => _allowComments = v),
+                    ),
+                    const SizedBox(height: 8),
+                    _settingSwitch(
+                      icon: Icons.share_outlined,
+                      label: 'Allow share',
+                      value: _allowShare,
+                      onChanged: (v) => setState(() => _allowShare = v),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      height: 42,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: _panel,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: _border),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.link_rounded,
+                              color: _grey, size: 18),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _linkCtrl,
+                              onChanged: (_) => setState(() {}),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                              ),
+                              decoration: const InputDecoration(
+                                hintText: 'Add link (https://...)',
+                                hintStyle: TextStyle(
+                                  color: _grey,
+                                  fontSize: 13,
+                                ),
+                                border: InputBorder.none,
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                          if (_linkCtrl.text.isNotEmpty)
+                            GestureDetector(
+                              onTap: () {
+                                _linkCtrl.clear();
+                                setState(() {});
+                              },
+                              child: const Icon(Icons.close,
+                                  color: _grey, size: 16),
+                            ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 18),
 
                     Center(
                       child: Text(
-                        'Anyone can reply  •  Visible to ${_communityName ?? 'Public'} 🌐',
+                        _bottomVisibilityText,
+                        textAlign: TextAlign.center,
                         style: const TextStyle(
                           color: Color(0xFF6E6E76),
-                          fontSize: 12,
+                          fontSize: 11.5,
                         ),
                       ),
                     ),

@@ -927,7 +927,7 @@ class _TournamentScreenState extends State<TournamentScreen> {
       ];
       await _sb.from('tournament_room_players').upsert(rowsToInsert);
       await _loadRooms();
-      _toast('Room created. ${_candName(candidates, hostId)} is Host.');
+      _toast('Room created. ${_candName(candidates, hostId!)} is Host.');
     } catch (e) {
       _toast('Could not create room: $e');
     }
