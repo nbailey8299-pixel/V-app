@@ -1,10 +1,13 @@
 // lib/screens/auth_landing_screen.dart
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart';
 import 'email_entry_screen.dart';
 import 'login_screen.dart';
+import 'splash_screen.dart';
 
 class AuthLandingScreen extends StatefulWidget {
   const AuthLandingScreen({super.key, this.isSignup = false});
@@ -17,6 +20,28 @@ class AuthLandingScreen extends StatefulWidget {
 
 class _AuthLandingScreenState extends State<AuthLandingScreen> {
   bool _googleBusy = false;
+  StreamSubscription<AuthState>? _authSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+      if (!mounted) return;
+      if (data.event == AuthChangeEvent.signedIn &&
+          Supabase.instance.client.auth.currentSession != null) {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const SplashScreen(signedIn: true)),
+          (_) => false,
+        );
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    super.dispose();
+  }
 
   Future<void> _google() async {
     if (_googleBusy) return;
@@ -25,6 +50,7 @@ class _AuthLandingScreenState extends State<AuthLandingScreen> {
       await Supabase.instance.client.auth.signInWithOAuth(
         OAuthProvider.google,
         redirectTo: 'io.supabase.vapp://login-callback',
+        authScreenLaunchMode: LaunchMode.externalApplication,
       );
     } on AuthException catch (e) {
       if (mounted) showAuthError(context, e.message);
