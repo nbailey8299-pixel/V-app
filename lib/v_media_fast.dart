@@ -102,7 +102,7 @@ class VMediaCache {
       var total = 0;
       await for (final chunk in res) {
         total += chunk.length;
-        if (total > 8 * 1024 * 1024) return;
+        if (total > 12 * 1024 * 1024) return;
         bytes.add(chunk);
       }
       final data = bytes.takeBytes();
@@ -542,7 +542,6 @@ class VMediaOutbox {
     try {
       final actions = await OfflineCache.outbox();
 
-      // Parallel batch for chat media (3 at a time)
       final chatMedia = <Map<String, dynamic>>[
         for (final a in actions)
           if (a['type'] == 'chat_media') a
@@ -563,7 +562,6 @@ class VMediaOutbox {
         ]);
       }
 
-      // Voice + post media sequentially
       final remaining = await OfflineCache.outbox();
       for (final a in remaining) {
         final type = a['type']?.toString() ?? '';
@@ -728,9 +726,15 @@ class VMediaOutbox {
     Future<void> uploadVideo() async {
       final vPath = payload['video_local_path']?.toString() ?? '';
       if (vPath.isEmpty || !File(vPath).existsSync()) return;
-      final vMime = payload['video_mime']?.toString() ?? 'video/mp4';
-      final vExt = VMediaCache.extFromName(vPath);
-      final remotePath = '$authorId/$stamp.$vExt';
+      var vMime = payload['video_mime']?.toString() ?? '';
+      if (vMime.isEmpty || vMime == 'application/octet-stream') {
+        vMime = VMediaCache.mimeFromName(vPath);
+      }
+      var vExt = VMediaCache.extFromName(vPath);
+      if (vExt == 'bin' || vExt.isEmpty) {
+        vExt = VMediaCache.extForMime(vMime, fallback: 'mp4');
+      }
+      final remotePath = '$authorId/${stamp}_v.$vExt';
       await sb.storage.from('post-videos').upload(
             remotePath,
             File(vPath),
@@ -768,7 +772,7 @@ class VMediaOutbox {
     ];
 
     final body = (payload['body'] ?? '').toString().trim();
-    final row = await sb.from('posts').insert({
+    final insertRow = <String, dynamic>{
       'author_id': authorId,
       'body': body.isEmpty ? null : body,
       'image_urls': finalUrls,
@@ -780,9 +784,41 @@ class VMediaOutbox {
       if (audioUrl != null) 'audio_url': audioUrl,
       if (audioUrl != null) 'audio_name': payload['audio_name'] ?? '',
       if (videoUrl != null) 'video_url': videoUrl,
-    }).select().single();
+      if (payload['video_duration_sec'] != null)
+        'video_duration_sec': payload['video_duration_sec'],
+      if (payload['link'] != null) 'link': payload['link'],
+      'allow_comments': payload['allow_comments'] ?? true,
+      'allow_share': payload['allow_share'] ?? true,
+      if (payload['audience'] != null) 'audience': payload['audience'],
+      if (payload['visibility'] != null) 'visibility': payload['visibility'],
+      'is_sponsored': payload['is_sponsored'] == true,
+      if (payload['sponsor_type'] != null)
+        'sponsor_type': payload['sponsor_type'],
+      if (payload['sponsor_official_id'] != null)
+        'sponsor_official_id': payload['sponsor_official_id'],
+      if (payload['sponsor_status'] != null)
+        'sponsor_status': payload['sponsor_status'],
+      if (payload['sponsor_note'] != null)
+        'sponsor_note': payload['sponsor_note'],
+    };
 
+    final row = await sb.from('posts').insert(insertRow).select().single();
     final real = Map<String, dynamic>.from(row as Map);
+
+    // Create sponsorship request if official
+    if (payload['sponsor_type'] == 'official' &&
+        payload['sponsor_official_id'] != null) {
+      try {
+        await sb.from('sponsorship_requests').insert({
+          'post_id': real['id'],
+          'creator_id': authorId,
+          'official_id': payload['sponsor_official_id'],
+          'note': payload['sponsor_note'],
+          'status': 'pending',
+        });
+      } catch (_) {}
+    }
+
     if (payload['author_profile'] is Map) {
       real['profiles'] =
           Map<String, dynamic>.from(payload['author_profile'] as Map);
