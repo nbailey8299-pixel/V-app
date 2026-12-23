@@ -4,7 +4,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -16,6 +15,33 @@ const _waveIdle = Color(0xFF5C6278);
 const _waveActive = Color(0xFFFFFFFF);
 const _pillBg = Color(0xFF1B1E2B);
 const _pillBorder = Color(0xFF252938);
+
+class VVoicePlaybackBus {
+  static String? _activeId;
+  static Future<void> Function()? _pauseActive;
+
+  static void activate(String id, Future<void> Function() pause) {
+    if (_activeId != null && _activeId != id && _pauseActive != null) {
+      unawaited(_pauseActive!());
+    }
+    _activeId = id;
+    _pauseActive = pause;
+  }
+
+  static void paused(String id) {
+    if (_activeId == id) {
+      _activeId = null;
+      _pauseActive = null;
+    }
+  }
+
+  static void deactivate(String id) {
+    if (_activeId == id) {
+      _activeId = null;
+      _pauseActive = null;
+    }
+  }
+}
 
 Future<String> vUploadVoice(String path) async {
   final sb = Supabase.instance.client;
@@ -35,16 +61,14 @@ Future<String> vUploadVoice(String path) async {
     return sb.storage.from(bucket).getPublicUrl(remote);
   }
 
-  String url;
   try {
-    url = await tryBucket('chat-media');
+    return await tryBucket('chat-media');
   } catch (_) {
-    url = await tryBucket('voice-notes');
+    return await tryBucket('voice-notes');
   }
-  await VMediaCache.register(url, path);
-  return url;
 }
 
+/// Unique spiky realistic waveform per voice note (seeded by url + duration)
 List<double> _barsFor(String seed, int ms, int count) {
   final fullSeed = '$seed|$ms';
   var h = 0x811c9dc5;
@@ -53,8 +77,10 @@ List<double> _barsFor(String seed, int ms, int count) {
     h = (h * 0x01000193) & 0xFFFFFFFF;
   }
   final rnd = math.Random(h);
+
   final bars = <double>[];
   double cur = 0.35 + rnd.nextDouble() * 0.25;
+
   for (var i = 0; i < count; i++) {
     final r = rnd.nextDouble();
     double delta = (rnd.nextDouble() - 0.5) * 0.38;
@@ -77,15 +103,6 @@ String _fmtDur(Duration d) {
   return '$m:$s';
 }
 
-String _hashStr(String s) {
-  var h1 = 0x811c9dc5;
-  for (final c in s.codeUnits) {
-    h1 ^= c;
-    h1 = (h1 * 0x01000193) & 0xFFFFFFFF;
-  }
-  return h1.toRadixString(16);
-}
-
 class VVoicePlayer extends StatefulWidget {
   const VVoicePlayer({
     super.key,
@@ -105,14 +122,14 @@ class VVoicePlayer extends StatefulWidget {
 }
 
 class _VVoicePlayerState extends State<VVoicePlayer> {
-  static _VVoicePlayerState? _active;
-
   final _player = AudioPlayer();
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<PlayerState>? _stateSub;
 
+  late final String _playerId;
   bool _ready = false;
   bool _playing = false;
+  bool _isLocal = false;
   Duration _pos = Duration.zero;
   Duration _dur = Duration.zero;
   late List<double> _bars;
@@ -121,6 +138,7 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
   @override
   void initState() {
     super.initState();
+    _playerId = 'vp_${DateTime.now().microsecondsSinceEpoch}_${widget.url.hashCode}';
     _bars = _barsFor(widget.url, widget.ms, 38);
     _dur = Duration(milliseconds: widget.ms > 0 ? widget.ms : 5000);
     _init();
@@ -139,46 +157,11 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
     }
   }
 
-  Future<String?> _persistentLocalPath(String url) async {
+  Future<void> _pauseFromBus() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final vdir = Directory('${dir.path}/v_voice_cache');
-      if (!vdir.existsSync()) vdir.createSync(recursive: true);
-      final f = File('${vdir.path}/${_hashStr(url)}.m4a');
-      return f.existsSync() ? f.path : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<void> _backgroundDownload(String url) async {
-    if (!url.startsWith('http')) return;
-    try {
-      final existing = await _persistentLocalPath(url);
-      if (existing != null) return;
-      final dir = await getApplicationDocumentsDirectory();
-      final vdir = Directory('${dir.path}/v_voice_cache');
-      if (!vdir.existsSync()) vdir.createSync(recursive: true);
-      final dest = '${vdir.path}/${_hashStr(url)}.m4a';
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 15);
-      try {
-        final req = await client.getUrl(Uri.parse(url));
-        final res = await req.close();
-        if (res.statusCode != 200) return;
-        final bb = BytesBuilder(copy: false);
-        var total = 0;
-        await for (final chunk in res) {
-          total += chunk.length;
-          if (total > 12 * 1024 * 1024) return;
-          bb.add(chunk);
-        }
-        await File(dest).writeAsBytes(bb.takeBytes(), flush: false);
-        await VMediaCache.register(url, dest);
-      } finally {
-        client.close(force: true);
-      }
+      await _player.pause();
     } catch (_) {}
+    if (mounted) setState(() => _playing = false);
   }
 
   Future<void> _init() async {
@@ -187,21 +170,22 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
     _stateSub?.cancel();
     _posSub = null;
     _stateSub = null;
+
     try {
       await _player.stop();
     } catch (_) {}
+
     if (!mounted || token != _loadToken) return;
 
     final raw = widget.url;
-    String? local;
-    local = await _persistentLocalPath(raw);
-    local ??= VMediaCache.localPath(raw);
-    if (local != null && !File(local).existsSync()) local = null;
-
+    final cachedLocal = VMediaCache.localPath(raw);
     String target = raw;
     bool isFile = false;
-    if (local != null) {
-      target = local;
+
+    if (cachedLocal != null &&
+        cachedLocal.isNotEmpty &&
+        File(cachedLocal).existsSync()) {
+      target = cachedLocal;
       isFile = true;
     } else if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
       final p = raw.startsWith('file://') ? raw.substring(7) : raw;
@@ -211,15 +195,17 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
       }
     }
 
+    _isLocal = isFile;
+
     try {
       Duration? d;
       if (isFile) {
         d = await _player.setFilePath(target);
       } else {
         d = await _player.setUrl(target);
-        unawaited(_backgroundDownload(raw));
       }
       if (!mounted || token != _loadToken) return;
+
       if (d != null && d.inMilliseconds > 0) _dur = d;
       try {
         await _player.setLoopMode(LoopMode.off);
@@ -228,6 +214,7 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
       _posSub = _player.positionStream.listen((p) {
         if (mounted && token == _loadToken) setState(() => _pos = p);
       });
+
       _stateSub = _player.playerStateStream.listen((s) {
         if (!mounted || token != _loadToken) return;
         final p = s.playing && s.processingState != ProcessingState.completed;
@@ -235,26 +222,26 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
         if (s.processingState == ProcessingState.completed) {
           _player.seek(Duration.zero);
           _player.pause();
-          if (mounted) setState(() => _pos = Duration.zero);
-          if (_active == this) _active = null;
+          VVoicePlaybackBus.paused(_playerId);
+          if (mounted) {
+            setState(() {
+              _pos = Duration.zero;
+              _playing = false;
+            });
+          }
         }
       });
+
       if (mounted && token == _loadToken) setState(() => _ready = true);
     } catch (_) {
       if (mounted && token == _loadToken) setState(() => _ready = false);
     }
   }
 
-  Future<void> _pause() async {
-    try {
-      await _player.pause();
-    } catch (_) {}
-  }
-
   @override
   void dispose() {
-    if (_active == this) _active = null;
     _loadToken++;
+    VVoicePlaybackBus.deactivate(_playerId);
     _posSub?.cancel();
     _stateSub?.cancel();
     _player.dispose();
@@ -266,13 +253,13 @@ class _VVoicePlayerState extends State<VVoicePlayer> {
     try {
       if (_playing) {
         await _player.pause();
-        if (_active == this) _active = null;
+        VVoicePlaybackBus.paused(_playerId);
       } else {
-        if (_active != null && _active != this) {
-          await _active!._pause();
-        }
-        _active = this;
+        VVoicePlaybackBus.activate(_playerId, _pauseFromBus);
         unawaited(_player.play());
+        if (!_isLocal) {
+          unawaited(VMediaCache.downloadAndCache(widget.url));
+        }
       }
     } catch (_) {}
   }
@@ -398,12 +385,14 @@ class _VRecordBarState extends State<VRecordBar> {
           '${Directory.systemTemp.path}/v_voice_${DateTime.now().microsecondsSinceEpoch}.m4a';
       await _rec.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: p);
       _path = p;
+
       try {
-        _ampSub = _rec
-            .onAmplitudeChanged(const Duration(milliseconds: 80))
-            .listen(_onAmp);
+        _ampSub =
+            _rec.onAmplitudeChanged(const Duration(milliseconds: 80)).listen(_onAmp);
       } catch (_) {}
+
       if (mounted) setState(() => _starting = false);
+
       _timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
         if (!mounted || _finished) return;
         if (!_paused) {
@@ -483,6 +472,7 @@ class _VRecordBarState extends State<VRecordBar> {
 
   Widget _liveWave() {
     final showBars = _bars.isEmpty ? List<double>.filled(32, 0.18) : _bars;
+
     return SizedBox(
       height: 24,
       child: Row(
@@ -495,7 +485,9 @@ class _VRecordBarState extends State<VRecordBar> {
               width: 1.5,
               height: 3 + (v * 21),
               decoration: BoxDecoration(
-                color: _paused ? const Color(0xFF5C6278) : const Color(0xFFFFFFFF),
+                color: _paused
+                    ? const Color(0xFF5C6278)
+                    : const Color(0xFFFFFFFF),
                 borderRadius: BorderRadius.circular(1.2),
               ),
             ),
@@ -569,7 +561,7 @@ class _VRecordBarState extends State<VRecordBar> {
             ),
             const SizedBox(width: 8),
             GestureDetector(
-              onTap: (_starting || _finished) ? null : _finish,
+              onTap: (_starting || _finished) ? null : _send,
               child: Container(
                 width: 38,
                 height: 38,
@@ -585,5 +577,9 @@ class _VRecordBarState extends State<VRecordBar> {
         ),
       ),
     );
+  }
+
+  void _send() {
+    _finish();
   }
 }

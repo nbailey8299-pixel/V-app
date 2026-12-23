@@ -35,11 +35,47 @@ class _CommsScreenState extends State<CommsScreen> {
   List<Map<String, dynamic>>? _cachedGroups;
   bool _offline = false;
   bool _groupsOffline = false;
+  Set<String> _groupMuted = {};
 
   @override
   void initState() {
     super.initState();
     unawaited(_warmOffline());
+    _loadGroupMutes();
+  }
+
+  Future<void> _loadGroupMutes() async {
+    try {
+      final rows = await _sb
+          .from('chat_mutes')
+          .select('conversation_id')
+          .eq('user_id', _me);
+      final set = {for (final r in rows) r['conversation_id'].toString()};
+      if (mounted) setState(() => _groupMuted = set);
+    } catch (_) {}
+  }
+
+  Future<void> _toggleGroupMute(String cid) async {
+    final muted = _groupMuted.contains(cid);
+    try {
+      await _sb.rpc('mute_chat', params: {'p_cid': cid, 'p_muted': !muted});
+      if (!mounted) return;
+      setState(() {
+        if (muted) {
+          _groupMuted.remove(cid);
+        } else {
+          _groupMuted.add(cid);
+        }
+      });
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Could not update mute'),
+          backgroundColor: Color(0xFF1A1A1A),
+          duration: Duration(seconds: 2),
+        ));
+      }
+    }
   }
 
   Future<void> _warmOffline() async {
@@ -168,6 +204,7 @@ class _CommsScreenState extends State<CommsScreen> {
       _groupsOffline = false;
       await OfflineCache.save('comms_groups', list);
       VMediaCache.prefetch(list.map((g) => g['avatar_url']?.toString()));
+      await _loadGroupMutes();
       return list;
     } catch (e) {
       final cached =
@@ -278,6 +315,7 @@ class _CommsScreenState extends State<CommsScreen> {
 
   Future<void> _groupLongPress(Map<String, dynamic> g) async {
     final cid = g['conversation_id'].toString();
+    final muted = _groupMuted.contains(cid);
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF14151A),
@@ -289,17 +327,17 @@ class _CommsScreenState extends State<CommsScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(Icons.notifications_off_outlined,
-                  color: Colors.white),
-              title: const Text('Mute group',
-                  style: TextStyle(color: Colors.white)),
-              onTap: () async {
+              leading: Icon(
+                muted
+                    ? Icons.notifications_active_outlined
+                    : Icons.notifications_off_outlined,
+                color: Colors.white,
+              ),
+              title: Text(muted ? 'Unmute group' : 'Mute group',
+                  style: const TextStyle(color: Colors.white)),
+              onTap: () {
                 Navigator.pop(sheet);
-                try {
-                  await _sb.rpc('mute_chat',
-                      params: {'p_cid': cid, 'p_muted': true});
-                  _toast('Group muted');
-                } catch (_) {}
+                _toggleGroupMute(cid);
               },
             ),
             ListTile(
@@ -712,8 +750,11 @@ class _CommsScreenState extends State<CommsScreen> {
   Widget _groupCard(Map<String, dynamic> g) {
     final name = (g['name'] ?? 'Group').toString();
     final members = int.tryParse('${g['member_count']}') ?? 0;
+    final online = int.tryParse('${g['online_count']}') ?? 0;
     final unread = int.tryParse('${g['unread']}') ?? 0;
     final locked = g['locked'] == true;
+    final cid = g['conversation_id'].toString();
+    final muted = _groupMuted.contains(cid);
     final at = g['last_at'] == null
         ? null
         : DateTime.tryParse(g['last_at'].toString())?.toLocal();
@@ -731,7 +772,7 @@ class _CommsScreenState extends State<CommsScreen> {
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _openGroup(g['conversation_id'].toString(), name),
+      onTap: () => _openGroup(cid, name),
       onLongPress: () => _groupLongPress(g),
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),
@@ -779,7 +820,7 @@ class _CommsScreenState extends State<CommsScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '$members ${members == 1 ? 'member' : 'members'}',
+                        '$members ${members == 1 ? 'member' : 'members'}${online > 0 ? ' • $online online' : ''}',
                         style: const TextStyle(color: _grey, fontSize: 12),
                       ),
                     ],
@@ -820,14 +861,33 @@ class _CommsScreenState extends State<CommsScreen> {
               ],
             ),
             const SizedBox(height: 10),
-            Text(
-              preview,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: unread > 0 ? Colors.white : _grey,
-                fontSize: 12.5,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    preview,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: unread > 0 ? Colors.white : _grey,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () => _toggleGroupMute(cid),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      muted
+                          ? Icons.notifications_off_outlined
+                          : Icons.notifications_none,
+                      color: _grey,
+                      size: 18,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),

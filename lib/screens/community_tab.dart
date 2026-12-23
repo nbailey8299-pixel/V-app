@@ -20,11 +20,9 @@ class CommunityTab extends StatefulWidget {
 
 class _CommunityTabState extends State<CommunityTab> {
   final _sb = Supabase.instance.client;
-  final _searchCtrl = TextEditingController();
 
   bool _loading = true;
   bool _offline = false;
-  String _query = '';
   List<Map<String, dynamic>> _mine = [];
   List<Map<String, dynamic>> _discover = [];
   final Map<String, bool> _muted = {};
@@ -35,12 +33,6 @@ class _CommunityTabState extends State<CommunityTab> {
   void initState() {
     super.initState();
     _load();
-  }
-
-  @override
-  void dispose() {
-    _searchCtrl.dispose();
-    super.dispose();
   }
 
   void _toast(String msg, {int secs = 2}) {
@@ -168,17 +160,6 @@ class _CommunityTabState extends State<CommunityTab> {
     }
   }
 
-  List<Map<String, dynamic>> _filter(List<Map<String, dynamic>> list) {
-    final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return list;
-    return list.where((c) {
-      final name = (c['name'] ?? '').toString().toLowerCase();
-      final desc = (c['description'] ?? '').toString().toLowerCase();
-      final tags = (c['tags'] as List? ?? const []).join(' ').toLowerCase();
-      return name.contains(q) || desc.contains(q) || tags.contains(q);
-    }).toList();
-  }
-
   Future<void> _open(String id) async {
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => CommunityScreen(communityId: id),
@@ -189,7 +170,7 @@ class _CommunityTabState extends State<CommunityTab> {
   Future<void> _join(Map<String, dynamic> c) async {
     final id = c['id'].toString();
     if (c['is_private'] == true) {
-      _toast('This community is private. You need to be added.');
+      await _requestJoin(c);
       return;
     }
     try {
@@ -219,6 +200,77 @@ class _CommunityTabState extends State<CommunityTab> {
             ? "You can't join this community."
             : 'Could not join. Try again.');
       }
+    }
+  }
+
+  Future<void> _requestJoin(Map<String, dynamic> c) async {
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: const Color(0xFF14171B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                c['name'].toString(),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'This community is private. Send a request to join?',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: _grey, fontSize: 14),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sheet, false),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: Color(0xFF2A2F3D)),
+                      ),
+                      child: const Text('Cancel',
+                          style: TextStyle(color: Colors.white)),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(sheet, true),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: kCommAccent,
+                        foregroundColor: Colors.black,
+                      ),
+                      child: const Text('Request to join'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _sb.from('community_join_requests').insert({
+        'community_id': c['id'],
+        'user_id': _sb.auth.currentUser!.id,
+        'status': 'pending',
+      });
+      _toast('Request sent.');
+    } catch (_) {
+      _toast('Could not send request.');
     }
   }
 
@@ -307,7 +359,8 @@ class _CommunityTabState extends State<CommunityTab> {
         backgroundColor: const Color(0xFF1A1A1A),
         title: Text(title,
             style: const TextStyle(color: Colors.white, fontSize: 16)),
-        content: Text(body, style: const TextStyle(color: _grey, fontSize: 13.5)),
+        content:
+            Text(body, style: const TextStyle(color: _grey, fontSize: 13.5)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -315,8 +368,8 @@ class _CommunityTabState extends State<CommunityTab> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(action,
-                style: const TextStyle(color: Color(0xFFF43F5E))),
+            child:
+                Text(action, style: const TextStyle(color: Color(0xFFF43F5E))),
           ),
         ],
       ),
@@ -388,7 +441,8 @@ class _CommunityTabState extends State<CommunityTab> {
                     style: TextStyle(color: Color(0xFFF43F5E))),
                 onTap: () async {
                   Navigator.pop(ctx);
-                  if (!await _confirm('Delete community?',
+                  if (!await _confirm(
+                      'Delete community?',
                       'This removes ${c['name']} and all its messages for everyone.',
                       'Delete')) {
                     return;
@@ -441,9 +495,9 @@ class _CommunityTabState extends State<CommunityTab> {
     final members = (c['member_count'] ?? 0) as int;
     final online = (c['online_count'] ?? 0) as int;
     final bio = (c['description'] ?? '').toString().trim();
-    final tags = [for (final t in (c['tags'] as List? ?? const [])) t.toString()]
-        .take(3)
-        .toList();
+    final tags = [
+      for (final t in (c['tags'] as List? ?? const [])) t.toString()
+    ].take(3).toList();
 
     final ann = (c['last_announcement'] ?? '').toString().trim();
     final pinned = (c['pinned_body'] ?? '').toString().trim();
@@ -517,8 +571,8 @@ class _CommunityTabState extends State<CommunityTab> {
                           Text(bio.isEmpty ? 'Community' : bio,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style:
-                                  const TextStyle(color: _grey, fontSize: 12.5)),
+                              style: const TextStyle(
+                                  color: _grey, fontSize: 12.5)),
                           const SizedBox(height: 2),
                           Text.rich(
                             TextSpan(children: [
@@ -530,15 +584,20 @@ class _CommunityTabState extends State<CommunityTab> {
                                     color: online > 0 ? _green : _grey),
                               ),
                             ]),
-                            style: const TextStyle(color: _grey, fontSize: 12.5),
+                            style: const TextStyle(
+                                color: _grey, fontSize: 12.5),
                           ),
                         ],
                       ),
                     ),
                     const SizedBox(width: 8),
                     Column(children: [
-                      _pill(joined ? 'Enter' : 'Join',
-                          () => joined ? _open(id) : _join(c)),
+                      _pill(
+                        joined
+                            ? 'Enter'
+                            : (c['is_private'] == true ? 'Request' : 'Join'),
+                        () => joined ? _open(id) : _join(c),
+                      ),
                       if (joined) ...[
                         const SizedBox(height: 6),
                         const Text('Joined',
@@ -613,6 +672,60 @@ class _CommunityTabState extends State<CommunityTab> {
     );
   }
 
+  Widget _discoverSquare(Map<String, dynamic> c) {
+    final members = (c['member_count'] ?? 0) as int;
+    return GestureDetector(
+      onTap: () => _join(c),
+      child: Container(
+        width: 140,
+        margin: const EdgeInsets.only(right: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFF14161D),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: _line),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            CommunityAvatar(url: c['avatar_url']?.toString(), size: 54),
+            const SizedBox(height: 8),
+            Text(
+              c['name'].toString(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text('${fmtCount(members)} members',
+                style: const TextStyle(color: _grey, fontSize: 11)),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: kCommAccent,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                c['is_private'] == true ? 'Request' : 'Join',
+                style: const TextStyle(
+                  color: Colors.black,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -621,9 +734,7 @@ class _CommunityTabState extends State<CommunityTab> {
       );
     }
 
-    final mineFiltered = _filter(_mine);
-    final discoverFiltered = _filter(_discover);
-    final nothing = mineFiltered.isEmpty && discoverFiltered.isEmpty;
+    final nothing = _mine.isEmpty && _discover.isEmpty;
 
     return Stack(
       children: [
@@ -643,75 +754,35 @@ class _CommunityTabState extends State<CommunityTab> {
                         style: TextStyle(color: _grey, fontSize: 12.5)),
                   ]),
                 ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                child: Container(
-                  height: 44,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF14161D),
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(color: _line),
-                  ),
-                  child: Row(children: [
-                    const Icon(Icons.search, color: _grey, size: 19),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _searchCtrl,
-                        onChanged: (v) => setState(() => _query = v),
-                        style:
-                            const TextStyle(color: Colors.white, fontSize: 14),
-                        decoration: const InputDecoration(
-                          border: InputBorder.none,
-                          hintText: 'Search communities',
-                          hintStyle: TextStyle(color: _grey, fontSize: 14),
-                        ),
-                      ),
-                    ),
-                    if (_query.isNotEmpty)
-                      GestureDetector(
-                        onTap: () {
-                          _searchCtrl.clear();
-                          setState(() => _query = '');
-                        },
-                        child: const Icon(Icons.close, color: _grey, size: 18),
-                      ),
-                  ]),
-                ),
-              ),
-              if (_mine.isEmpty && _discover.isNotEmpty && _query.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(18, 10, 18, 4),
-                  child: Text(
-                    "You haven't joined any community yet. Search or join a public community below.",
-                    style:
-                        TextStyle(color: _grey, fontSize: 12.5, height: 1.35),
+              if (_discover.isNotEmpty) ...[
+                _label('SUGGESTED COMMUNITIES'),
+                SizedBox(
+                  height: 182,
+                  child: ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: _discover.take(8).length,
+                    itemBuilder: (context, i) => _discoverSquare(_discover[i]),
                   ),
                 ),
-              if (mineFiltered.isNotEmpty) ...[
+              ],
+              if (_mine.isNotEmpty) ...[
                 _label('YOUR COMMUNITIES'),
-                for (final c in mineFiltered)
+                for (final c in _mine)
                   HoldDetector(
                     onDown: () => _suppress = false,
                     onHold: () => _manage(c),
                     child: _card(c, joined: true),
                   ),
               ],
-              if (discoverFiltered.isNotEmpty) ...[
-                _label(_mine.isEmpty ? 'SUGGESTED COMMUNITIES' : 'DISCOVER'),
-                for (final c in discoverFiltered) _card(c, joined: false),
-              ],
               if (nothing)
                 Padding(
                   padding: const EdgeInsets.all(48),
                   child: Center(
                     child: Text(
-                      _query.isNotEmpty
-                          ? 'No communities match "$_query".'
-                          : (_offline
-                              ? "You're offline.\nConnect once to load communities."
-                              : 'No communities yet.'),
+                      _offline
+                          ? "You're offline.\nConnect once to load communities."
+                          : 'No communities yet.',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                           color: _grey, fontSize: 13, height: 1.4),

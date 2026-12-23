@@ -12,7 +12,9 @@ import '../v_block.dart';
 import '../v_links.dart';
 import '../v_media_fast.dart';
 import '../widgets/v_bubble.dart';
+import '../widgets/v_emoji_picker.dart';
 import '../widgets/v_skeleton.dart';
+import '../widgets/v_sticker_picker.dart';
 import '../widgets/v_voice.dart';
 import 'post_engagement.dart';
 import 'profile_screen.dart';
@@ -87,6 +89,8 @@ class _ChatScreenState extends State<ChatScreen> {
   final _sb = Supabase.instance.client;
   final _input = TextEditingController();
   final _scroll = ScrollController();
+  final _searchCtrl = TextEditingController();
+
   StreamSubscription<List<Map<String, dynamic>>>? _sub;
   StreamSubscription<int>? _cacheSub;
   StreamSubscription<dynamic>? _reactSub;
@@ -109,11 +113,20 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _otherTyping = false;
   bool _offline = false;
   Timer? _typingDebounce;
-
   Map<String, dynamic>? _receipt;
   Timer? _tick;
-
   RealtimeChannel? _typingChannel;
+
+  Color? _bubbleColor;
+  Color? _bgColor;
+  String? _bgImageUrl;
+
+  bool _searching = false;
+  String _searchQuery = '';
+
+  Set<String> _hidden = {};
+  List<String> _favs = [];
+
   String get _me => _sb.auth.currentUser!.id;
 
   @override
@@ -130,6 +143,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _loadBlock();
     _loadReceipt();
     _loadOtherProfile();
+    _loadChatPrefs();
     _initTypingChannel();
     _load(initial: true);
     _flushPending();
@@ -151,6 +165,49 @@ class _ChatScreenState extends State<ChatScreen> {
       _setActive(true);
       _flushPending();
     });
+  }
+
+  Future<void> _loadChatPrefs() async {
+    try {
+      final r = await _sb
+          .from('chat_prefs')
+          .select('bubble_color, bg_color, bg_image_url')
+          .eq('user_id', _me)
+          .eq('conversation_id', widget.conversationId)
+          .maybeSingle();
+      if (r != null && mounted) {
+        setState(() {
+          _bubbleColor = _parseColor(r['bubble_color']?.toString());
+          _bgColor = _parseColor(r['bg_color']?.toString());
+          _bgImageUrl = r['bg_image_url']?.toString();
+        });
+      }
+    } catch (_) {}
+  }
+
+  Color? _parseColor(String? s) {
+    if (s == null || s.isEmpty) return null;
+    try {
+      return Color(int.parse(s.replaceFirst('#', '0xFF')));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _colorHex(Color c) =>
+      '#${c.value.toRadixString(16).padLeft(8, '0').substring(2)}';
+
+  Future<void> _saveChatPrefs() async {
+    try {
+      await _sb.from('chat_prefs').upsert({
+        'user_id': _me,
+        'conversation_id': widget.conversationId,
+        'bubble_color': _bubbleColor != null ? _colorHex(_bubbleColor!) : null,
+        'bg_color': _bgColor != null ? _colorHex(_bgColor!) : null,
+        'bg_image_url': _bgImageUrl,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }, onConflict: 'user_id,conversation_id');
+    } catch (_) {}
   }
 
   void _initTypingChannel() {
@@ -360,6 +417,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _reactSub?.cancel();
     _sub?.cancel();
     _input.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -449,9 +507,6 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (_) {}
   }
 
-  Set<String> _hidden = {};
-  List<String> _favs = [];
-
   Future<void> _loadLocal() async {
     final h = await vPrefList('hidden_messages');
     final f = await vPrefList('fav_emojis');
@@ -471,7 +526,8 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _addFav(String id) async {
     final e = await vAskEmoji(context);
     if (e == null) return;
-    await _loadLocal();
+    _favs = [e, ..._favs.where((x) => x != e)].take(5).toList();
+    await vSaveList('fav_emojis', _favs.toSet());
     await _toggleReact(id, e);
   }
 
@@ -712,6 +768,18 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  Future<void> _pickSticker() async {
+    final res = await showStickerPicker(context);
+    if (res == null) return;
+    await _sendMediaOptimistic(
+      localPath: res.localPath,
+      attachmentType: 'sticker',
+      body: '',
+      attachmentName: res.name,
+      mime: res.mime,
+    );
+  }
+
   Future<void> _delete(String id) async {
     try {
       await _sb.rpc('delete_message', params: {'mid': id});
@@ -859,43 +927,18 @@ class _ChatScreenState extends State<ChatScreen> {
               _pickFile();
             },
           ),
+          ListTile(
+            leading: const Icon(Icons.emoji_emotions_outlined,
+                color: Colors.white, size: 21),
+            title: const Text('Sticker',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
+            onTap: () {
+              Navigator.pop(sheet);
+              _pickSticker();
+            },
+          ),
           const SizedBox(height: 8),
         ]),
-      ),
-    );
-  }
-
-  Future<void> _showStickerSheet() async {
-    const stickers = [
-      '😂', '🔥', '❤️', '🎮', '💀', '😎', '👀', '💯', '🫡', '🥶', '😭', '👑',
-    ];
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF14171F),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (sheet) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-          child: Wrap(
-            spacing: 14,
-            runSpacing: 14,
-            children: [
-              for (final s in stickers)
-                GestureDetector(
-                  onTap: () {
-                    Navigator.pop(sheet);
-                    _input.text = '${_input.text}$s';
-                    _input.selection =
-                        TextSelection.collapsed(offset: _input.text.length);
-                    setState(() {});
-                  },
-                  child: Text(s, style: const TextStyle(fontSize: 28)),
-                ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -906,6 +949,25 @@ class _ChatScreenState extends State<ChatScreen> {
       backgroundColor: _dark,
       builder: (sheet) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading:
+                const Icon(Icons.palette_outlined, color: Colors.white, size: 21),
+            title: const Text('Chat theme & background',
+                style: TextStyle(color: Colors.white)),
+            onTap: () {
+              Navigator.pop(sheet);
+              _showThemeSheet();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.search, color: Colors.white, size: 21),
+            title: const Text('Search in chat',
+                style: TextStyle(color: Colors.white)),
+            onTap: () {
+              Navigator.pop(sheet);
+              setState(() => _searching = true);
+            },
+          ),
           ListTile(
             leading: const Icon(Icons.notifications_off_outlined,
                 color: Colors.white, size: 21),
@@ -939,7 +1001,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ListTile(
             leading: const Icon(Icons.delete_outline,
                 color: Color(0xFFFF5A67), size: 21),
-            title: const Text('Delete chat',
+            title: const Text('Clear chat',
                 style: TextStyle(color: Color(0xFFFF5A67))),
             onTap: () async {
               Navigator.pop(sheet);
@@ -952,6 +1014,174 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           const SizedBox(height: 8),
         ]),
+      ),
+    );
+  }
+
+  Future<void> _showThemeSheet() async {
+    const bubbleColors = [
+      Color(0xFF232748),
+      Color(0xFF2E7D32),
+      Color(0xFF6D5DF6),
+      Color(0xFFB71C1C),
+      Color(0xFF00695C),
+      Color(0xFF4A148C),
+    ];
+    const bgColors = [
+      Colors.black,
+      Color(0xFF0B0F14),
+      Color(0xFF111827),
+      Color(0xFF1A1A1A),
+      Color(0xFF0F172A),
+    ];
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _dark,
+      isScrollControlled: true,
+      builder: (sheet) => StatefulBuilder(
+        builder: (ctx, set) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Chat theme',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600)),
+                const SizedBox(height: 12),
+                const Text('Bubble color',
+                    style: TextStyle(color: _grey, fontSize: 12.5)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final c in bubbleColors)
+                      GestureDetector(
+                        onTap: () {
+                          setState(() => _bubbleColor = c);
+                          set(() {});
+                          _saveChatPrefs();
+                        },
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: _bubbleColor == c
+                                  ? Colors.white
+                                  : Colors.transparent,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                      ),
+                    GestureDetector(
+                      onTap: () {
+                        setState(() => _bubbleColor = null);
+                        set(() {});
+                        _saveChatPrefs();
+                      },
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: Colors.transparent,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: _grey),
+                        ),
+                        child: const Icon(Icons.close, color: _grey, size: 16),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                const Text('Background color',
+                    style: TextStyle(color: _grey, fontSize: 12.5)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final c in bgColors)
+                      GestureDetector(
+                        onTap: () {
+                          setState(() {
+                            _bgColor = c;
+                            _bgImageUrl = null;
+                          });
+                          set(() {});
+                          _saveChatPrefs();
+                        },
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: _bgColor == c && _bgImageUrl == null
+                                  ? Colors.white
+                                  : Colors.transparent,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final x = await ImagePicker().pickImage(
+                        source: ImageSource.gallery,
+                        maxWidth: 1080,
+                        imageQuality: 70,
+                      );
+                      if (x == null) return;
+                      try {
+                        final bytes = await x.readAsBytes();
+                        final path =
+                            'bg/$_me/${DateTime.now().millisecondsSinceEpoch}.jpg';
+                        await _sb.storage.from('chat-media').uploadBinary(
+                              path,
+                              bytes,
+                              fileOptions: const FileOptions(
+                                  contentType: 'image/jpeg'),
+                            );
+                        final url =
+                            _sb.storage.from('chat-media').getPublicUrl(path);
+                        setState(() {
+                          _bgImageUrl = url;
+                          _bgColor = null;
+                        });
+                        set(() {});
+                        _saveChatPrefs();
+                      } catch (_) {
+                        _toast('Could not upload background.');
+                      }
+                    },
+                    icon: const Icon(Icons.image_outlined,
+                        color: Colors.white, size: 18),
+                    label: const Text('Pick background image',
+                        style: TextStyle(color: Colors.white)),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: Color(0xFF2A2F3D)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1226,6 +1456,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final deleted = m['deleted_at'] != null;
     final pending = m['_pending'] == true;
     final type = (m['attachment_type'] ?? '').toString();
+    final isSticker = !deleted && type == 'sticker';
     final hasMedia = !deleted &&
         (type == 'image' || type == 'video') &&
         (m['attachment_url'] ?? '').toString().isNotEmpty;
@@ -1255,7 +1486,50 @@ class _ChatScreenState extends State<ChatScreen> {
         rawBody.trim() != '🖼️ Image' &&
         rawBody.trim() != '🎥 Video';
 
-    // 1) Bezel-less photo / video without caption
+    if (isSticker) {
+      final url = (m['attachment_url'] ?? '').toString();
+      final video = url.contains('.mp4');
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Align(
+          alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+          child: VHold(
+            onHold: () => _options(m),
+            onSwipe: pending ? null : () => setState(() => _replyTo = m),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                VStickerView(url: url, video: video, size: 132),
+                if (hasBadge)
+                  Positioned(
+                    right: 6,
+                    bottom: -10,
+                    child: VWhatsAppReactionBadge(
+                      counts: counts,
+                      mine: myR,
+                      onTap: (e) => _toggleReact(m['id'].toString(), e),
+                    ),
+                  ),
+                Positioned(
+                  right: 4,
+                  bottom: 4,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0x99000000),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: _timestampRow(m, light: true),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     if (hasMedia && !showCaption && quoted.isEmpty) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
@@ -1285,7 +1559,6 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // 2) Voice pill with timestamp + receipt inside bottom-right
     if (hasVoice && !showCaption && quoted.isEmpty) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
@@ -1320,7 +1593,6 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // 3) Shared post card
     final sharedId =
         (!deleted && !hasVoice && !hasMedia) ? sharedPostId(rawBody) : null;
     if (sharedId != null && quoted.isEmpty) {
@@ -1334,7 +1606,11 @@ class _ChatScreenState extends State<ChatScreen> {
             child: Container(
               constraints: BoxConstraints(maxWidth: maxW),
               padding: const EdgeInsets.all(8),
-              decoration: vBubbleDecoration(mine),
+              decoration: vBubbleDecoration(
+                mine,
+                customMine: _bubbleColor,
+                customOther: _bubbleColor,
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1356,7 +1632,6 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // 4) Normal hugging bubble
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Align(
@@ -1377,7 +1652,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       ? BoxDecoration(
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(color: const Color(0xFF2A2A2A)))
-                      : vBubbleDecoration(mine),
+                      : vBubbleDecoration(
+                          mine,
+                          customMine: _bubbleColor,
+                          customOther: _bubbleColor,
+                        ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
@@ -1466,7 +1745,11 @@ class _ChatScreenState extends State<ChatScreen> {
             maxWidth: MediaQuery.of(context).size.width * 0.74),
         margin: const EdgeInsets.only(bottom: 6),
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
-        decoration: vBubbleDecoration(true),
+        decoration: vBubbleDecoration(
+          true,
+          customMine: _bubbleColor,
+          customOther: _bubbleColor,
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -1601,7 +1884,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 color: Colors.white70, size: 22),
                           ),
                           IconButton(
-                            onPressed: _showStickerSheet,
+                            onPressed: _pickSticker,
                             icon: const Icon(
                                 Icons.sentiment_satisfied_alt_rounded,
                                 color: Colors.white70,
@@ -1646,94 +1929,146 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final pendingAll = [..._pendingMedia, ..._pendingLocal];
-    final total = pendingAll.length + _msgs.length + (_loadingOlder ? 1 : 0);
+    var visibleMsgs = _msgs;
+    if (_searchQuery.trim().isNotEmpty) {
+      final q = _searchQuery.toLowerCase();
+      visibleMsgs = _msgs
+          .where((m) => (m['body'] ?? '').toString().toLowerCase().contains(q))
+          .toList();
+    }
+    final total = pendingAll.length + visibleMsgs.length + (_loadingOlder ? 1 : 0);
 
     return Scaffold(
-      backgroundColor: Colors.black,
-      body: Column(children: [
-        _header(),
-        Container(height: 1, color: const Color(0xFF161923)),
-        if (_offline && (_msgs.isNotEmpty || pendingAll.isNotEmpty))
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-            color: const Color(0xFF101216),
-            child: const Row(children: [
-              Icon(Icons.cloud_off_rounded, size: 14, color: _grey),
-              SizedBox(width: 8),
-              Text("You're offline. Showing saved messages.",
-                  style: TextStyle(color: _grey, fontSize: 12)),
-            ]),
-          ),
-        Expanded(
-          child: _loading
-              ? const SingleChildScrollView(
-                  child: Column(
-                    children: [VSkeletonRow(), VSkeletonRow(), VSkeletonRow()],
-                  ),
+      backgroundColor: _bgColor ?? Colors.black,
+      body: Container(
+        decoration: BoxDecoration(
+          color: _bgColor ?? Colors.black,
+          image: (_bgImageUrl != null && _bgImageUrl!.isNotEmpty)
+              ? DecorationImage(
+                  image: NetworkImage(_bgImageUrl!),
+                  fit: BoxFit.cover,
+                  opacity: 0.35,
                 )
-              : (_msgs.isEmpty && pendingAll.isEmpty)
-                  ? Center(
-                      child: Text(
-                        _offline
-                            ? "You're offline.\nNo saved messages yet."
-                            : 'Say hi',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            color: _grey, fontSize: 16, height: 1.4),
+              : null,
+        ),
+        child: Column(children: [
+          _header(),
+          if (_searching)
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _searchCtrl,
+                    onChanged: (v) => setState(() => _searchQuery = v),
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      hintText: 'Search messages',
+                      hintStyle: const TextStyle(color: _grey),
+                      filled: true,
+                      fillColor: const Color(0xFF12141D),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide.none,
                       ),
-                    )
-                  : ListView.builder(
-                      controller: _scroll,
-                      reverse: true,
-                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
-                      itemCount: total,
-                      itemBuilder: (context, i) {
-                        if (i < pendingAll.length) {
-                          final p = pendingAll[i];
-                          final keyId = (p['id'] ??
-                                  p['_local_id'] ??
-                                  'p_$i')
-                              .toString();
-                          if (p.containsKey('attachment_url') ||
-                              p.containsKey('audio_url')) {
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () {
+                    setState(() {
+                      _searching = false;
+                      _searchQuery = '';
+                      _searchCtrl.clear();
+                    });
+                  },
+                  icon: const Icon(Icons.close, color: Colors.white),
+                ),
+              ]),
+            ),
+          Container(height: 1, color: const Color(0xFF161923)),
+          if (_offline && (_msgs.isNotEmpty || pendingAll.isNotEmpty))
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+              color: const Color(0xFF101216),
+              child: const Row(children: [
+                Icon(Icons.cloud_off_rounded, size: 14, color: _grey),
+                SizedBox(width: 8),
+                Text("You're offline. Showing saved messages.",
+                    style: TextStyle(color: _grey, fontSize: 12)),
+              ]),
+            ),
+          Expanded(
+            child: _loading
+                ? const SingleChildScrollView(
+                    child: Column(
+                      children: [VSkeletonRow(), VSkeletonRow(), VSkeletonRow()],
+                    ),
+                  )
+                : (visibleMsgs.isEmpty && pendingAll.isEmpty)
+                    ? Center(
+                        child: Text(
+                          _offline
+                              ? "You're offline.\nNo saved messages yet."
+                              : 'Say hi',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              color: _grey, fontSize: 16, height: 1.4),
+                        ),
+                      )
+                    : ListView.builder(
+                        controller: _scroll,
+                        reverse: true,
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
+                        itemCount: total,
+                        itemBuilder: (context, i) {
+                          if (i < pendingAll.length) {
+                            final p = pendingAll[i];
+                            final keyId = (p['id'] ?? p['_local_id'] ?? 'p_$i')
+                                .toString();
+                            if (p.containsKey('attachment_url') ||
+                                p.containsKey('audio_url')) {
+                              return KeyedSubtree(
+                                key: ValueKey('p_$keyId'),
+                                child: _bubbleFor(p),
+                              );
+                            }
                             return KeyedSubtree(
                               key: ValueKey('p_$keyId'),
-                              child: _bubbleFor(p),
+                              child: _pendingBubble(p),
                             );
                           }
-                          return KeyedSubtree(
-                            key: ValueKey('p_$keyId'),
-                            child: _pendingBubble(p),
-                          );
-                        }
-                        final mi = i - pendingAll.length;
-                        if (mi < _msgs.length) {
-                          final m = _msgs[mi];
-                          if (_hidden.contains(m['id'].toString())) {
-                            return const SizedBox.shrink();
+                          final mi = i - pendingAll.length;
+                          if (mi < visibleMsgs.length) {
+                            final m = visibleMsgs[mi];
+                            if (_hidden.contains(m['id'].toString())) {
+                              return const SizedBox.shrink();
+                            }
+                            return KeyedSubtree(
+                              key: ValueKey('m_${m['id']}'),
+                              child: _bubbleFor(m),
+                            );
                           }
-                          return KeyedSubtree(
-                            key: ValueKey('m_${m['id']}'),
-                            child: _bubbleFor(m),
-                          );
-                        }
-                        return const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: Center(
-                            child: SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white70),
+                          return const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Center(
+                              child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white70),
+                              ),
                             ),
-                          ),
-                        );
-                      },
-                    ),
-        ),
-        _inputBar(),
-      ]),
+                          );
+                        },
+                      ),
+          ),
+          _inputBar(),
+        ]),
+      ),
     );
   }
 }

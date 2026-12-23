@@ -18,8 +18,18 @@ String _date(String iso) {
   final t = DateTime.tryParse(iso)?.toLocal();
   if (t == null) return '-';
   const m = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
   ];
   final hh = t.hour.toString().padLeft(2, '0');
   final mm = t.minute.toString().padLeft(2, '0');
@@ -44,6 +54,9 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
   String _role = 'member';
   bool _muted = false;
 
+  List<Map<String, dynamic>> _joinRequests = [];
+  List<Map<String, dynamic>> _postLikes = [];
+
   String get _me => _sb.auth.currentUser?.id ?? '';
   bool get _isAdmin => _role == 'owner' || _role == 'admin';
 
@@ -67,7 +80,11 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
 
   Future<void> _load() async {
     try {
-      final c = await _sb.from('communities').select().eq('id', widget.communityId).single();
+      final c = await _sb
+          .from('communities')
+          .select()
+          .eq('id', widget.communityId)
+          .single();
       final rows = await _sb
           .from('community_members')
           .select('user_id, role, muted, joined_at, '
@@ -75,11 +92,13 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
           .eq('community_id', widget.communityId)
           .eq('status', 'active')
           .order('joined_at');
-      final stats = await _sb.rpc('community_stats', params: {'cid': widget.communityId});
+      final stats = await _sb
+          .rpc('community_stats', params: {'cid': widget.communityId});
 
       final list = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
       list.sort((a, b) {
-        final byRank = _rank(a['role'].toString()).compareTo(_rank(b['role'].toString()));
+        final byRank =
+            _rank(a['role'].toString()).compareTo(_rank(b['role'].toString()));
         return byRank != 0
             ? byRank
             : a['joined_at'].toString().compareTo(b['joined_at'].toString());
@@ -106,6 +125,218 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     }
   }
 
+  Future<void> _loadNotifications() async {
+    _joinRequests = [];
+    _postLikes = [];
+
+    if (_isAdmin) {
+      try {
+        final rows = await _sb
+            .from('community_join_requests')
+            .select(
+                'id, user_id, created_at, profiles!user_id(username, display_name, avatar_url)')
+            .eq('community_id', widget.communityId)
+            .eq('status', 'pending')
+            .order('created_at', ascending: false);
+        _joinRequests = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+      } catch (_) {}
+    }
+
+    try {
+      final posts = await _sb
+          .from('posts')
+          .select('id, body')
+          .eq('community_id', widget.communityId)
+          .order('created_at', ascending: false)
+          .limit(20);
+      final postIds = [for (final p in posts) p['id'].toString()];
+      if (postIds.isNotEmpty) {
+        final likes = await _sb
+            .from('post_likes')
+            .select('post_id, user_id, created_at')
+            .inFilter('post_id', postIds)
+            .order('created_at', ascending: false)
+            .limit(20);
+        final userIds = [for (final l in likes) l['user_id'].toString()].toSet().toList();
+        Map<String, Map<String, dynamic>> profMap = {};
+        if (userIds.isNotEmpty) {
+          final profs = await _sb
+              .from('profiles')
+              .select('id, username, display_name, avatar_url')
+              .inFilter('id', userIds);
+          profMap = {
+            for (final p in profs)
+              p['id'].toString(): Map<String, dynamic>.from(p as Map),
+          };
+        }
+        final postMap = {
+          for (final p in posts)
+            p['id'].toString(): (p['body'] ?? '').toString(),
+        };
+        _postLikes = [
+          for (final l in likes)
+            {
+              'name': (profMap[l['user_id'].toString()]?['display_name'] ??
+                      profMap[l['user_id'].toString()]?['username'] ??
+                      'Someone')
+                  .toString(),
+              'avatar_url': profMap[l['user_id'].toString()]?['avatar_url'],
+              'post_body': postMap[l['post_id'].toString()] ?? '',
+            }
+        ];
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _showNotifications() async {
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF14171B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(context).size.height * 0.75,
+          child: FutureBuilder<void>(
+            future: _loadNotifications(),
+            builder: (context, snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const Center(
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white),
+                );
+              }
+              return Column(children: [
+                const SizedBox(height: 12),
+                const Text('Community notifications',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    children: [
+                      if (_isAdmin && _joinRequests.isNotEmpty) ...[
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8),
+                          child: Text('JOIN REQUESTS',
+                              style: TextStyle(
+                                  color: _grey,
+                                  fontSize: 11.5,
+                                  letterSpacing: 0.8,
+                                  fontWeight: FontWeight.w600)),
+                        ),
+                        for (final r in _joinRequests) _joinRequestRow(r),
+                      ],
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text('RECENT POST LIKES',
+                            style: TextStyle(
+                                color: _grey,
+                                fontSize: 11.5,
+                                letterSpacing: 0.8,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                      if (_postLikes.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(20),
+                          child: Center(
+                            child:
+                                Text('No likes yet.', style: TextStyle(color: _grey)),
+                          ),
+                        ),
+                      for (final l in _postLikes)
+                        ListTile(
+                          leading: VAvatar(
+                              url: l['avatar_url']?.toString(), size: 36),
+                          title: Text('${l['name']} liked a post',
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 13.5)),
+                          subtitle: Text(
+                            (l['post_body'] ?? '')
+                                .toString()
+                                .replaceAll('\n', ' '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                const TextStyle(color: _grey, fontSize: 12),
+                          ),
+                          dense: true,
+                        ),
+                    ],
+                  ),
+                ),
+              ]);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _joinRequestRow(Map<String, dynamic> r) {
+    final p = r['profiles'] as Map?;
+    final uid = r['user_id'].toString();
+    final name = (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
+    return ListTile(
+      leading: VAvatar(url: p?['avatar_url']?.toString(), size: 40),
+      title: Text(name,
+          style: const TextStyle(
+              color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
+      subtitle: const Text('wants to join',
+          style: TextStyle(color: _grey, fontSize: 12)),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            icon: const Icon(Icons.check_circle, color: Color(0xFF3DDC84)),
+            onPressed: () async {
+              try {
+                await _sb
+                    .from('community_join_requests')
+                    .update({'status': 'approved'}).eq('id', r['id']);
+                try {
+                  await _sb.rpc('add_community_member', params: {
+                    'cid': widget.communityId,
+                    'target_user': uid,
+                  });
+                } catch (_) {
+                  await _sb.from('community_members').insert({
+                    'community_id': widget.communityId,
+                    'user_id': uid,
+                    'role': 'member',
+                    'status': 'active',
+                  });
+                }
+                _load();
+                _toast('Approved');
+              } catch (_) {
+                _toast('Could not approve.');
+              }
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.cancel, color: Color(0xFFF43F5E)),
+            onPressed: () async {
+              try {
+                await _sb
+                    .from('community_join_requests')
+                    .update({'status': 'rejected'}).eq('id', r['id']);
+                _toast('Rejected');
+              } catch (_) {
+                _toast('Could not reject.');
+              }
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _setRole(String uid, String role) async {
     try {
       await _sb.rpc('set_community_role', params: {
@@ -124,7 +355,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1A1A1A),
-        title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 18)),
+        title:
+            Text(title, style: const TextStyle(color: Colors.white, fontSize: 18)),
         content: Text(body, style: const TextStyle(color: _grey)),
         actions: [
           TextButton(
@@ -142,7 +374,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
   }
 
   Future<void> _remove(String uid, String name) async {
-    if (!await _confirm('Remove $name?', 'They will be removed and can\'t rejoin.', 'Remove')) return;
+    if (!await _confirm('Remove $name?',
+        'They will be removed and can\'t rejoin.', 'Remove')) return;
     try {
       await _sb.rpc('remove_community_member', params: {
         'cid': widget.communityId,
@@ -209,10 +442,14 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
   Widget _sheetRow(String label, String value) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 11),
         child: Row(children: [
-          Expanded(child: Text(label, style: const TextStyle(color: _grey, fontSize: 15.5))),
+          Expanded(
+              child: Text(label,
+                  style: const TextStyle(color: _grey, fontSize: 15.5))),
           Text(value,
               style: const TextStyle(
-                  color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w600)),
+                  color: Colors.white,
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w600)),
         ]),
       );
 
@@ -237,7 +474,10 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
       const Align(
         alignment: Alignment.centerLeft,
         child: Text('Community details',
-            style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w600)),
+            style: TextStyle(
+                color: Colors.white,
+                fontSize: 19,
+                fontWeight: FontWeight.w600)),
       ),
       const SizedBox(height: 8),
       _sheetRow('Created', _date((_stats['created_at'] ?? '').toString())),
@@ -249,9 +489,6 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     ]));
   }
 
-  // =========================================================================
-  // VERIFICATION (new flow: eligibility + admin force verify)
-  // =========================================================================
   Future<void> _verification() async {
     Map<String, dynamic>? status;
     try {
@@ -363,8 +600,6 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
   }
 
   Future<void> _buyVerification() async {
-    // Placeholder: right now this marks as verified directly.
-    // Later: run Paystack checkout → on success call same RPC.
     try {
       await _sb.rpc('mark_community_verified_paid',
           params: {'p_cid': widget.communityId});
@@ -386,9 +621,6 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     }
   }
 
-  // =========================================================================
-  // SETTINGS
-  // =========================================================================
   void _settings() {
     var muted = _muted;
     var react = _c['allow_reactions'] != false;
@@ -411,12 +643,15 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                   alignment: Alignment.centerLeft,
                   child: Text('Settings',
                       style: TextStyle(
-                          color: Colors.white, fontSize: 19, fontWeight: FontWeight.w600)),
+                          color: Colors.white,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w600)),
                 ),
               ),
               SwitchListTile(
                 activeColor: kCommAccent,
-                title: const Text('Mute notifications', style: TextStyle(color: Colors.white)),
+                title: const Text('Mute notifications',
+                    style: TextStyle(color: Colors.white)),
                 value: muted,
                 onChanged: (v) async {
                   set(() => muted = v);
@@ -434,15 +669,19 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
               if (_isAdmin)
                 SwitchListTile(
                   activeColor: kCommAccent,
-                  title: const Text('Private community', style: TextStyle(color: Colors.white)),
-                  subtitle: const Text('Hidden from discovery. People join only when added.',
+                  title: const Text('Private community',
+                      style: TextStyle(color: Colors.white)),
+                  subtitle: const Text(
+                      'Hidden from discovery. People join only when added.',
                       style: TextStyle(color: _grey)),
                   value: priv,
                   onChanged: (v) async {
                     set(() => priv = v);
                     _c['is_private'] = v;
                     try {
-                      await _sb.from('communities').update({'is_private': v}).eq('id', widget.communityId);
+                      await _sb
+                          .from('communities')
+                          .update({'is_private': v}).eq('id', widget.communityId);
                     } catch (_) {
                       _toast('Could not update.');
                     }
@@ -451,7 +690,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
               if (_isAdmin)
                 SwitchListTile(
                   activeColor: kCommAccent,
-                  title: const Text('Members can add members', style: TextStyle(color: Colors.white)),
+                  title: const Text('Members can add members',
+                      style: TextStyle(color: Colors.white)),
                   subtitle: const Text('Turn off so only admins can add people',
                       style: TextStyle(color: _grey)),
                   value: canAdd,
@@ -459,7 +699,10 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                     set(() => canAdd = v);
                     _c['members_can_add'] = v;
                     try {
-                      await _sb.from('communities').update({'members_can_add': v}).eq('id', widget.communityId);
+                      await _sb
+                          .from('communities')
+                          .update({'members_can_add': v})
+                          .eq('id', widget.communityId);
                     } catch (_) {
                       _toast('Could not update.');
                     }
@@ -468,14 +711,19 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
               if (_isAdmin)
                 SwitchListTile(
                   activeColor: kCommAccent,
-                  title: const Text('Allow reactions', style: TextStyle(color: Colors.white)),
-                  subtitle: const Text('Members can react to messages', style: TextStyle(color: _grey)),
+                  title: const Text('Allow reactions',
+                      style: TextStyle(color: Colors.white)),
+                  subtitle: const Text('Members can react to messages',
+                      style: TextStyle(color: _grey)),
                   value: react,
                   onChanged: (v) async {
                     set(() => react = v);
                     _c['allow_reactions'] = v;
                     try {
-                      await _sb.from('communities').update({'allow_reactions': v}).eq('id', widget.communityId);
+                      await _sb
+                          .from('communities')
+                          .update({'allow_reactions': v})
+                          .eq('id', widget.communityId);
                     } catch (_) {
                       _toast('Could not update.');
                     }
@@ -627,16 +875,19 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                 if (role == 'member')
                   const PopupMenuItem(
                     value: 'admin',
-                    child: Text('Make admin', style: TextStyle(color: Colors.white)),
+                    child: Text('Make admin',
+                        style: TextStyle(color: Colors.white)),
                   ),
                 if (role == 'admin')
                   const PopupMenuItem(
                     value: 'member',
-                    child: Text('Remove as admin', style: TextStyle(color: Colors.white)),
+                    child: Text('Remove as admin',
+                        style: TextStyle(color: Colors.white)),
                   ),
                 const PopupMenuItem(
                   value: 'remove',
-                  child: Text('Remove from community', style: TextStyle(color: _red)),
+                  child: Text('Remove from community',
+                      style: TextStyle(color: _red)),
                 ),
               ],
             )
@@ -661,11 +912,19 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
         iconTheme: const IconThemeData(color: Colors.white),
         title: const Text('Community info',
             style: TextStyle(color: Colors.white, fontSize: 17)),
-        actions: [if (!_loading) _menu()],
+        actions: [
+          if (!_loading)
+            IconButton(
+              onPressed: _showNotifications,
+              icon: const Icon(Icons.notifications_none, color: Colors.white),
+            ),
+          if (!_loading) _menu(),
+        ],
       ),
       body: _loading
           ? const Center(
-              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: Colors.white),
             )
           : ListView(
               padding: EdgeInsets.zero,
@@ -673,7 +932,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                 Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    CommunityBanner(url: _c['banner_url']?.toString(), height: 230),
+                    CommunityBanner(
+                        url: _c['banner_url']?.toString(), height: 230),
                     Positioned(
                       left: 0,
                       right: 0,
@@ -685,7 +945,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                             color: Colors.black,
                             borderRadius: BorderRadius.circular(36),
                           ),
-                          child: CommunityAvatar(url: _c['avatar_url']?.toString(), size: 98),
+                          child: CommunityAvatar(
+                              url: _c['avatar_url']?.toString(), size: 98),
                         ),
                       ),
                     ),
@@ -697,7 +958,9 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                     child: Text(_c['name'].toString(),
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            color: Colors.white, fontSize: 22, fontWeight: FontWeight.w600)),
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w600)),
                   ),
                   if (_c['is_verified'] == true) ...[
                     const SizedBox(width: 7),
@@ -715,7 +978,9 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                     child: Text(_c['description'].toString(),
                         textAlign: TextAlign.center,
                         style: const TextStyle(
-                            color: Colors.white70, fontSize: 14.5, height: 1.35)),
+                            color: Colors.white70,
+                            fontSize: 14.5,
+                            height: 1.35)),
                   ),
                 if (_isAdmin || _c['members_can_add'] != false)
                   Padding(
@@ -731,7 +996,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                         child: const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.person_add_alt_1, color: kCommAccent, size: 18),
+                            Icon(Icons.person_add_alt_1,
+                                color: kCommAccent, size: 18),
                             SizedBox(width: 8),
                             Text('Add members',
                                 style: TextStyle(
@@ -756,10 +1022,6 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     );
   }
 }
-
-// ====================================================================
-// Edit community
-// ====================================================================
 
 class CommunityEditScreen extends StatefulWidget {
   const CommunityEditScreen({super.key, required this.community});
@@ -854,12 +1116,17 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
         ].take(3).toList(),
       };
       if (_avatarFile != null && _avatarBytes != null) {
-        update['avatar_url'] = await _upload('avatar', _avatarFile!, _avatarBytes!);
+        update['avatar_url'] =
+            await _upload('avatar', _avatarFile!, _avatarBytes!);
       }
       if (_bannerFile != null && _bannerBytes != null) {
-        update['banner_url'] = await _upload('banner', _bannerFile!, _bannerBytes!);
+        update['banner_url'] =
+            await _upload('banner', _bannerFile!, _bannerBytes!);
       }
-      await _sb.from('communities').update(update).eq('id', widget.community['id']);
+      await _sb
+          .from('communities')
+          .update(update)
+          .eq('id', widget.community['id']);
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
       if (mounted) {
@@ -900,11 +1167,14 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
                 ? const SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white),
                   )
                 : const Text('Save',
                     style: TextStyle(
-                        color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600)),
           ),
         ],
       ),
@@ -925,7 +1195,8 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
                 child: GestureDetector(
                   onTap: () => _pick(false),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                     decoration: BoxDecoration(
                       color: Colors.black54,
                       borderRadius: BorderRadius.circular(20),
@@ -972,7 +1243,8 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
                               shape: BoxShape.circle,
                               border: Border.all(color: Colors.black, width: 3),
                             ),
-                            child: const Icon(Icons.camera_alt, color: Colors.white, size: 16),
+                            child: const Icon(Icons.camera_alt,
+                                color: Colors.white, size: 16),
                           ),
                         ),
                       ],
@@ -1005,7 +1277,8 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
               TextField(
                 controller: _tags,
                 style: const TextStyle(color: Colors.white, fontSize: 15),
-                decoration: _dec('Tags (up to 3, separated by commas)'),
+                decoration:
+                    _dec('Tags (up to 3, separated by commas)'),
               ),
               const SizedBox(height: 14),
               const Align(
@@ -1024,12 +1297,11 @@ class _CommunityEditScreenState extends State<CommunityEditScreen> {
   }
 }
 
-// ====================================================================
-// Add members
-// ====================================================================
-
 class _AddMembersSheet extends StatefulWidget {
-  const _AddMembersSheet({required this.communityId, required this.existing});
+  const _AddMembersSheet({
+    required this.communityId,
+    required this.existing,
+  });
   final String communityId;
   final Set<String> existing;
 
@@ -1039,22 +1311,14 @@ class _AddMembersSheet extends StatefulWidget {
 
 class _AddMembersSheetState extends State<_AddMembersSheet> {
   final _sb = Supabase.instance.client;
-  final _q = TextEditingController();
   List<Map<String, dynamic>> _results = [];
   final Set<String> _added = {};
   bool _loading = true;
-  int _run = 0;
 
   @override
   void initState() {
     super.initState();
-    _search('');
-  }
-
-  @override
-  void dispose() {
-    _q.dispose();
-    super.dispose();
+    _loadConnected();
   }
 
   void _toast(String msg) {
@@ -1067,27 +1331,42 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
       ));
   }
 
-  Future<void> _search(String raw) async {
-    final run = ++_run;
-    final q = raw.trim().replaceAll(RegExp(r'[%,()*\\]'), '');
+  Future<void> _loadConnected() async {
     setState(() => _loading = true);
     try {
-      var query = _sb.from('profiles').select('id, username, display_name, avatar_url');
-      final rows = q.isEmpty
-          ? await query.limit(40)
-          : await query.or('username.ilike.%$q%,display_name.ilike.%$q%').limit(40);
-      if (!mounted || run != _run) return;
-      final me = _sb.auth.currentUser?.id;
+      final me = _sb.auth.currentUser!.id;
+      final rows = await _sb
+          .from('connections')
+          .select('requester, addressee')
+          .eq('status', 'accepted')
+          .or('requester.eq.$me,addressee.eq.$me');
+      final ids = [
+        for (final r in rows)
+          (r['requester'] == me ? r['addressee'] : r['requester']).toString()
+      ];
+      if (ids.isEmpty) {
+        setState(() {
+          _results = [];
+          _loading = false;
+        });
+        return;
+      }
+      final profs = await _sb
+          .from('profiles')
+          .select('id, username, display_name, avatar_url')
+          .inFilter('id', ids);
+      if (!mounted) return;
       setState(() {
         _results = [
-          for (final r in rows)
-            if (r['id'] != me && !widget.existing.contains(r['id'].toString()))
-              Map<String, dynamic>.from(r as Map),
+          for (final p in profs)
+            if (p['id'] != me &&
+                !widget.existing.contains(p['id'].toString()))
+              Map<String, dynamic>.from(p as Map),
         ];
         _loading = false;
       });
     } catch (_) {
-      if (mounted && run == _run) setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -1118,47 +1397,39 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
         child: Column(children: [
           const SizedBox(height: 16),
           const Text('Add members',
-              style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: TextField(
-              controller: _q,
-              onChanged: _search,
-              style: const TextStyle(color: Colors.white, fontSize: 15),
-              decoration: InputDecoration(
-                hintText: 'Search people',
-                hintStyle: const TextStyle(color: _grey),
-                prefixIcon: const Icon(Icons.search, color: _grey, size: 20),
-                filled: true,
-                fillColor: const Color(0xFF1C1F24),
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-          ),
+              style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
           Expanded(
             child: _loading
                 ? const Center(
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white),
+                  )
                 : _results.isEmpty
                     ? const Center(
-                        child: Text('No one to add.', style: TextStyle(color: _grey)))
+                        child: Text('No connected friends to add.',
+                            style: TextStyle(color: _grey)),
+                      )
                     : ListView(children: [
                         for (final p in _results)
                           Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 6),
                             child: Row(children: [
-                              VAvatar(url: p['avatar_url']?.toString(), size: 42),
+                              VAvatar(
+                                  url: p['avatar_url']?.toString(), size: 42),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                        (p['display_name'] ?? p['username'] ?? 'V user')
+                                        (p['display_name'] ??
+                                                p['username'] ??
+                                                'V user')
                                             .toString(),
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
@@ -1166,13 +1437,15 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
                                             fontSize: 15,
                                             fontWeight: FontWeight.w600)),
                                     Text('@${p['username'] ?? ''}',
-                                        style: const TextStyle(color: _grey, fontSize: 12.5)),
+                                        style: const TextStyle(
+                                            color: _grey, fontSize: 12.5)),
                                   ],
                                 ),
                               ),
                               _added.contains(p['id'].toString())
                                   ? const Text('Added',
-                                      style: TextStyle(color: _grey, fontSize: 13))
+                                      style: TextStyle(
+                                          color: _grey, fontSize: 13))
                                   : GestureDetector(
                                       onTap: () => _add(p['id'].toString()),
                                       child: Container(
@@ -1180,7 +1453,8 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
                                             horizontal: 16, vertical: 7),
                                         decoration: BoxDecoration(
                                           color: kCommAccentSoft,
-                                          borderRadius: BorderRadius.circular(12),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
                                         ),
                                         child: const Text('Add',
                                             style: TextStyle(

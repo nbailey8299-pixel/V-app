@@ -1,27 +1,45 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+export 'v_emoji_picker.dart';
+
 const Color kBubbleMine = Color(0xFF232748);
 const Color kBubbleOther = Color(0xFF161923);
 const Color kAccentPurple = Color(0xFF6D5DF6);
 
-BoxDecoration vBubbleDecoration(bool mine, {Color? mineColor}) {
-  final baseMine = mineColor ?? kBubbleMine;
+BoxDecoration vBubbleDecoration(
+  bool mine, {
+  Color? customMine,
+  Color? customOther,
+}) {
+  final color = mine
+      ? (customMine ?? kBubbleMine)
+      : (customOther ?? kBubbleOther);
+  final border = mine
+      ? (customMine != null
+          ? _lighter(customMine, 0.14)
+          : const Color(0xFF323862))
+      : (customOther != null
+          ? _lighter(customOther, 0.14)
+          : const Color(0xFF232738));
+
   return BoxDecoration(
-    color: mine ? baseMine : kBubbleOther,
+    color: color,
     borderRadius: BorderRadius.only(
       topLeft: const Radius.circular(20),
       topRight: const Radius.circular(20),
       bottomLeft: Radius.circular(mine ? 20 : 6),
       bottomRight: Radius.circular(mine ? 6 : 20),
     ),
-    border: Border.all(
-      color: mine
-          ? Color.lerp(baseMine, Colors.white, 0.18)!
-          : const Color(0xFF232738),
-      width: 0.9,
-    ),
+    border: Border.all(color: border, width: 0.9),
   );
+}
+
+Color _lighter(Color c, double amount) {
+  final hsl = HSLColor.fromColor(c);
+  return hsl
+      .withLightness((hsl.lightness + amount).clamp(0.0, 1.0))
+      .toColor();
 }
 
 class VHold extends StatefulWidget {
@@ -85,8 +103,6 @@ class VReceipt extends StatelessWidget {
   }
 }
 
-/// WhatsApp-style reaction pill: sits half-overlapping at bottom edge,
-/// compact, dark with border, emoji + count.
 class VWhatsAppReactionBadge extends StatelessWidget {
   const VWhatsAppReactionBadge({
     super.key,
@@ -102,48 +118,74 @@ class VWhatsAppReactionBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final entries = counts.entries.toList();
-    final total = counts.values.fold<int>(0, (a, b) => a + b);
+    if (entries.isEmpty) return const SizedBox.shrink();
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1D2029),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF2C303D), width: 0.8),
-        boxShadow: const [
-          BoxShadow(color: Color(0x55000000), blurRadius: 4, offset: Offset(0, 1)),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final e in entries.take(3))
-            GestureDetector(
-              onTap: () => onTap(e.key),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                child: Text(
-                  e.key,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: mine.contains(e.key) ? Colors.white : Colors.white70,
-                  ),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: const Color(0xFF171B26),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFF30364A), width: 0.9),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x66000000),
+              blurRadius: 6,
+              offset: Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < entries.length && i < 3; i++) ...[
+              if (i > 0) const SizedBox(width: 5),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onTap(entries[i].key),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      entries[i].key,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.0,
+                        color: mine.contains(entries[i].key)
+                            ? Colors.white
+                            : Colors.white70,
+                      ),
+                    ),
+                    if (entries[i].value > 1) ...[
+                      const SizedBox(width: 2),
+                      Text(
+                        '${entries[i].value}',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          height: 1.0,
+                          color: Color(0xFFC8CEDD),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-            ),
-          if (total > 1)
-            Padding(
-              padding: const EdgeInsets.only(left: 4),
-              child: Text(
-                '$total',
+            ],
+            if (entries.length > 3) ...[
+              const SizedBox(width: 4),
+              Text(
+                '+${entries.length - 3}',
                 style: const TextStyle(
-                  color: Colors.white70,
-                  fontSize: 10.5,
+                  fontSize: 9.5,
+                  color: Color(0xFF8A90A0),
                   fontWeight: FontWeight.w600,
                 ),
               ),
-            ),
-        ],
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -210,222 +252,6 @@ Widget vEmojiRow(
     ],
   );
 }
-
-/// Full emoji picker with categories, grid, search, and optional system keyboard button.
-Future<String?> vShowEmojiPicker(BuildContext context) async {
-  const categories = <String, List<String>>{
-    'Recent': ['❤️', '🔥', '😂', '👍', '🎮', '💀', '😭', '🥶', '👑', '💯'],
-    'Smileys': [
-      '😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣', '😊', '😇',
-      '🙂', '🙃', '😉', '😌', '😍', '🥰', '😘', '😗', '😙', '😚',
-      '😋', '😛', '😝', '😜', '🤪', '🤨', '🧐', '🤓', '😎', '🤩',
-      '🥳', '😏', '😒', '😞', '😔', '😟', '😕', '🙁', '😣', '😖',
-      '😫', '😩', '🥺', '😢', '😭', '😤', '😠', '😡', '🤬', '🤯',
-      '😳', '🥵', '🥶', '😱', '😨', '😰', '😥', '😓', '🤗', '🤔',
-      '🤭', '🤫', '🤥', '😶', '😐', '😑', '😬', '🙄', '😯', '😦',
-    ],
-    'Gestures': [
-      '👍', '👎', '👌', '✌️', '🤞', '🤟', '🤘', '🤙', '👈', '👉',
-      '👆', '👇', '☝️', '✋', '🤚', '🖐', '🖖', '👋', '🤝', '🙏',
-      '💪', '🦾', '🖕', '✍️', '💅', '🤳', '👏', '🙌', '👐', '🤲',
-    ],
-    'Gaming': [
-      '🎮', '🕹', '🎲', '🎯', '🎳', '🏆', '🥇', '🥈', '🥉', '🔥',
-      '💀', '👾', '🤖', '👑', '💎', '⚡', '💣', '🔫', '🏹', '🛡',
-      '⚔️', '🗡', '🚀', '🛸', '🎉', '🎊', '✨', '💯', '💥', '💢',
-    ],
-    'Hearts': [
-      '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔',
-      '❣️', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '💟', '💌',
-    ],
-  };
-
-  final searchCtrl = TextEditingController();
-  String query = '';
-  String activeCat = 'Recent';
-
-  final result = await showModalBottomSheet<String>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: const Color(0xFF14171F),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-    ),
-    builder: (sheet) => StatefulBuilder(
-      builder: (ctx, setLocal) {
-        final q = query.trim().toLowerCase();
-        final items = q.isNotEmpty
-            ? categories.values.expand((e) => e).where((e) => e.contains(q)).toList()
-            : categories[activeCat] ?? [];
-
-        return SafeArea(
-          child: Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(ctx).viewInsets.bottom,
-            ),
-            child: SizedBox(
-              height: MediaQuery.of(ctx).size.height * 0.62,
-              child: Column(
-                children: [
-                  const SizedBox(height: 10),
-                  Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF3A3F4B),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Container(
-                            height: 38,
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF1C1F28),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0xFF2A2F3A)),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.search, color: Color(0xFF8A8A8A), size: 18),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: TextField(
-                                    controller: searchCtrl,
-                                    onChanged: (v) => setLocal(() => query = v),
-                                    style: const TextStyle(color: Colors.white, fontSize: 14),
-                                    decoration: const InputDecoration(
-                                      hintText: 'Search emoji...',
-                                      hintStyle: TextStyle(color: Color(0xFF8A8A8A), fontSize: 13),
-                                      border: InputBorder.none,
-                                      isDense: true,
-                                    ),
-                                  ),
-                                ),
-                                if (query.isNotEmpty)
-                                  GestureDetector(
-                                    onTap: () {
-                                      searchCtrl.clear();
-                                      setLocal(() => query = '');
-                                    },
-                                    child: const Icon(Icons.close, color: Color(0xFF8A8A8A), size: 17),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        // Use system keyboard option
-                        GestureDetector(
-                          onTap: () async {
-                            final ctrl = TextEditingController();
-                            final sys = await showDialog<String>(
-                              context: ctx,
-                              builder: (d) => AlertDialog(
-                                backgroundColor: const Color(0xFF14171F),
-                                title: const Text('Type an emoji', style: TextStyle(color: Colors.white, fontSize: 16)),
-                                content: TextField(
-                                  controller: ctrl,
-                                  autofocus: true,
-                                  maxLength: 4,
-                                  style: const TextStyle(color: Colors.white, fontSize: 26),
-                                  textAlign: TextAlign.center,
-                                  decoration: const InputDecoration(
-                                    counterText: '',
-                                    hintText: '😀',
-                                    hintStyle: TextStyle(fontSize: 26),
-                                    border: InputBorder.none,
-                                  ),
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(d, ctrl.text.trim()),
-                                    child: const Text('Use', style: TextStyle(color: Color(0xFF8AB4F8))),
-                                  ),
-                                ],
-                              ),
-                            );
-                            ctrl.dispose();
-                            if (sys != null && sys.isNotEmpty && ctx.mounted) {
-                              Navigator.pop(sheet, sys);
-                            }
-                          },
-                          child: Container(
-                            width: 38,
-                            height: 38,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF1C1F28),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0xFF2A2F3A)),
-                            ),
-                            child: const Icon(Icons.keyboard_outlined, color: Colors.white70, size: 20),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (query.isEmpty)
-                    SizedBox(
-                      height: 34,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        children: [
-                          for (final cat in categories.keys)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
-                                label: Text(cat),
-                                selected: activeCat == cat,
-                                selectedColor: const Color(0xFF8AB4F8),
-                                backgroundColor: const Color(0xFF1A1D24),
-                                labelStyle: TextStyle(
-                                  color: activeCat == cat ? Colors.black : Colors.white70,
-                                  fontSize: 11.5,
-                                ),
-                                onSelected: (_) => setLocal(() => activeCat = cat),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  Expanded(
-                    child: GridView.builder(
-                      padding: const EdgeInsets.all(12),
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 7,
-                        mainAxisSpacing: 8,
-                        crossAxisSpacing: 8,
-                      ),
-                      itemCount: items.length,
-                      itemBuilder: (_, i) {
-                        final e = items[i];
-                        return GestureDetector(
-                          onTap: () => Navigator.pop(sheet, e),
-                          child: Center(
-                            child: Text(e, style: const TextStyle(fontSize: 26)),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    ),
-  );
-  searchCtrl.dispose();
-  return result;
-}
-
-Future<String?> vAskEmoji(BuildContext context) => vShowEmojiPicker(context);
 
 Future<void> vShowAttachMenu(
   BuildContext context,

@@ -9,7 +9,9 @@ import '../offline_cache.dart';
 import '../v_block.dart';
 import '../v_media_fast.dart';
 import '../widgets/v_bubble.dart';
+import '../widgets/v_emoji_picker.dart';
 import '../widgets/v_skeleton.dart';
+import '../widgets/v_sticker_picker.dart';
 import '../widgets/v_voice.dart';
 import 'community_info_screen.dart';
 import 'community_widgets.dart' hide VerifiedBadge;
@@ -21,8 +23,6 @@ import 'verified_badge.dart';
 import 'video_post_player.dart';
 
 const _grey = Color(0xFF8A8A8A);
-const _ownerGold = Color(0xFFE0A24A);
-const _adminBlue = Color(0xFF4F8FE8);
 const _emojis = ['❤️', '🔥', '😂', '👍', '🎮'];
 
 class CommunityScreen extends StatefulWidget {
@@ -37,6 +37,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
   final _sb = Supabase.instance.client;
   final _ctrl = TextEditingController();
   final _focus = FocusNode();
+  final _scroll = ScrollController();
+
   StreamSubscription<dynamic>? _msgSub;
   StreamSubscription<dynamic>? _reactSub;
   StreamSubscription<dynamic>? _roomSub;
@@ -44,6 +46,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   Map<String, dynamic>? _community;
   String _role = 'member';
+  bool _muted = false;
   int _members = 0;
   bool _ready = false;
   bool _announce = false;
@@ -62,6 +65,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
   final Set<String> _hidden = {};
   List<String> _favs = [];
   bool _flushing = false;
+
+  final Map<String, GlobalKey> _msgKeys = {};
+  String? _highlightedId;
 
   String get _cid => widget.communityId;
   String get _me => _sb.auth.currentUser?.id ?? '';
@@ -91,6 +97,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
     _reactSub?.cancel();
     _roomSub?.cancel();
     _roomPlayerSub?.cancel();
+    _scroll.dispose();
     _ctrl.dispose();
     _focus.dispose();
     super.dispose();
@@ -192,7 +199,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       final c = await _sb.from('communities').select().eq('id', _cid).single();
       final me = await _sb
           .from('community_members')
-          .select('role, status')
+          .select('role, status, muted')
           .eq('community_id', _cid)
           .eq('user_id', _me)
           .maybeSingle();
@@ -310,6 +317,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       setState(() {
         _community = Map<String, dynamic>.from(c as Map);
         _role = me['role'].toString();
+        _muted = me['muted'] == true;
         _ready = true;
         _offline = false;
       });
@@ -411,8 +419,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
         if (payloadRaw is! Map) continue;
         final payload = <String, dynamic>{};
         for (final e in payloadRaw.entries) {
-          if (!e.key.toString().startsWith('_'))
+          if (!e.key.toString().startsWith('_')) {
             payload[e.key.toString()] = e.value;
+          }
         }
         final lid = a['_local_id']?.toString() ?? '';
         try {
@@ -508,6 +517,32 @@ class _CommunityScreenState extends State<CommunityScreen> {
     unawaited(_flushOutbox());
   }
 
+  Future<void> _sendSticker() async {
+    if (!_isAdmin) return;
+    final res = await showStickerPicker(context);
+    if (res == null) return;
+    try {
+      final ext = res.name.split('.').last;
+      final path = 'community/$_cid/${DateTime.now().millisecondsSinceEpoch}.$ext';
+      await _sb.storage.from('chat-media').upload(
+            path,
+            File(res.localPath),
+            fileOptions: FileOptions(contentType: res.mime, upsert: true),
+          );
+      final url = _sb.storage.from('chat-media').getPublicUrl(path);
+      await _sb.from('community_messages').insert({
+        'community_id': _cid,
+        'sender_id': _me,
+        'body': '',
+        'attachment_url': url,
+        'attachment_type': 'sticker',
+        'is_announcement': false,
+      });
+    } catch (_) {
+      _toast('Could not send sticker.');
+    }
+  }
+
   Future<void> _toggleReact(String messageId, String emoji) async {
     final existing = _reactions
         .where((r) =>
@@ -577,6 +612,20 @@ class _CommunityScreenState extends State<CommunityScreen> {
       });
     } catch (_) {
       _toast('Could not pin.');
+    }
+  }
+
+  Future<void> _toggleMute() async {
+    final next = !_muted;
+    try {
+      await _sb.rpc('set_community_muted', params: {
+        'cid': _cid,
+        'p_muted': next,
+      });
+      if (mounted) setState(() => _muted = next);
+      _toast(next ? 'Community muted' : 'Community unmuted');
+    } catch (_) {
+      _toast('Could not update mute.');
     }
   }
 
@@ -767,29 +816,48 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
+  void _scrollToPinned(String id) {
+    final key = _msgKeys[id];
+    if (key?.currentContext != null) {
+      Scrollable.ensureVisible(
+        key!.currentContext!,
+        duration: const Duration(milliseconds: 300),
+        alignment: 0.2,
+      );
+      setState(() => _highlightedId = id);
+      Future.delayed(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _highlightedId = null);
+      });
+    }
+  }
+
   Widget _pinnedBar() {
     final p = _messages.firstWhere(
       (x) => x['is_pinned'] == true,
       orElse: () => <String, dynamic>{},
     );
     if (p.isEmpty) return const SizedBox.shrink();
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
-      decoration: const BoxDecoration(
-        color: Color(0xFF0E1417),
-        border: Border(bottom: BorderSide(color: Color(0xFF1C2127))),
-      ),
-      child: Row(children: [
-        const Icon(Icons.push_pin, color: kCommAccent, size: 15),
-        const SizedBox(width: 9),
-        Expanded(
-          child: Text(_snip(p),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+    final pid = p['id'].toString();
+    return GestureDetector(
+      onTap: () => _scrollToPinned(pid),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
+        decoration: const BoxDecoration(
+          color: Color(0xFF0E1417),
+          border: Border(bottom: BorderSide(color: Color(0xFF1C2127))),
         ),
-      ]),
+        child: Row(children: [
+          const Icon(Icons.push_pin, color: kCommAccent, size: 15),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(_snip(p),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+          ),
+        ]),
+      ),
     );
   }
 
@@ -797,13 +865,14 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final isOwner = _community?['owner_id']?.toString() == sid;
     if (!isOwner && !_admins.contains(sid)) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.only(left: 5),
       child: Text(
-        isOwner ? 'Owner' : 'Admin',
-        style: TextStyle(
-          color: isOwner ? _ownerGold : _adminBlue,
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
+        isOwner ? 'OWNER' : 'ADMIN',
+        style: const TextStyle(
+          color: _grey,
+          fontSize: 8,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.4,
         ),
       ),
     );
@@ -909,10 +978,12 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final mid = m['id'].toString();
 
     final rawBody = (m['body'] ?? '').toString().trim();
+    final type = (m['attachment_type'] ?? '').toString();
+    final isSticker = type == 'sticker';
     final hasImage = (m['attachment_url'] ?? '').toString().isNotEmpty &&
-        (m['attachment_type'] ?? '') == 'image';
+        type == 'image';
     final hasVideo = (m['attachment_url'] ?? '').toString().isNotEmpty &&
-        (m['attachment_type'] ?? '') == 'video';
+        type == 'video';
     final hasMedia = hasImage || hasVideo;
     final hasVoice = (m['audio_url'] ?? '').toString().isNotEmpty;
     final isVoiceBody = _isVoiceBody(rawBody);
@@ -934,6 +1005,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       if (r['user_id'].toString() == _me) myR.add(e);
     }
     final hasBadge = counts.isNotEmpty && !pending;
+    final highlight = _highlightedId == mid;
 
     Widget? avatarWidget;
     if (!mine) {
@@ -975,6 +1047,52 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 style: const TextStyle(color: _grey, fontSize: 9.5)),
           ],
         );
+
+    if (isSticker) {
+      final url = (m['attachment_url'] ?? '').toString();
+      final video = url.contains('.mp4');
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
+        child: Row(
+          mainAxisAlignment:
+              mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (!mine) ...[avatarWidget!, const SizedBox(width: 7)],
+            VHold(
+              onHold: () => _actions(m),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!mine)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4, left: 2),
+                          child: senderLine(),
+                        ),
+                      VStickerView(url: url, video: video, size: 132),
+                    ],
+                  ),
+                  if (hasBadge)
+                    Positioned(
+                      right: 6,
+                      bottom: -9,
+                      child: VWhatsAppReactionBadge(
+                        counts: counts,
+                        mine: myR,
+                        onTap: (e) => _toggleReact(mid, e),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     if (mediaOnly) {
       return Padding(
@@ -1086,7 +1204,16 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 children: [
                   Container(
                     padding: const EdgeInsets.fromLTRB(12, 8, 10, 7),
-                    decoration: vBubbleDecoration(mine),
+                    decoration: vBubbleDecoration(mine).copyWith(
+                      border: Border.all(
+                        color: highlight
+                            ? Colors.amber
+                            : (mine
+                                ? const Color(0xFF323862)
+                                : const Color(0xFF232738)),
+                        width: highlight ? 2 : 0.9,
+                      ),
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
@@ -1148,6 +1275,51 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
+  Future<void> _showAttachMenu() async {
+    final res = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(height: 8),
+          ListTile(
+            leading:
+                const Icon(Icons.photo_outlined, color: Colors.white, size: 21),
+            title: const Text('Photos',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
+            onTap: () => Navigator.pop(sheet, 'photos'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.videocam_outlined,
+                color: Colors.white, size: 21),
+            title: const Text('Video',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
+            onTap: () => Navigator.pop(sheet, 'video'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.attach_file_rounded,
+                color: Colors.white, size: 21),
+            title: const Text('Files',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
+            onTap: () => Navigator.pop(sheet, 'files'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.emoji_emotions_outlined,
+                color: Colors.white, size: 21),
+            title: const Text('Sticker',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
+            onTap: () => Navigator.pop(sheet, 'sticker'),
+          ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (res == 'sticker') _sendSticker();
+    if (res != null && res != 'sticker') {
+      _toast('$res is coming soon.');
+    }
+  }
+
   Widget _composer() {
     if (!_isAdmin) return const SizedBox.shrink();
     return SafeArea(
@@ -1171,10 +1343,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   GestureDetector(
-                    onTap: () => vShowAttachMenu(
-                      context,
-                      (what) => _toast('$what is coming soon.'),
-                    ),
+                    onTap: _showAttachMenu,
                     child: Container(
                       width: 42,
                       height: 42,
@@ -1228,6 +1397,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                 color: Colors.white70, size: 22),
                           ),
                           IconButton(
+                            onPressed: _pickReactionOrSticker,
+                            icon: const Icon(Icons.emoji_emotions_outlined,
+                                color: Colors.white70, size: 21),
+                          ),
+                          IconButton(
                             tooltip: 'Announcement',
                             onPressed: () =>
                                 setState(() => _announce = !_announce),
@@ -1262,6 +1436,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
+  Future<void> _pickReactionOrSticker() async {
+    await _sendSticker();
+  }
+
   Widget _floatingRoomSquare(List<Map<String, dynamic>> rooms) {
     final locked = rooms.every((r) => r['status'] == 'locked');
     return Container(
@@ -1288,7 +1466,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
               width: 7,
               height: 7,
               decoration: BoxDecoration(
-                color: locked ? const Color(0xFFE0A24A) : const Color(0xFF3DDC84),
+                color: locked
+                    ? const Color(0xFFE0A24A)
+                    : const Color(0xFF3DDC84),
                 shape: BoxShape.circle,
               ),
             ),
@@ -1375,6 +1555,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             icon: const Icon(Icons.more_vert, color: Colors.white),
             onSelected: (v) async {
               if (v == 'info') _openInfo();
+              if (v == 'mute') _toggleMute();
               if (v == 'tournament') _openTournament(tab: 0);
               if (v == 'spin_board') _openSpinBoard();
               if (v == 'leave') {
@@ -1388,6 +1569,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 value: 'info',
                 child: Text('Community info',
                     style: TextStyle(color: Colors.white)),
+              ),
+              PopupMenuItem(
+                value: 'mute',
+                child: Text(
+                  _muted ? 'Unmute notifications' : 'Mute notifications',
+                  style: const TextStyle(color: Colors.white),
+                ),
               ),
               const PopupMenuItem(
                 value: 'tournament',
@@ -1443,13 +1631,17 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                 style: TextStyle(color: _grey)),
                           )
                         : ListView.builder(
+                            controller: _scroll,
                             reverse: true,
                             padding: const EdgeInsets.only(top: 10, bottom: 56),
                             itemCount: roots.length,
-                            itemBuilder: (context, i) => KeyedSubtree(
-                              key: ValueKey(roots[i]['id'].toString()),
-                              child: _bubble(roots[i]),
-                            ),
+                            itemBuilder: (context, i) {
+                              final id = roots[i]['id'].toString();
+                              return KeyedSubtree(
+                                key: _msgKeys.putIfAbsent(id, () => GlobalKey()),
+                                child: _bubble(roots[i]),
+                              );
+                            },
                           );
                     if (visible.isEmpty) return chat;
                     final maxX =

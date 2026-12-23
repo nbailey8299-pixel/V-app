@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 
@@ -17,11 +18,24 @@ class VMediaCache {
   static final StreamController<String> _changes =
       StreamController<String>.broadcast();
   static bool _warmed = false;
+  static Directory? _baseCacheDir;
+  static Directory? _baseMediaDir;
 
   static Stream<String> get changes => _changes.stream;
 
-  static Directory _cacheDir() =>
-      Directory('${Directory.systemTemp.path}/v_media_cache');
+  static Directory _cacheDir() {
+    final base = _baseCacheDir ??
+        Directory('${Directory.systemTemp.path}/v_media_cache');
+    if (!base.existsSync()) base.createSync(recursive: true);
+    return base;
+  }
+
+  static Directory _mediaDir() {
+    final base =
+        _baseMediaDir ?? Directory('${Directory.systemTemp.path}/v_media');
+    if (!base.existsSync()) base.createSync(recursive: true);
+    return base;
+  }
 
   static String _hashUrl(String url) {
     var h1 = 0x811c9dc5;
@@ -38,6 +52,17 @@ class VMediaCache {
   static Future<void> warm() async {
     if (_warmed) return;
     _warmed = true;
+    try {
+      final support = await getApplicationSupportDirectory();
+      _baseCacheDir = Directory('${support.path}/v_media_cache');
+      _baseMediaDir = Directory('${support.path}/v_media');
+      if (!_baseCacheDir!.existsSync()) {
+        _baseCacheDir!.createSync(recursive: true);
+      }
+      if (!_baseMediaDir!.existsSync()) {
+        _baseMediaDir!.createSync(recursive: true);
+      }
+    } catch (_) {}
     try {
       final raw = await OfflineCache.load('media_local_paths');
       if (raw is Map) {
@@ -109,7 +134,6 @@ class VMediaCache {
       if (data.isEmpty) return;
 
       final dir = _cacheDir();
-      if (!dir.existsSync()) dir.createSync(recursive: true);
       final file = File('${dir.path}/${_hashUrl(url)}.vimg');
       await file.writeAsBytes(data, flush: false);
       _mem[url] = file.path;
@@ -131,8 +155,7 @@ class VMediaCache {
   }
 
   static Future<String> saveBytes(Uint8List bytes, {String ext = 'jpg'}) async {
-    final dir = Directory('${Directory.systemTemp.path}/v_media');
-    if (!dir.existsSync()) dir.createSync(recursive: true);
+    final dir = _mediaDir();
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final safeExt = ext.isEmpty ? 'bin' : ext;
     final file = File('${dir.path}/v_${stamp}_${bytes.length}.$safeExt');
@@ -140,14 +163,12 @@ class VMediaCache {
     return file.path;
   }
 
-  // Always copy large videos too, so image_picker temp cleanup doesn't break upload
   static Future<String> saveFile(File src, {String ext = 'bin'}) async {
     if (!src.existsSync()) return src.path;
     if (src.parent.path.contains('${Platform.pathSeparator}v_media')) {
       return src.path;
     }
-    final dir = Directory('${Directory.systemTemp.path}/v_media');
-    if (!dir.existsSync()) dir.createSync(recursive: true);
+    final dir = _mediaDir();
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final safeExt = ext.isEmpty ? 'bin' : ext;
     final dest = File('${dir.path}/v_${stamp}_${src.lengthSync()}.$safeExt');

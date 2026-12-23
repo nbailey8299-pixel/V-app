@@ -9,6 +9,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../offline_cache.dart';
 import '../v_media_fast.dart';
 import '../widgets/v_bubble.dart';
+import '../widgets/v_emoji_picker.dart';
+import '../widgets/v_sticker_picker.dart';
 import '../widgets/v_voice.dart';
 import 'chat_screen.dart' show ChatAvatar;
 import 'group_info_screen.dart';
@@ -20,7 +22,6 @@ import 'video_post_player.dart';
 const _grey = Color(0xFF8A8A8A);
 const _line = Color(0xFF1E1E1E);
 const _nameBlue = Color(0xFF7FA6F0);
-const _amber = Color(0xFFE0A24A);
 
 class GroupChatScreen extends StatefulWidget {
   const GroupChatScreen({
@@ -40,6 +41,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   final _sb = Supabase.instance.client;
   final _input = TextEditingController();
   final _focus = FocusNode();
+  final _scroll = ScrollController();
 
   StreamSubscription<List<Map<String, dynamic>>>? _msgSub;
   StreamSubscription<dynamic>? _reactSub;
@@ -63,6 +65,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   bool _offline = false;
   bool _flushing = false;
   Timer? _poll;
+  bool _muted = false;
+
+  final Map<String, GlobalKey> _msgKeys = {};
+  String? _highlightedId;
+  Set<String> _hidden = {};
+  List<String> _favs = [];
 
   String get _me => _sb.auth.currentUser?.id ?? '';
   String get _cid => widget.conversationId;
@@ -79,6 +87,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     _loadLocal();
     _hydrateCache();
     _loadPendingMedia();
+    _loadMute();
     _cacheSub = OfflineCache.changes.listen((_) {
       unawaited(_loadPendingMedia());
     });
@@ -97,6 +106,29 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     });
   }
 
+  Future<void> _loadMute() async {
+    try {
+      final r = await _sb
+          .from('chat_mutes')
+          .select('muted')
+          .eq('user_id', _me)
+          .eq('conversation_id', _cid)
+          .maybeSingle();
+      if (mounted) setState(() => _muted = r?['muted'] == true);
+    } catch (_) {}
+  }
+
+  Future<void> _toggleMute() async {
+    final next = !_muted;
+    try {
+      await _sb.rpc('mute_chat', params: {'p_cid': _cid, 'p_muted': next});
+      if (mounted) setState(() => _muted = next);
+      _toast(next ? 'Group muted' : 'Group unmuted');
+    } catch (_) {
+      _toast('Could not update mute.');
+    }
+  }
+
   @override
   void dispose() {
     _poll?.cancel();
@@ -105,6 +137,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     _reactSub?.cancel();
     _cacheSub?.cancel();
     _markRead();
+    _scroll.dispose();
     _input.dispose();
     _focus.dispose();
     super.dispose();
@@ -166,6 +199,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       final p = a['payload'];
       if (p is! Map) continue;
       if (p['conversation_id']?.toString() != _cid) continue;
+
       if (type == 'chat_media') {
         final localPath = a['local_media_path']?.toString() ??
             p['local_path']?.toString() ??
@@ -451,10 +485,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     return true;
   }
 
-  String get _blockedText => _state?['my_muted'] == true
-      ? 'An admin muted you. You can read, but not send.'
-      : 'Only admins and chosen members can send messages.';
-
   Future<void> _send() async {
     final text = _input.text.trim();
     if (text.isEmpty || _sending || !_canSend) return;
@@ -649,8 +679,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     }
   }
 
-  Set<String> _hidden = {};
-  List<String> _favs = [];
+  Future<void> _pickSticker() async {
+    final res = await showStickerPicker(context);
+    if (res == null) return;
+    await _sendMediaOptimistic(
+      localPath: res.localPath,
+      attachmentType: 'sticker',
+      body: '',
+      attachmentName: res.name,
+      mime: res.mime,
+    );
+  }
 
   Future<void> _loadLocal() async {
     final h = await vPrefList('hidden_messages');
@@ -671,7 +710,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   Future<void> _addFav(String id) async {
     final e = await vAskEmoji(context);
     if (e == null) return;
-    await _loadLocal();
+    _favs = [e, ..._favs.where((x) => x != e)].take(5).toList();
+    await vSaveList('fav_emojis', _favs.toSet());
     await _toggleReact(id, e);
   }
 
@@ -993,6 +1033,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final pending = m['_pending'] == true;
     final maxW = MediaQuery.of(context).size.width * 0.68;
     final local = VMediaCache.localPath(url);
+
     if (type == 'video') {
       return ClipRRect(
         borderRadius: BorderRadius.circular(18),
@@ -1010,6 +1051,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         ),
       );
     }
+
     return GestureDetector(
       onTap: () {
         if (url.isEmpty) return;
@@ -1071,12 +1113,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       if (r['user_id'].toString() == _me) myR.add(e);
     }
     final hasBadge = counts.isNotEmpty && !pending;
+    final type = (m['attachment_type'] ?? '').toString();
+    final isSticker = !deleted && type == 'sticker';
     final hasImage = !deleted &&
         (m['attachment_url'] ?? '').toString().isNotEmpty &&
-        (m['attachment_type'] ?? '') == 'image';
+        type == 'image';
     final hasVideo = !deleted &&
         (m['attachment_url'] ?? '').toString().isNotEmpty &&
-        (m['attachment_type'] ?? '') == 'video';
+        type == 'video';
     final hasMedia = hasImage || hasVideo;
     final hasVoice = !deleted && (m['audio_url'] ?? '').toString().isNotEmpty;
     final isVoiceBody = _isVoiceBody(rawBody);
@@ -1086,6 +1130,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             rawBody.trim() == '🎥 Video' ||
             rawBody.trim() == '🖼️ Image') &&
         quoted.isEmpty;
+
+    final highlight = _highlightedId == m['id'].toString();
 
     Widget timestampRow({bool light = false}) => Row(
           mainAxisSize: MainAxisSize.min,
@@ -1120,6 +1166,56 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             if (badge != null) ...[const SizedBox(width: 4), badge],
           ],
         );
+
+    if (isSticker) {
+      final url = (m['attachment_url'] ?? '').toString();
+      final video = url.contains('.mp4');
+      return Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 6),
+        child: Row(
+          mainAxisAlignment:
+              mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (!mine) ...[
+              ChatAvatar(url: p?['avatar_url']?.toString(), size: 28),
+              const SizedBox(width: 7),
+            ],
+            VHold(
+              onHold: () => _actions(m),
+              onSwipe: (_canSend && !pending) ? () => _startReply(m) : null,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!mine && firstOfRun)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4, left: 2),
+                          child: senderLine(),
+                        ),
+                      VStickerView(url: url, video: video, size: 132),
+                    ],
+                  ),
+                  if (hasBadge)
+                    Positioned(
+                      right: 6,
+                      bottom: -10,
+                      child: VWhatsAppReactionBadge(
+                        counts: counts,
+                        mine: myR,
+                        onTap: (e) => _toggleReact(m['id'].toString(), e),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     if (mediaOnly) {
       return Padding(
@@ -1257,7 +1353,16 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(
                                 color: const Color(0xFF2A2A2A)))
-                        : vBubbleDecoration(mine),
+                        : vBubbleDecoration(mine).copyWith(
+                            border: Border.all(
+                              color: highlight
+                                  ? Colors.amber
+                                  : (mine
+                                      ? const Color(0xFF323862)
+                                      : const Color(0xFF232738)),
+                              width: highlight ? 2 : 0.9,
+                            ),
+                          ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
@@ -1338,6 +1443,21 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     );
   }
 
+  void _scrollToPinned(String id) {
+    final key = _msgKeys[id];
+    if (key?.currentContext != null) {
+      Scrollable.ensureVisible(
+        key!.currentContext!,
+        duration: const Duration(milliseconds: 300),
+        alignment: 0.2,
+      );
+      setState(() => _highlightedId = id);
+      Future.delayed(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _highlightedId = null);
+      });
+    }
+  }
+
   Widget _pinnedBar(List<Map<String, dynamic>> msgs) {
     final p = msgs.firstWhere(
       (x) =>
@@ -1347,25 +1467,29 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       orElse: () => <String, dynamic>{},
     );
     if (p.isEmpty) return const SizedBox.shrink();
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
-      decoration: const BoxDecoration(
-        color: Color(0xFF0F1014),
-        border: Border(bottom: BorderSide(color: _line)),
-      ),
-      child: Row(children: [
-        const Icon(Icons.push_pin, color: _nameBlue, size: 15),
-        const SizedBox(width: 9),
-        Expanded(
-          child: Text(
-            (p['body'] ?? '').toString().replaceAll('\n', ' '),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white70, fontSize: 12.5),
-          ),
+    final pid = p['id'].toString();
+    return GestureDetector(
+      onTap: () => _scrollToPinned(pid),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
+        decoration: const BoxDecoration(
+          color: Color(0xFF0F1014),
+          border: Border(bottom: BorderSide(color: _line)),
         ),
-      ]),
+        child: Row(children: [
+          const Icon(Icons.push_pin, color: _nameBlue, size: 15),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              (p['body'] ?? '').toString().replaceAll('\n', ' '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+            ),
+          ),
+        ]),
+      ),
     );
   }
 
@@ -1412,13 +1536,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           ),
         Expanded(
           child: ListView.builder(
+            controller: _scroll,
             reverse: true,
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
             itemCount: msgs.length,
-            itemBuilder: (context, i) => KeyedSubtree(
-              key: ValueKey(msgs[i]['id'].toString()),
-              child: _bubble(msgs, i),
-            ),
+            itemBuilder: (context, i) {
+              final id = msgs[i]['id'].toString();
+              return KeyedSubtree(
+                key: _msgKeys.putIfAbsent(id, () => GlobalKey()),
+                child: _bubble(msgs, i),
+              );
+            },
           ),
         ),
       ],
@@ -1496,48 +1624,24 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               _pickFile();
             },
           ),
+          ListTile(
+            leading: const Icon(Icons.emoji_emotions_outlined,
+                color: Colors.white, size: 21),
+            title: const Text('Sticker',
+                style: TextStyle(color: Colors.white, fontSize: 15)),
+            onTap: () {
+              Navigator.pop(sheet);
+              _pickSticker();
+            },
+          ),
           const SizedBox(height: 8),
         ]),
       ),
     );
   }
 
-  Future<void> _showStickerSheet() async {
-    const stickers = [
-      '😂', '🔥', '❤️', '🎮', '💀', '😎', '👀', '💯', '🫡', '🥶', '😭', '👑',
-    ];
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF14171F),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (sheet) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-          child: Wrap(
-            spacing: 14,
-            runSpacing: 14,
-            children: [
-              for (final s in stickers)
-                GestureDetector(
-                  onTap: () {
-                    Navigator.pop(sheet);
-                    _input.text = '${_input.text}$s';
-                    _input.selection =
-                        TextSelection.collapsed(offset: _input.text.length);
-                    setState(() {});
-                  },
-                  child: Text(s, style: const TextStyle(fontSize: 28)),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _composer() {
+    if (!_canSend) return const SizedBox.shrink();
     return Container(
       decoration: const BoxDecoration(
         color: Color(0xFF0F1014),
@@ -1545,130 +1649,109 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       ),
       child: SafeArea(
         top: false,
-        child: _canSend
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _replyBar(),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-                    child: _recording
-                        ? VRecordBar(
-                            onCancel: () => setState(() => _recording = false),
-                            onSend: _sendVoice,
-                          )
-                        : Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              GestureDetector(
-                                onTap: _showPlusMenu,
-                                child: Container(
-                                  width: 42,
-                                  height: 42,
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF151823),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                        color: const Color(0xFF262B3D)),
-                                  ),
-                                  child: const Icon(Icons.add,
-                                      color: Colors.white, size: 24),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF12141D),
-                                    borderRadius: BorderRadius.circular(24),
-                                    border: Border.all(
-                                        color: const Color(0xFF222738)),
-                                  ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.end,
-                                    children: [
-                                      Expanded(
-                                        child: TextField(
-                                          controller: _input,
-                                          focusNode: _focus,
-                                          onChanged: (_) => setState(() {}),
-                                          minLines: 1,
-                                          maxLines: 4,
-                                          cursorColor: Colors.white,
-                                          style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 15.5),
-                                          decoration: const InputDecoration(
-                                            hintText: 'Message...',
-                                            hintStyle:
-                                                TextStyle(color: _grey),
-                                            contentPadding:
-                                                EdgeInsets.fromLTRB(
-                                                    16, 11, 8, 11),
-                                            border: InputBorder.none,
-                                          ),
-                                        ),
-                                      ),
-                                      IconButton(
-                                        onPressed: () {
-                                          FocusScope.of(context).unfocus();
-                                          setState(() => _recording = true);
-                                        },
-                                        icon: const Icon(
-                                            Icons.mic_none_rounded,
-                                            color: Colors.white70,
-                                            size: 22),
-                                      ),
-                                      IconButton(
-                                        onPressed: _showStickerSheet,
-                                        icon: const Icon(
-                                            Icons
-                                                .sentiment_satisfied_alt_rounded,
-                                            color: Colors.white70,
-                                            size: 21),
-                                      ),
-                                    ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _replyBar(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              child: _recording
+                  ? VRecordBar(
+                      onCancel: () => setState(() => _recording = false),
+                      onSend: _sendVoice,
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        GestureDetector(
+                          onTap: _showPlusMenu,
+                          child: Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF151823),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                  color: const Color(0xFF262B3D)),
+                            ),
+                            child: const Icon(Icons.add,
+                                color: Colors.white, size: 24),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF12141D),
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(
+                                  color: const Color(0xFF222738)),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _input,
+                                    focusNode: _focus,
+                                    onChanged: (_) => setState(() {}),
+                                    minLines: 1,
+                                    maxLines: 4,
+                                    cursorColor: Colors.white,
+                                    style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 15.5),
+                                    decoration: const InputDecoration(
+                                      hintText: 'Message...',
+                                      hintStyle: TextStyle(color: _grey),
+                                      contentPadding: EdgeInsets.fromLTRB(
+                                          16, 11, 8, 11),
+                                      border: InputBorder.none,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              GestureDetector(
-                                onTap: _send,
-                                child: Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: const BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: kAccentPurple,
-                                  ),
-                                  child: const Icon(
-                                      Icons.arrow_upward_rounded,
-                                      color: Colors.white,
+                                IconButton(
+                                  onPressed: () {
+                                    FocusScope.of(context).unfocus();
+                                    setState(() => _recording = true);
+                                  },
+                                  icon: const Icon(
+                                      Icons.mic_none_rounded,
+                                      color: Colors.white70,
+                                      size: 22),
+                                ),
+                                IconButton(
+                                  onPressed: _pickSticker,
+                                  icon: const Icon(
+                                      Icons.sentiment_satisfied_alt_rounded,
+                                      color: Colors.white70,
                                       size: 21),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                  ),
-                ],
-              )
-            : Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.lock_outline_rounded,
-                        size: 15, color: _grey),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(_blockedText,
-                          style: const TextStyle(color: _grey, fontSize: 13)),
+                        ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: _send,
+                          child: Container(
+                            width: 44,
+                            height: 44,
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: kAccentPurple,
+                            ),
+                            child: const Icon(
+                                Icons.arrow_upward_rounded,
+                                color: Colors.white,
+                                size: 21),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1735,13 +1818,45 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           PopupMenuButton<String>(
             color: const Color(0xFF14151A),
             icon: const Icon(Icons.more_vert, color: Colors.white),
-            onSelected: (v) {
+            onSelected: (v) async {
+              if (v == 'mute') _toggleMute();
+              if (v == 'info') _openInfo();
+              if (v == 'clear') {
+                try {
+                  await _sb.rpc('delete_chat_for_me', params: {'p_cid': _cid});
+                  setState(() {
+                    _msgs = [];
+                    _optimistic = [];
+                    _pendingMedia = [];
+                  });
+                  _toast('Chat cleared');
+                } catch (_) {
+                  _toast('Could not clear.');
+                }
+              }
               if (v == 'tournament') _openTournamentScreen(tab: 0);
               if (v == 'spin_board') _openSpinBoard();
               if (v == 'leave') _leaveGroup(delete: false);
               if (v == 'delete') _leaveGroup(delete: true);
             },
             itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'mute',
+                child: Text(
+                  _muted ? 'Unmute notifications' : 'Mute notifications',
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'info',
+                child: Text('Group info',
+                    style: TextStyle(color: Colors.white)),
+              ),
+              const PopupMenuItem(
+                value: 'clear',
+                child:
+                    Text('Clear chat', style: TextStyle(color: Colors.white)),
+              ),
               if (_isAdmin)
                 const PopupMenuItem(
                   value: 'tournament',
@@ -1761,7 +1876,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               if (_isAdmin)
                 const PopupMenuItem(
                   value: 'delete',
-                  child: Text('Leave & delete group',
+                  child: Text('Delete group',
                       style: TextStyle(color: Color(0xFFFF5A67))),
                 ),
             ],
