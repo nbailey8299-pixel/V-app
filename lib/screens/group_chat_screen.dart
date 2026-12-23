@@ -12,6 +12,7 @@ import '../widgets/v_bubble.dart';
 import '../widgets/v_voice.dart';
 import 'chat_screen.dart' show ChatAvatar;
 import 'group_info_screen.dart';
+import 'spin_board_screen.dart';
 import 'tournament_screen.dart';
 import 'verified_badge.dart';
 import 'video_post_player.dart';
@@ -88,7 +89,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     _loadSettings();
     _loadRooms();
     _markRead();
-
     _poll = Timer.periodic(const Duration(seconds: 6), (_) {
       _loadState();
       _loadRooms();
@@ -166,7 +166,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       final p = a['payload'];
       if (p is! Map) continue;
       if (p['conversation_id']?.toString() != _cid) continue;
-
       if (type == 'chat_media') {
         final localPath = a['local_media_path']?.toString() ??
             p['local_path']?.toString() ??
@@ -339,9 +338,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           .order('created_at', ascending: false);
       if (!mounted) return;
       setState(() {
-        _rooms = [
-          for (final r in rows) Map<String, dynamic>.from(r as Map),
-        ];
+        _rooms = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
       });
     } catch (_) {}
   }
@@ -380,10 +377,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       try {
         await _sb.rpc('process_due_removals');
       } catch (_) {}
-
       final r = await _sb.rpc('group_state', params: {'p_cid': _cid});
       final list = r as List;
-
       if (list.isEmpty) {
         if (mounted && !_left && !_offline) {
           _left = true;
@@ -392,7 +387,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         }
         return;
       }
-
       if (!mounted) return;
       final s = Map<String, dynamic>.from(list.first as Map);
       await OfflineCache.save(_k('state'), s);
@@ -416,7 +410,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         for (final m in list)
           if (m['user_id'] != null) m['user_id'].toString(),
       ];
-
       Map<String, Map<String, dynamic>> profMap = {};
       if (ids.isNotEmpty) {
         try {
@@ -431,7 +424,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           };
         } catch (_) {}
       }
-
       if (!mounted) return;
       final merged = <String, Map<String, dynamic>>{
         for (final m in list)
@@ -469,7 +461,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final reply = _replyTo;
     _input.clear();
     if (mounted) setState(() => _replyTo = null);
-
     final localId = 'local_${DateTime.now().microsecondsSinceEpoch}';
     final payload = <String, dynamic>{
       'conversation_id': _cid,
@@ -484,12 +475,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       '_pending': true,
       'created_at': DateTime.now().toUtc().toIso8601String(),
     };
-
     setState(() {
       _sending = true;
       _optimistic = [optimistic, ..._optimistic];
     });
-
     try {
       final res = await _sb.from('messages').insert(payload).select().single();
       if (mounted) {
@@ -523,7 +512,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   Future<void> _sendVoice(String path, int ms) async {
     if (mounted) setState(() => _recording = false);
     if (!_canSend) return;
-
     final reply = _replyTo;
     final payload = <String, dynamic>{
       'conversation_id': _cid,
@@ -533,7 +521,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       if (reply != null) 'reply_to': reply['id'],
     };
     if (mounted) setState(() => _replyTo = null);
-
     await OfflineCache.queueAction(
       type: 'group_voice',
       payload: payload,
@@ -701,7 +688,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             r['user_id'].toString() == _me)
         .toList();
     final same = existing.any((r) => r['emoji'] == emoji);
-
     setState(() {
       _reactions.removeWhere((r) =>
           r['message_id'].toString() == mid &&
@@ -715,7 +701,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         });
       }
     });
-
     try {
       await _sb
           .from('message_reactions')
@@ -805,7 +790,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       ),
     );
     if (ok != true) return;
-
     try {
       await _sb.rpc('leave_group_or_delete', params: {
         'p_cid': _cid,
@@ -828,6 +812,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       ),
     );
     _loadRooms();
+  }
+
+  Future<void> _openSpinBoard() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SpinBoardScreen(
+          ownerType: 'group',
+          ownerId: _cid,
+        ),
+      ),
+    );
   }
 
   Widget _floatingRoomBubble() {
@@ -960,9 +955,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   String _hm(dynamic iso) {
     final t = DateTime.tryParse('$iso')?.toLocal();
     if (t == null) return '';
-    final h = t.hour.toString().padLeft(2, '0');
-    final m = t.minute.toString().padLeft(2, '0');
-    return '$h:$m';
+    return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
   }
 
   bool _isVoiceBody(String raw) =>
@@ -1000,7 +993,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final pending = m['_pending'] == true;
     final maxW = MediaQuery.of(context).size.width * 0.68;
     final local = VMediaCache.localPath(url);
-
     if (type == 'video') {
       return ClipRRect(
         borderRadius: BorderRadius.circular(18),
@@ -1018,7 +1010,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         ),
       );
     }
-
     return GestureDetector(
       onTap: () {
         if (url.isEmpty) return;
@@ -1061,15 +1052,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final mine = sender == _me;
     final deleted = m['deleted_at'] != null;
     final pending = m['_pending'] == true;
-
     final older = i + 1 < msgs.length ? msgs[i + 1] : null;
     final firstOfRun = older == null || older['sender_id'].toString() != sender;
-
     final p = _people[sender];
     final name = (p?['display_name'] ?? p?['username'] ?? 'Member').toString();
     final badge = verifiedBadgeFor(p, size: 12);
     final maxW = MediaQuery.of(context).size.width * 0.72;
-
     final rawBody = (m['body'] ?? '').toString();
     final quoted = msgs.where((x) => x['id'] == m['reply_to']);
     final reacts = _reactions
@@ -1083,7 +1071,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       if (r['user_id'].toString() == _me) myR.add(e);
     }
     final hasBadge = counts.isNotEmpty && !pending;
-
     final hasImage = !deleted &&
         (m['attachment_url'] ?? '').toString().isNotEmpty &&
         (m['attachment_type'] ?? '') == 'image';
@@ -1093,7 +1080,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final hasMedia = hasImage || hasVideo;
     final hasVoice = !deleted && (m['audio_url'] ?? '').toString().isNotEmpty;
     final isVoiceBody = _isVoiceBody(rawBody);
-
     final mediaOnly = hasMedia &&
         (rawBody.trim().isEmpty ||
             rawBody.trim() == '📷 Photo' ||
@@ -1131,10 +1117,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 ),
               ),
             ),
-            if (badge != null) ...[
-              const SizedBox(width: 4),
-              badge,
-            ],
+            if (badge != null) ...[const SizedBox(width: 4), badge],
           ],
         );
 
@@ -1364,7 +1347,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       orElse: () => <String, dynamic>{},
     );
     if (p.isEmpty) return const SizedBox.shrink();
-
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
@@ -1396,7 +1378,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
       );
     }
-
     final combined = <Map<String, dynamic>>[
       ..._optimistic,
       ..._pendingMedia,
@@ -1408,14 +1389,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       ..sort(
         (a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'),
       );
-
     if (msgs.isEmpty) {
       return const Center(
         child: Text('No messages yet. Say hi.',
             style: TextStyle(color: _grey)),
       );
     }
-
     return Column(
       children: [
         _pinnedBar(msgs),
@@ -1758,6 +1737,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             icon: const Icon(Icons.more_vert, color: Colors.white),
             onSelected: (v) {
               if (v == 'tournament') _openTournamentScreen(tab: 0);
+              if (v == 'spin_board') _openSpinBoard();
               if (v == 'leave') _leaveGroup(delete: false);
               if (v == 'delete') _leaveGroup(delete: true);
             },
@@ -1769,8 +1749,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                       style: TextStyle(color: Colors.white)),
                 ),
               const PopupMenuItem(
+                value: 'spin_board',
+                child:
+                    Text('Spin Board', style: TextStyle(color: Colors.white)),
+              ),
+              const PopupMenuItem(
                 value: 'leave',
-                child: Text('Leave group', style: TextStyle(color: Colors.white)),
+                child:
+                    Text('Leave group', style: TextStyle(color: Colors.white)),
               ),
               if (_isAdmin)
                 const PopupMenuItem(
