@@ -170,7 +170,8 @@ class _StickerSheetState extends State<_StickerSheet> {
             const SizedBox(height: 10),
             ListTile(
               leading: const Icon(Icons.crop_square_rounded, color: Colors.white),
-              title: const Text('Rounded square', style: TextStyle(color: Colors.white)),
+              title: const Text('Rounded square',
+                  style: TextStyle(color: Colors.white)),
               onTap: () => Navigator.pop(sheet, _StickerShape.rounded),
             ),
             ListTile(
@@ -180,7 +181,8 @@ class _StickerSheetState extends State<_StickerSheet> {
             ),
             ListTile(
               leading: const Icon(Icons.auto_awesome_outlined, color: Colors.white),
-              title: const Text('Cutout shape', style: TextStyle(color: Colors.white)),
+              title: const Text('Cutout shape',
+                  style: TextStyle(color: Colors.white)),
               subtitle: const Text(
                 'Transparent wavy cutout',
                 style: TextStyle(color: Color(0xFF8A8A8A), fontSize: 12),
@@ -194,8 +196,12 @@ class _StickerSheetState extends State<_StickerSheet> {
     );
   }
 
-  Future<Uint8List?> _renderSticker(Uint8List bytes, _StickerShape shape) async {
-    final img = await ui.decodeImageFromList(bytes);
+  Future<Uint8List?> _renderSticker(
+      Uint8List bytes, _StickerShape shape) async {
+    final codec = await ui.instantiateImageCodec(bytes);
+    final frame = await codec.getNextFrame();
+    final img = frame.image;
+
     const size = 512.0;
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
@@ -206,7 +212,6 @@ class _StickerSheetState extends State<_StickerSheet> {
       img.width.toDouble(),
       img.height.toDouble(),
     );
-    final dst = ui.Rect.fromLTWH(0, 0, size, size);
     final scale = size / (img.width > img.height ? img.width : img.height);
     final w = img.width * scale;
     final h = img.height * scale;
@@ -214,7 +219,8 @@ class _StickerSheetState extends State<_StickerSheet> {
 
     final clip = ui.Path();
     if (shape == _StickerShape.circle) {
-      clip.addOval(ui.Rect.fromCircle(center: const ui.Offset(size / 2, size / 2), radius: size / 2));
+      clip.addOval(ui.Rect.fromCircle(
+          center: const ui.Offset(size / 2, size / 2), radius: size / 2));
     } else if (shape == _StickerShape.rounded) {
       clip.addRRect(
         ui.RRect.fromRectAndRadius(
@@ -244,6 +250,7 @@ class _StickerSheetState extends State<_StickerSheet> {
     final data = await out.toByteData(format: ui.ImageByteFormat.png);
     out.dispose();
     img.dispose();
+    codec.dispose();
     return data?.buffer.asUint8List();
   }
 
@@ -367,7 +374,8 @@ class _StickerSheetState extends State<_StickerSheet> {
                     )
                   : GridView.builder(
                       padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: 3,
                         mainAxisSpacing: 10,
                         crossAxisSpacing: 10,
