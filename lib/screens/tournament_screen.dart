@@ -37,6 +37,7 @@ class _TournamentScreenState extends State<TournamentScreen> {
   final _scroll = ScrollController();
   final _transformCtrl = TransformationController();
   final _roomMsgCtrl = TextEditingController();
+  final Map<String, GlobalKey> _roundColKeys = {};
 
   late int _tab;
   bool _loading = true;
@@ -59,6 +60,8 @@ class _TournamentScreenState extends State<TournamentScreen> {
   List<Map<String, dynamic>> _roomMsgs = [];
   StreamSubscription<dynamic>? _roomMsgSub;
 
+  List<Map<String, dynamic>> _memberCandidates = [];
+
   String get _me => _sb.auth.currentUser?.id ?? '';
   String get _ownerCol =>
       widget.ownerType == 'community' ? 'community_id' : 'group_id';
@@ -69,6 +72,49 @@ class _TournamentScreenState extends State<TournamentScreen> {
     'SF': 'Semi-finals',
     'F': 'Final',
   };
+
+  int get _teamSizeCount {
+    final ts = (_tournament?['team_size'] ?? 'squad').toString();
+    switch (ts) {
+      case 'solo':
+        return 1;
+      case 'duo':
+        return 2;
+      case 'trio':
+        return 3;
+      case 'squad':
+      default:
+        return 4;
+    }
+  }
+
+  String get _scoringType =>
+      (_tournament?['scoring_type'] ?? 'score').toString();
+
+  String get _metricUnit {
+    switch (_scoringType) {
+      case 'kills':
+        return 'kills';
+      case 'goals':
+        return 'goals';
+      default:
+        return 'pts';
+    }
+  }
+
+  String get _metricTitle {
+    switch (_scoringType) {
+      case 'kills':
+        return 'Kills';
+      case 'goals':
+        return 'Goals';
+      default:
+        return 'Score';
+    }
+  }
+
+  String get _dqLabel =>
+      _scoringType == 'kills' ? 'ELIMINATED' : 'DISQUALIFIED';
 
   List<Map<String, dynamic>> get _visibleRooms {
     if (_isAdmin) return _rooms;
@@ -139,6 +185,7 @@ class _TournamentScreenState extends State<TournamentScreen> {
         }
       }
 
+      await _loadMembersCache();
       await _loadLatestBracket();
       await _loadRooms();
       _subscribeRealtime();
@@ -146,6 +193,36 @@ class _TournamentScreenState extends State<TournamentScreen> {
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _loadMembersCache() async {
+    try {
+      final list = <Map<String, dynamic>>[];
+      if (widget.ownerType == 'community') {
+        final rows = await _sb
+            .from('community_members')
+            .select(
+                'user_id, profiles!user_id(username, display_name, avatar_url)')
+            .eq('community_id', widget.ownerId)
+            .eq('status', 'active');
+        for (final r in rows) {
+          final p = r['profiles'] as Map?;
+          list.add({
+            'user_id': r['user_id'].toString(),
+            'username': p?['username'],
+            'display_name': p?['display_name'],
+            'avatar_url': p?['avatar_url'],
+          });
+        }
+      } else {
+        final gm =
+            await _sb.rpc('group_members', params: {'p_cid': widget.ownerId});
+        for (final r in (gm as List)) {
+          list.add(Map<String, dynamic>.from(r as Map));
+        }
+      }
+      if (mounted) setState(() => _memberCandidates = list);
+    } catch (_) {}
   }
 
   Future<void> _loadLatestBracket() async {
@@ -305,6 +382,216 @@ class _TournamentScreenState extends State<TournamentScreen> {
     return (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
   }
 
+  // =========================================================================
+  // PLAYER LIST PARSING / SERIALIZING
+  // =========================================================================
+
+  List<Map<String, dynamic>> _parseSide(
+    dynamic raw,
+    String fallbackText, {
+    required bool isDq,
+  }) {
+    final out = <Map<String, dynamic>>[];
+    if (raw is List) {
+      for (final e in raw) {
+        if (e is Map) {
+          final m = Map<String, dynamic>.from(e);
+          out.add({
+            'user_id': m['user_id']?.toString(),
+            'name': (m['name'] ?? m['display_name'] ?? m['username'] ?? 'Player')
+                .toString(),
+            'avatar_url': m['avatar_url']?.toString(),
+            'score': (m['score'] as num?)?.toInt() ?? 0,
+            'is_sub': m['is_sub'] == true,
+            'dq': m['dq'] == true || isDq,
+          });
+        } else if (e.toString().trim().isNotEmpty) {
+          out.add({
+            'user_id': null,
+            'name': e.toString().trim(),
+            'avatar_url': null,
+            'score': 0,
+            'is_sub': false,
+            'dq': isDq,
+          });
+        }
+      }
+    }
+    if (out.isEmpty) {
+      final t = fallbackText.trim();
+      if (t.isNotEmpty &&
+          t != 'TBD' &&
+          !t.startsWith('Winner ') &&
+          !RegExp(r'^\d(st|nd|rd|th) Group', caseSensitive: false)
+              .hasMatch(t)) {
+        final parts = t
+            .split(RegExp(r'\s*[,/]\s*|\s*→\s*'))
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty);
+        for (final p in parts) {
+          out.add({
+            'user_id': null,
+            'name': p,
+            'avatar_url': null,
+            'score': 0,
+            'is_sub': false,
+            'dq': isDq,
+          });
+        }
+      }
+    }
+    return out;
+  }
+
+  String _sideSummary(List<Map<String, dynamic>> side, String fallback) {
+    if (side.isEmpty) return fallback.trim().isEmpty ? 'TBD' : fallback.trim();
+    return side.map((e) => (e['name'] ?? 'Player').toString()).join(', ');
+  }
+
+  int _sideTotal(List<Map<String, dynamic>> side) {
+    var sum = 0;
+    for (final p in side) {
+      sum += (p['score'] as num?)?.toInt() ?? 0;
+    }
+    return sum;
+  }
+
+  // =========================================================================
+  // MEMBER PICKER
+  // =========================================================================
+
+  Future<Map<String, dynamic>?> _pickMember({String title = 'Choose Player'}) async {
+    if (_memberCandidates.isEmpty) {
+      await _loadMembersCache();
+    }
+    if (!mounted) return null;
+    if (_memberCandidates.isEmpty) {
+      _toast('No members found.');
+      return null;
+    }
+    final searchCtrl = TextEditingController();
+    String query = '';
+
+    final res = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      backgroundColor: const Color(0xFF14171B),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final filtered = query.trim().isEmpty
+              ? _memberCandidates
+              : _memberCandidates.where((p) {
+                  final s =
+                      '${p['display_name'] ?? ''} ${p['username'] ?? ''}'
+                          .toLowerCase();
+                  return s.contains(query.trim().toLowerCase());
+                }).toList();
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: SizedBox(
+                height: MediaQuery.of(ctx).size.height * 0.62,
+                child: Column(
+                  children: [
+                    const SizedBox(height: 12),
+                    Text(title,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700)),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1A1A1F),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFF26262B)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.search, color: _muted, size: 18),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: searchCtrl,
+                                onChanged: (v) => setLocal(() => query = v),
+                                style: const TextStyle(
+                                    color: Colors.white, fontSize: 14),
+                                decoration: const InputDecoration(
+                                  hintText: 'Search members...',
+                                  hintStyle:
+                                      TextStyle(color: _muted, fontSize: 13),
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? const Center(
+                              child: Text('No member matches.',
+                                  style:
+                                      TextStyle(color: _muted, fontSize: 13)))
+                          : ListView.builder(
+                              itemCount: filtered.length,
+                              itemBuilder: (_, i) {
+                                final p = filtered[i];
+                                final name = (p['display_name'] ??
+                                        p['username'] ??
+                                        'Member')
+                                    .toString();
+                                return ListTile(
+                                  dense: true,
+                                  leading: VAvatar(
+                                      url: p['avatar_url']?.toString(),
+                                      size: 36),
+                                  title: Text(name,
+                                      style: const TextStyle(
+                                          color: Colors.white, fontSize: 14)),
+                                  subtitle: Text('@${p['username'] ?? ''}',
+                                      style: const TextStyle(
+                                          color: _muted, fontSize: 11.5)),
+                                  onTap: () => Navigator.pop(sheet, {
+                                    'user_id': p['user_id']?.toString() ??
+                                        p['id']?.toString(),
+                                    'name': name,
+                                    'avatar_url':
+                                        p['avatar_url']?.toString(),
+                                    'score': 0,
+                                    'is_sub': false,
+                                    'dq': false,
+                                  }),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    searchCtrl.dispose();
+    return res;
+  }
+
+  // =========================================================================
+  // MATCH EDITOR (MULTI-PLAYER SLOTS + SCORES + DQ + SUBSTITUTE)
+  // =========================================================================
+
   Future<void> _openMatchEditor(Map<String, dynamic> m) async {
     if (!_isAdmin) {
       _toast('Only admins can edit the bracket.');
@@ -312,238 +599,508 @@ class _TournamentScreenState extends State<TournamentScreen> {
     }
     final id = m['id'].toString();
     final code = (m['match_code'] ?? '').toString();
-    final slotACtrl = TextEditingController(text: (m['slot_a'] ?? '').toString());
-    final slotBCtrl = TextEditingController(text: (m['slot_b'] ?? '').toString());
+    final fallbackA = (m['slot_a'] ?? '').toString();
+    final fallbackB = (m['slot_b'] ?? '').toString();
+    var dqA = m['side_a_dq'] == true;
+    var dqB = m['side_b_dq'] == true;
+    final sideA = _parseSide(m['side_a'], fallbackA, isDq: dqA);
+    final sideB = _parseSide(m['side_b'], fallbackB, isDq: dqB);
+    final teamSize = _teamSizeCount;
 
-    await showModalBottomSheet<void>(
+    final result = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFF14171B),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          left: 20,
-          right: 20,
-          top: 18,
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(code,
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700)),
-                const Spacer(),
-                Text((m['status'] ?? 'upcoming').toString(),
-                    style: const TextStyle(color: _muted, fontSize: 12)),
-              ],
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: slotACtrl,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: 'Player / Team A',
-                labelStyle: const TextStyle(color: _muted),
-                filled: true,
-                fillColor: const Color(0xFF1C1F24),
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          Widget sidePanel({
+            required String label,
+            required List<Map<String, dynamic>> side,
+            required bool dq,
+            required VoidCallback toggleDq,
+            required VoidCallback onChanged,
+          }) {
+            return Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFF101116),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: dq ? _red.withAlpha(120) : const Color(0xFF22252E),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(label,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700)),
+                      const Spacer(),
+                      GestureDetector(
+                        onTap: toggleDq,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: dq
+                                ? _red.withAlpha(40)
+                                : const Color(0xFF1A1D24),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                                color: dq ? _red : const Color(0xFF2A2F3A)),
+                          ),
+                          child: Text(
+                            dq ? _dqLabel : 'Mark $_dqLabel',
+                            style: TextStyle(
+                              color: dq ? _red : _muted,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (side.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Text('No players added yet.',
+                          style: TextStyle(color: _muted, fontSize: 12)),
+                    ),
+                  for (var i = 0; i < side.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          VAvatar(
+                              url: side[i]['avatar_url']?.toString(), size: 28),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        (side[i]['name'] ?? 'Player').toString(),
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          decoration: dq || side[i]['dq'] == true
+                                              ? TextDecoration.lineThrough
+                                              : null,
+                                        ),
+                                      ),
+                                    ),
+                                    if (side[i]['is_sub'] == true) ...[
+                                      const SizedBox(width: 5),
+                                      const Text('SUB',
+                                          style: TextStyle(
+                                              color: _gold,
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w700)),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          // Score stepper
+                          _stepBtn(Icons.remove, () {
+                            final cur = (side[i]['score'] as num?)?.toInt() ?? 0;
+                            if (cur > 0) {
+                              side[i]['score'] = cur - 1;
+                              onChanged();
+                            }
+                          }),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: Text(
+                              '${side[i]['score'] ?? 0} $_metricUnit',
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          _stepBtn(Icons.add, () {
+                            final cur = (side[i]['score'] as num?)?.toInt() ?? 0;
+                            side[i]['score'] = cur + 1;
+                            onChanged();
+                          }),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.swap_horiz_rounded,
+                                color: _accent, size: 19),
+                            tooltip: 'Substitute',
+                            onPressed: () async {
+                              final picked = await _pickMember(
+                                  title: 'Substitute ${side[i]['name']}');
+                              if (picked != null) {
+                                picked['is_sub'] = true;
+                                side[i] = picked;
+                                onChanged();
+                              }
+                            },
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.close,
+                                color: _red, size: 18),
+                            tooltip: 'Remove',
+                            onPressed: () {
+                              side.removeAt(i);
+                              onChanged();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (side.length < teamSize)
+                    TextButton.icon(
+                      onPressed: () async {
+                        final picked =
+                            await _pickMember(title: 'Add to $label');
+                        if (picked != null) {
+                          side.add(picked);
+                          onChanged();
+                        }
+                      },
+                      icon: const Icon(Icons.person_add_alt_1,
+                          color: _accent, size: 17),
+                      label: Text('Add player (${side.length}/$teamSize)',
+                          style: const TextStyle(
+                              color: _accent, fontSize: 12.5)),
+                    ),
+                ],
+              ),
+            );
+          }
+
+          final totalA = _sideTotal(sideA);
+          final totalB = _sideTotal(sideB);
+
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: 16,
+                right: 16,
+                top: 14,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 14,
+              ),
+              child: SizedBox(
+                height: MediaQuery.of(ctx).size.height * 0.84,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(code,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700)),
+                        const SizedBox(width: 8),
+                        Text('$_metricTitle • $teamSize v $teamSize',
+                            style:
+                                const TextStyle(color: _muted, fontSize: 11.5)),
+                        const Spacer(),
+                        Text((m['status'] ?? 'upcoming').toString(),
+                            style: const TextStyle(color: _muted, fontSize: 12)),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          children: [
+                            sidePanel(
+                              label: 'Side A ($totalA $_metricUnit)',
+                              side: sideA,
+                              dq: dqA,
+                              toggleDq: () =>
+                                  setLocal(() => dqA = !dqA),
+                              onChanged: () => setLocal(() {}),
+                            ),
+                            Center(
+                              child: Text('→',
+                                  style: TextStyle(
+                                      color: _muted.withAlpha(180),
+                                      fontSize: 18)),
+                            ),
+                            const SizedBox(height: 10),
+                            sidePanel(
+                              label: 'Side B ($totalB $_metricUnit)',
+                              side: sideB,
+                              dq: dqB,
+                              toggleDq: () =>
+                                  setLocal(() => dqB = !dqB),
+                              onChanged: () => setLocal(() {}),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton(
+                            style: FilledButton.styleFrom(
+                                backgroundColor: _green,
+                                foregroundColor: Colors.black),
+                            onPressed: sideA.isEmpty
+                                ? null
+                                : () => Navigator.pop(ctx, {
+                                      'action': 'qualify_a',
+                                      'sideA': sideA,
+                                      'sideB': sideB,
+                                      'dqA': dqA,
+                                      'dqB': dqB,
+                                    }),
+                            child: const Text('Qualify A',
+                                style: TextStyle(fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton(
+                            style: FilledButton.styleFrom(
+                                backgroundColor: _green,
+                                foregroundColor: Colors.black),
+                            onPressed: sideB.isEmpty
+                                ? null
+                                : () => Navigator.pop(ctx, {
+                                      'action': 'qualify_b',
+                                      'sideA': sideA,
+                                      'sideB': sideB,
+                                      'dqA': dqA,
+                                      'dqB': dqB,
+                                    }),
+                            child: const Text('Qualify B',
+                                style: TextStyle(fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white70,
+                                side: const BorderSide(
+                                    color: Color(0xFF2A2F3A))),
+                            onPressed: () => Navigator.pop(ctx, {
+                              'action': 'save',
+                              'sideA': sideA,
+                              'sideB': sideB,
+                              'dqA': dqA,
+                              'dqB': dqB,
+                            }),
+                            child: const Text('Save players'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                                foregroundColor: _red,
+                                side: const BorderSide(color: _red)),
+                            onPressed: () => Navigator.pop(ctx, {
+                              'action': 'reset',
+                              'sideA': sideA,
+                              'sideB': sideB,
+                              'dqA': dqA,
+                              'dqB': dqB,
+                            }),
+                            child: const Text('Reset'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: slotBCtrl,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: 'Player / Team B',
-                labelStyle: const TextStyle(color: _muted),
-                filled: true,
-                fillColor: const Color(0xFF1C1F24),
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                        backgroundColor: _green, foregroundColor: Colors.black),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      final name = slotACtrl.text.trim();
-                      await _resolveMatch(m,
-                          newA: name.isEmpty ? 'TBD' : name,
-                          newB: slotBCtrl.text.trim(),
-                          winnerSlot: 'a');
-                    },
-                    child: const Text('Qualify A',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                        backgroundColor: _green, foregroundColor: Colors.black),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      final name = slotBCtrl.text.trim();
-                      await _resolveMatch(m,
-                          newA: slotACtrl.text.trim(),
-                          newB: name.isEmpty ? 'TBD' : name,
-                          winnerSlot: 'b');
-                    },
-                    child: const Text('Qualify B',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: _gold,
-                        side: const BorderSide(color: _gold)),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _resolveMatch(m,
-                          newA: 'Disqualified',
-                          newB: slotBCtrl.text.trim(),
-                          winnerSlot: 'b');
-                    },
-                    child: const Text('DQ Slot A'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: _gold,
-                        side: const BorderSide(color: _gold)),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _resolveMatch(m,
-                          newA: slotACtrl.text.trim(),
-                          newB: 'Disqualified',
-                          winnerSlot: 'a');
-                    },
-                    child: const Text('DQ Slot B'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white70,
-                        side: const BorderSide(color: Color(0xFF2A2F3A))),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _saveSlotsOnly(
-                          m, slotACtrl.text.trim(), slotBCtrl.text.trim());
-                    },
-                    child: const Text('Save players only'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: _red,
-                        side: const BorderSide(color: _red)),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _sb.from('tournament_matches').update({
-                        'status': 'upcoming',
-                        'winner_user': null,
-                      }).eq('id', id);
-                      _toast('Match reset');
-                    },
-                    child: const Text('Reset'),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
 
-    slotACtrl.dispose();
-    slotBCtrl.dispose();
+    if (result == null) return;
+    final action = result['action']?.toString() ?? 'save';
+    final outA = List<Map<String, dynamic>>.from(result['sideA'] as List);
+    final outB = List<Map<String, dynamic>>.from(result['sideB'] as List);
+    final outDqA = result['dqA'] == true;
+    final outDqB = result['dqB'] == true;
+
+    await _saveMatchState(
+      m,
+      sideA: outA,
+      sideB: outB,
+      dqA: outDqA,
+      dqB: outDqB,
+      action: action,
+    );
   }
 
-  Future<void> _saveSlotsOnly(
-      Map<String, dynamic> m, String a, String b) async {
-    try {
-      await _sb.from('tournament_matches').update({
-        'slot_a': a.isEmpty ? 'TBD' : a,
-        'slot_b': b.isEmpty ? 'TBD' : b,
-      }).eq('id', m['id']);
-      _toast('Players updated');
-    } catch (_) {
-      _toast('Could not save.');
-    }
+  Widget _stepBtn(IconData icon, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 24,
+        height: 24,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1B1F27),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: const Color(0xFF2A2F3A)),
+        ),
+        child: Icon(icon, size: 14, color: Colors.white),
+      ),
+    );
   }
 
-  Future<void> _resolveMatch(
+  Future<void> _saveMatchState(
     Map<String, dynamic> m, {
-    required String newA,
-    required String newB,
-    required String winnerSlot,
+    required List<Map<String, dynamic>> sideA,
+    required List<Map<String, dynamic>> sideB,
+    required bool dqA,
+    required bool dqB,
+    required String action,
   }) async {
+    final id = m['id'].toString();
     final code = (m['match_code'] ?? '').toString();
-    final winnerName = winnerSlot == 'a' ? newA : newB;
-    try {
-      await _sb.from('tournament_matches').update({
-        'slot_a': newA.isEmpty ? 'TBD' : newA,
-        'slot_b': newB.isEmpty ? 'TBD' : newB,
-        'status': 'completed',
-        'winner_user': winnerSlot == 'a' ? m['slot_a_user'] : m['slot_b_user'],
-      }).eq('id', m['id']);
+    final fallbackA = (m['slot_a'] ?? '').toString();
+    final fallbackB = (m['slot_b'] ?? '').toString();
 
-      if ((m['round_key'] ?? '') != 'F') {
-        final nextMatches = _matches.where(
-            (x) => x['slot_a'] == 'Winner $code' || x['slot_b'] == 'Winner $code');
+    final summaryA = sideA.isEmpty ? fallbackA : _sideSummary(sideA, fallbackA);
+    final summaryB = sideB.isEmpty ? fallbackB : _sideSummary(sideB, fallbackB);
+    final totalA = _sideTotal(sideA);
+    final totalB = _sideTotal(sideB);
+
+    final upd = <String, dynamic>{
+      'slot_a': summaryA,
+      'slot_b': summaryB,
+      'side_a': sideA,
+      'side_b': sideB,
+      'side_a_dq': dqA,
+      'side_b_dq': dqB,
+      'side_a_score': totalA,
+      'side_b_score': totalB,
+    };
+
+    try {
+      if (action == 'reset') {
+        upd['status'] = 'upcoming';
+        upd['winner_user'] = null;
+        upd['side_a_dq'] = false;
+        upd['side_b_dq'] = false;
+        upd['side_a_score'] = 0;
+        upd['side_b_score'] = 0;
+        await _sb.from('tournament_matches').update(upd).eq('id', id);
+        _toast('Match reset');
+        if (_tid != null) await _loadMatches(_tid!);
+        return;
+      }
+
+      if (action == 'qualify_a' || action == 'qualify_b') {
+        final winA = action == 'qualify_a';
+        upd['status'] = 'completed';
+        upd['winner_user'] = winA
+            ? (sideA.isNotEmpty ? sideA.first['user_id'] : null)
+            : (sideB.isNotEmpty ? sideB.first['user_id'] : null);
+        if (winA) {
+          upd['side_b_dq'] = true;
+        } else {
+          upd['side_a_dq'] = true;
+        }
+        await _sb.from('tournament_matches').update(upd).eq('id', id);
+
+        // Advance to next match
+        final winSummary = winA ? summaryA : summaryB;
+        final winSide = winA ? sideA : sideB;
+        final nextMatches = _matches.where((x) =>
+            x['slot_a'] == 'Winner $code' || x['slot_b'] == 'Winner $code');
         for (final next in nextMatches) {
-          final upd = <String, dynamic>{};
-          if (next['slot_a'] == 'Winner $code') upd['slot_a'] = winnerName;
-          if (next['slot_b'] == 'Winner $code') upd['slot_b'] = winnerName;
-          if (upd.isNotEmpty) {
-            await _sb.from('tournament_matches').update(upd).eq('id', next['id']);
+          final nUpd = <String, dynamic>{};
+          if (next['slot_a'] == 'Winner $code') {
+            nUpd['slot_a'] = winSummary;
+            nUpd['side_a'] = winSide;
+            nUpd['side_a_score'] = 0;
+            nUpd['side_a_dq'] = false;
+          }
+          if (next['slot_b'] == 'Winner $code') {
+            nUpd['slot_b'] = winSummary;
+            nUpd['side_b'] = winSide;
+            nUpd['side_b_score'] = 0;
+            nUpd['side_b_dq'] = false;
+          }
+          if (nUpd.isNotEmpty) {
+            await _sb.from('tournament_matches').update(nUpd).eq('id', next['id']);
           }
         }
+        _toast('${winSummary.trim().isEmpty ? 'Winner' : winSummary} qualified');
+        if (_tid != null) await _loadMatches(_tid!);
+        return;
       }
-      _toast('$winnerName qualified');
+
+      // save only
+      await _sb.from('tournament_matches').update(upd).eq('id', id);
+      _toast('Match saved');
       if (_tid != null) await _loadMatches(_tid!);
-    } catch (_) {
-      _toast('Could not update match.');
+    } catch (e) {
+      _toast('Could not save match: $e');
     }
   }
+
+  // =========================================================================
+  // CREATE TOURNAMENT
+  // =========================================================================
 
   Future<void> _openCreateTournament() async {
     final titleCtrl = TextEditingController();
     final tagCtrl = TextEditingController();
     String teamSize = 'squad';
     int slots = 16;
+    String scoringType = 'kills';
+    bool manualScoring = false;
+
+    void autoDetect(String tag) {
+      if (manualScoring) return;
+      final t = tag.toLowerCase();
+      if (t.contains('pubg') ||
+          t.contains('cod') ||
+          t.contains('call of duty') ||
+          t.contains('valorant') ||
+          t.contains('free fire') ||
+          t.contains('fortnite') ||
+          t.contains('apex') ||
+          t.contains('shooter')) {
+        scoringType = 'kills';
+      } else if (t.contains('fifa') ||
+          t.contains('fc') ||
+          t.contains('efootball') ||
+          t.contains('pes') ||
+          t.contains('football')) {
+        scoringType = 'goals';
+      } else {
+        scoringType = 'score';
+      }
+    }
 
     final ok = await showModalBottomSheet<bool>(
       context: context,
@@ -584,82 +1141,110 @@ class _TournamentScreenState extends State<TournamentScreen> {
               top: 18,
               bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Create Tournament',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700)),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: titleCtrl,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: 'Tournament title',
-                    hintStyle: const TextStyle(color: Colors.white38),
-                    filled: true,
-                    fillColor: const Color(0xFF1C1F24),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide.none),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Create Tournament',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: titleCtrl,
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      hintText: 'Tournament title',
+                      hintStyle: const TextStyle(color: Colors.white38),
+                      filled: true,
+                      fillColor: const Color(0xFF1C1F24),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: tagCtrl,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: 'Game tag (optional)',
-                    hintStyle: const TextStyle(color: Colors.white38),
-                    filled: true,
-                    fillColor: const Color(0xFF1C1F24),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide.none),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: tagCtrl,
+                    onChanged: (v) => set(() => autoDetect(v)),
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      hintText: 'Game tag (e.g. PUBG, CODM, EA FC)',
+                      hintStyle: const TextStyle(color: Colors.white38),
+                      filled: true,
+                      fillColor: const Color(0xFF1C1F24),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                const Text('Mode',
-                    style: TextStyle(color: _muted, fontSize: 12.5)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final m in ['solo', 'duo', 'trio', 'squad'])
-                      chip(m[0].toUpperCase() + m.substring(1), teamSize == m,
-                          () => set(() => teamSize = m)),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                const Text('Teams / Slots',
-                    style: TextStyle(color: _muted, fontSize: 12.5)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final s in [5, 10, 14, 16])
-                      chip('$s', slots == s, () => set(() => slots = s)),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                        backgroundColor: _accent,
-                        foregroundColor: Colors.black,
-                        padding: const EdgeInsets.symmetric(vertical: 13)),
-                    onPressed: () => Navigator.pop(ctx, true),
-                    child: const Text('Generate Table',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 14),
+                  const Text('Mode',
+                      style: TextStyle(color: _muted, fontSize: 12.5)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final m in ['solo', 'duo', 'trio', 'squad'])
+                        chip(
+                          '${m[0].toUpperCase()}${m.substring(1)} (${m == 'solo' ? 1 : m == 'duo' ? 2 : m == 'trio' ? 3 : 4})',
+                          teamSize == m,
+                          () => set(() => teamSize = m),
+                        ),
+                    ],
                   ),
-                ),
-              ],
+                  const SizedBox(height: 14),
+                  const Text('Teams / Slots',
+                      style: TextStyle(color: _muted, fontSize: 12.5)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final s in [5, 10, 14, 16])
+                        chip('$s', slots == s, () => set(() => slots = s)),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Text('Scoring System',
+                      style: TextStyle(color: _muted, fontSize: 12.5)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      chip('Combat (Kills)', scoringType == 'kills', () {
+                        manualScoring = true;
+                        set(() => scoringType = 'kills');
+                      }),
+                      chip('Sports (Goals)', scoringType == 'goals', () {
+                        manualScoring = true;
+                        set(() => scoringType = 'goals');
+                      }),
+                      chip('Points (Score)', scoringType == 'score', () {
+                        manualScoring = true;
+                        set(() => scoringType = 'score');
+                      }),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: _accent,
+                          foregroundColor: Colors.black,
+                          padding: const EdgeInsets.symmetric(vertical: 13)),
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Generate Table',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                ],
+              ),
             ),
           );
         },
@@ -680,6 +1265,7 @@ class _TournamentScreenState extends State<TournamentScreen> {
         'p_team_size': teamSize,
         'p_slots': slots,
         'p_game_tag': tag.isEmpty ? null : tag,
+        'p_scoring_type': scoringType,
       });
       final id = res.toString();
       _tid = id;
@@ -691,8 +1277,17 @@ class _TournamentScreenState extends State<TournamentScreen> {
     }
   }
 
+  // =========================================================================
+  // ROOMS (unchanged core)
+  // =========================================================================
+
   Future<List<Map<String, dynamic>>> _loadRoomCandidates() async {
     final list = <Map<String, dynamic>>[];
+    for (final c in _memberCandidates) {
+      if (c['user_id']?.toString() == _me) continue;
+      list.add(c);
+    }
+    if (list.isNotEmpty) return list;
     if (widget.ownerType == 'community') {
       final rows = await _sb
           .from('community_members')
@@ -1058,12 +1653,21 @@ class _TournamentScreenState extends State<TournamentScreen> {
   }
 
   void _jumpToRound(int index) {
+    final keys = _roundKeys;
+    if (index < 0 || index >= keys.length) return;
     setState(() => _activeRound = index);
-    if (!_scroll.hasClients) return;
-    const colW = 230.0;
-    final target = (index * colW).clamp(0.0, _scroll.position.maxScrollExtent);
-    _scroll.animateTo(target,
-        duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final key = _roundColKeys[keys[index]];
+      final ctx = key?.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOut,
+          alignment: 0.04,
+        );
+      }
+    });
   }
 
   void _setZoom(double next) {
@@ -1223,7 +1827,19 @@ class _TournamentScreenState extends State<TournamentScreen> {
             },
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
+        if (_scoringType != 'score' || _teamSizeCount > 1)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+            child: Row(
+              children: [
+                Text(
+                  '$_metricTitle ($_metricUnit) • ${_teamSizeCount}v${_teamSizeCount}',
+                  style: const TextStyle(color: _muted, fontSize: 11),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: Stack(
             children: [
@@ -1295,20 +1911,26 @@ class _TournamentScreenState extends State<TournamentScreen> {
   }
 
   Widget _bracketTree(List<String> keys) {
-    const colWidth = 214.0;
+    const colWidth = 226.0;
     const connWidth = 28.0;
     const topHeader = 34.0;
-    const totalHeight = 860.0;
 
     final firstCount = _matches
         .where((m) => m['round_key'].toString() == keys.first)
         .length
         .clamp(1, 8);
+    final cardSlotHeight = _teamSizeCount >= 4
+        ? 190.0
+        : (_teamSizeCount == 3
+            ? 165.0
+            : (_teamSizeCount == 2 ? 145.0 : 125.0));
+    final totalHeight = (firstCount * cardSlotHeight).clamp(600.0, 1800.0);
     final baseSlotHeight = totalHeight / firstCount;
 
     final children = <Widget>[];
     for (var i = 0; i < keys.length; i++) {
       final key = keys[i];
+      _roundColKeys.putIfAbsent(key, () => GlobalKey());
       final list = _matches
           .where((m) => m['round_key'].toString() == key)
           .toList()
@@ -1319,6 +1941,7 @@ class _TournamentScreenState extends State<TournamentScreen> {
 
       children.add(
         SizedBox(
+          key: _roundColKeys[key],
           width: colWidth,
           child: Column(
             children: [
@@ -1374,55 +1997,266 @@ class _TournamentScreenState extends State<TournamentScreen> {
 
   Widget _matchCard(Map<String, dynamic> m) {
     final code = (m['match_code'] ?? '').toString();
-    final a = (m['slot_a'] ?? '').toString();
-    final b = (m['slot_b'] ?? '').toString();
+    final rawA = (m['slot_a'] ?? '').toString();
+    final rawB = (m['slot_b'] ?? '').toString();
     final status = (m['status'] ?? 'upcoming').toString();
     final done = status == 'completed';
+    final isFinal = (m['round_key'] ?? '') == 'F' ||
+        code.toLowerCase().contains('final');
+    final dqA = m['side_a_dq'] == true;
+    final dqB = m['side_b_dq'] == true;
+    final sideA = _parseSide(m['side_a'], rawA, isDq: dqA);
+    final sideB = _parseSide(m['side_b'], rawB, isDq: dqB);
+    final scoreA = (m['side_a_score'] as num?)?.toInt() ?? _sideTotal(sideA);
+    final scoreB = (m['side_b_score'] as num?)?.toInt() ?? _sideTotal(sideB);
+    final hasScores = _scoringType != 'score' || scoreA > 0 || scoreB > 0;
+
+    Widget sideBlock({
+      required List<Map<String, dynamic>> side,
+      required String fallback,
+      required bool dq,
+      required int total,
+    }) {
+      final display = _sideSummary(side, fallback);
+      return Stack(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: dq
+                  ? _red.withAlpha(20)
+                  : const Color(0xFF17191F),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: dq ? _red.withAlpha(110) : const Color(0xFF262932),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (side.isEmpty)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          display,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: dq ? _red : Colors.white70,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            decoration:
+                                dq ? TextDecoration.lineThrough : null,
+                          ),
+                        ),
+                      ),
+                      if (hasScores && total > 0)
+                        Text('$total $_metricUnit',
+                            style: const TextStyle(
+                                color: _accent,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700)),
+                    ],
+                  )
+                else
+                  Column(
+                    children: [
+                      for (final p in side)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Row(
+                            children: [
+                              VAvatar(
+                                  url: p['avatar_url']?.toString(), size: 15),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  (p['name'] ?? 'Player').toString(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: (dq || p['dq'] == true)
+                                        ? _red
+                                        : Colors.white,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    decoration: (dq || p['dq'] == true)
+                                        ? TextDecoration.lineThrough
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                              if (p['is_sub'] == true) ...[
+                                const SizedBox(width: 3),
+                                const Text('SUB',
+                                    style: TextStyle(
+                                        color: _gold,
+                                        fontSize: 8,
+                                        fontWeight: FontWeight.w800)),
+                              ],
+                              const SizedBox(width: 4),
+                              Text('${p['score'] ?? 0} $_metricUnit',
+                                  style: const TextStyle(
+                                      color: _accent,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700)),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          if (dq)
+            Positioned(
+              right: 4,
+              top: 2,
+              child: Transform.rotate(
+                angle: -0.12,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xCC2A0A10),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: _red, width: 0.8),
+                  ),
+                  child: Text(
+                    _dqLabel,
+                    style: const TextStyle(
+                      color: _red,
+                      fontSize: 7.5,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+
+    final borderColor = isFinal
+        ? (done ? _gold : _gold.withAlpha(180))
+        : (done ? const Color(0xFF245A36) : _cardBorder);
 
     return GestureDetector(
       onTap: () => _openMatchEditor(m),
       child: Container(
-        width: 190,
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+        width: 204,
+        padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
         decoration: BoxDecoration(
-          color: done ? const Color(0xFF102016) : _card,
+          color: done && !isFinal
+              ? const Color(0xFF0F1D15)
+              : (isFinal ? const Color(0xFF16130C) : _card),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: done ? const Color(0xFF245A36) : _cardBorder),
+          border: Border.all(color: borderColor, width: isFinal ? 1.4 : 1),
+          boxShadow: isFinal
+              ? [
+                  BoxShadow(
+                    color: _gold.withAlpha(40),
+                    blurRadius: 10,
+                    spreadRadius: 1,
+                  )
+                ]
+              : null,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(code, style: const TextStyle(color: _muted, fontSize: 11)),
+                Text(code,
+                    style: const TextStyle(
+                        color: _muted,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600)),
+                if (isFinal) ...[
+                  const SizedBox(width: 5),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                    decoration: BoxDecoration(
+                      color: _gold.withAlpha(40),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: _gold),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.emoji_events_rounded,
+                            color: _gold, size: 10),
+                        SizedBox(width: 2),
+                        Text('FINAL',
+                            style: TextStyle(
+                                color: _gold,
+                                fontSize: 8,
+                                fontWeight: FontWeight.w900)),
+                      ],
+                    ),
+                  ),
+                ],
+                const Spacer(),
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                   decoration: BoxDecoration(
                     color: const Color(0xFF1B1B1B),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    status == 'upcoming'
-                        ? 'Upcoming'
-                        : status[0].toUpperCase() + status.substring(1),
+                    done ? 'Played' : 'Upcoming',
                     style: TextStyle(
-                        color: done ? _green : Colors.white70, fontSize: 10),
+                        color: done ? _green : Colors.white70, fontSize: 9.5),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            Text(a, style: const TextStyle(color: Colors.white, fontSize: 13.5)),
-            const SizedBox(height: 5),
-            Text(b, style: const TextStyle(color: Colors.white, fontSize: 13.5)),
-            if (_isAdmin) ...[
-              const SizedBox(height: 8),
-              const Text('Tap to edit / qualify',
-                  style: TextStyle(color: _muted, fontSize: 9.5)),
-            ],
+            const SizedBox(height: 8),
+            sideBlock(
+              side: sideA,
+              fallback: rawA,
+              dq: dqA,
+              total: scoreA,
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Container(height: 1, color: const Color(0xFF222630)),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6),
+                    child: Text('→',
+                        style: TextStyle(
+                            color: _muted,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700)),
+                  ),
+                  Expanded(
+                    child: Container(height: 1, color: const Color(0xFF222630)),
+                  ),
+                ],
+              ),
+            ),
+            sideBlock(
+              side: sideB,
+              fallback: rawB,
+              dq: dqB,
+              total: scoreB,
+            ),
+            if (_isAdmin)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text('Tap to edit / score / substitute',
+                    style: TextStyle(color: _muted, fontSize: 8.5)),
+              ),
           ],
         ),
       ),
