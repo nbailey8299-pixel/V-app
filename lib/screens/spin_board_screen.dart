@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,18 +9,18 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../v_media_fast.dart';
-import '../widgets/auth_kit.dart' show showAuthError;
 import 'home_widgets.dart' show VAvatar;
 
-const _bg = Color(0xFF000000);
-const _card = Color(0xFF121212);
-const _panel = Color(0xFF14171B);
-const _border = Color(0xFF26262B);
+const _bg = Color(0xFF050608);
+const _card = Color(0xFF12141B);
+const _panel = Color(0xFF14171F);
+const _border = Color(0xFF262A35);
 const _grey = Color(0xFF8A8A8A);
 const _accent = Color(0xFF8AB4F8);
 const _gold = Color(0xFFE0A24A);
 const _red = Color(0xFFF43F5E);
 const _green = Color(0xFF3DDC84);
+const _epic = Color(0xFFC56BFF);
 
 class SpinBoardScreen extends StatefulWidget {
   const SpinBoardScreen({
@@ -67,9 +66,6 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
   String? _resultBanner;
   Map<String, dynamic>? _winnerOverlay;
 
-  final Map<String, ui.Image> _imgCache = {};
-  final Set<String> _imgLoading = {};
-
   Timer? _turnTimer;
   int _turnSecondsLeft = 0;
   bool _autoSkipTriggered = false;
@@ -106,9 +102,6 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
     _spinCtrl.dispose();
     _pointerCtrl.dispose();
     _confettiCtrl.dispose();
-    for (final img in _imgCache.values) {
-      img.dispose();
-    }
     super.dispose();
   }
 
@@ -195,63 +188,6 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
     if (mounted) setState(() => _boards = list);
   }
 
-  Future<void> _ensureImageLoaded(String? url) async {
-    if (url == null || url.isEmpty) return;
-    if (_imgCache.containsKey(url) || _imgLoading.contains(url)) return;
-    _imgLoading.add(url);
-    try {
-      Uint8List? bytes;
-      final local = VMediaCache.localPath(url);
-      if (local != null && File(local).existsSync()) {
-        bytes = await File(local).readAsBytes();
-      } else if (url.startsWith('http')) {
-        final client = HttpClient()
-          ..connectionTimeout = const Duration(seconds: 12);
-        try {
-          final req = await client.getUrl(Uri.parse(url));
-          final res = await req.close();
-          if (res.statusCode == 200) {
-            final bb = BytesBuilder(copy: false);
-            var total = 0;
-            await for (final chunk in res) {
-              total += chunk.length;
-              if (total > 6 * 1024 * 1024) break;
-              bb.add(chunk);
-            }
-            bytes = bb.takeBytes();
-          }
-        } finally {
-          client.close(force: true);
-        }
-      }
-      if (bytes != null && bytes.isNotEmpty) {
-        final codec = await ui.instantiateImageCodec(
-          bytes,
-          targetWidth: 256,
-          targetHeight: 256,
-        );
-        final frame = await codec.getNextFrame();
-        if (mounted) {
-          setState(() => _imgCache[url] = frame.image);
-        } else {
-          _imgCache[url] = frame.image;
-        }
-      }
-    } catch (_) {
-    } finally {
-      _imgLoading.remove(url);
-    }
-  }
-
-  void _ensureSliceImages() {
-    for (final s in _slices) {
-      final u = s['image_url']?.toString();
-      if (u != null && u.isNotEmpty) {
-        unawaited(_ensureImageLoaded(u));
-      }
-    }
-  }
-
   Future<void> _selectBoard(Map<String, dynamic> b) async {
     _turnTimer?.cancel();
     _boardSub?.cancel();
@@ -274,7 +210,6 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
       _events = [];
     });
 
-    // Initial sequential load so we know slices before events
     try {
       final sRows = await _sb
           .from('spin_slices')
@@ -306,7 +241,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
         _queue = queue;
         _events = events;
       });
-      _ensureSliceImages();
+
       await _loadProfiles({
         for (final q in queue) q['user_id'].toString(),
         if (b['current_turn_user_id'] != null)
@@ -333,9 +268,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
       final oldTurn = _board?['current_turn_user_id']?.toString();
       final newTurn = updated['current_turn_user_id']?.toString();
       setState(() => _board = updated);
-      if (oldTurn != newTurn) {
-        _restartTurnTimer(updated);
-      }
+      if (oldTurn != newTurn) _restartTurnTimer(updated);
     }, onError: (_) {});
 
     _sliceSub = _sb
@@ -348,7 +281,6 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
             .compareTo(b['sort_order'] as num? ?? 0));
       if (!mounted) return;
       setState(() => _slices = list);
-      _ensureSliceImages();
       _loadProfiles({
         for (final s in list)
           if (s['claimed_by'] != null) s['claimed_by'].toString(),
@@ -461,7 +393,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
       case 'legendary':
         return _gold;
       case 'epic':
-        return const Color(0xFFC56BFF);
+        return _epic;
       case 'rare':
         return _accent;
       default:
@@ -472,16 +404,22 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
   double _segmentSweep(int index, List<Map<String, dynamic>> slices) {
     final total = slices.fold<double>(
         0, (a, s) => a + ((s['weight'] as num?)?.toDouble() ?? 10).clamp(1, 100));
-    final w = ((slices[index]['weight'] as num?)?.toDouble() ?? 10).clamp(1, 100);
+    final w =
+        ((slices[index]['weight'] as num?)?.toDouble() ?? 10).clamp(1, 100);
     return (w / total) * math.pi * 2;
   }
 
-  double _segmentMidAngle(int index, List<Map<String, dynamic>> slices) {
+  double _segmentStart(int index, List<Map<String, dynamic>> slices) {
     double cur = -math.pi / 2;
     for (var i = 0; i < index; i++) {
       cur += _segmentSweep(i, slices);
     }
-    return cur + _segmentSweep(index, slices) / 2;
+    return cur;
+  }
+
+  double _segmentMidAngle(int index, List<Map<String, dynamic>> slices) {
+    return _segmentStart(index, slices) +
+        _segmentSweep(index, slices) / 2;
   }
 
   int _pointerSliceIndex(double rotation, List<Map<String, dynamic>> slices) {
@@ -525,7 +463,6 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
     if (shape == 'circle') {
       final safe = targetIndex.clamp(0, _slices.length - 1);
       final targetMid = _segmentMidAngle(safe, _slices);
-      // Want (-pi/2 - finalRotation) ≡ targetMid (mod 2pi)
       final baseFinal = -math.pi / 2 - targetMid;
       final currentMod = _rotation % (2 * math.pi);
       var delta = (baseFinal - currentMod) % (2 * math.pi);
@@ -621,14 +558,11 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
     final b = _board;
     if (b == null) return;
     try {
-      await _sb
-          .from('spin_slices')
-          .update({
-            'is_claimed': false,
-            'claimed_by': null,
-            'claimed_at': null,
-          })
-          .eq('board_id', b['id']);
+      await _sb.from('spin_slices').update({
+        'is_claimed': false,
+        'claimed_by': null,
+        'claimed_at': null,
+      }).eq('board_id', b['id']);
       _toast('Claims reset');
     } catch (e) {
       _toast('Could not reset: $e');
@@ -885,14 +819,20 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
 
   Future<String?> _uploadSliceImage(Uint8List bytes) async {
     try {
+      final localPath = await VMediaCache.saveBytes(bytes, ext: 'jpg');
       final path =
           '${widget.ownerId}/${DateTime.now().millisecondsSinceEpoch}_${math.Random().nextInt(9999)}.jpg';
       await _sb.storage.from('spin-media').uploadBinary(
             path,
             bytes,
-            fileOptions: const FileOptions(contentType: 'image/jpeg'),
+            fileOptions: const FileOptions(
+              contentType: 'image/jpeg',
+              upsert: true,
+            ),
           );
-      return _sb.storage.from('spin-media').getPublicUrl(path);
+      final url = _sb.storage.from('spin-media').getPublicUrl(path);
+      await VMediaCache.register(url, localPath);
+      return url;
     } catch (e) {
       if (mounted) _toast('Image upload failed: $e');
       return null;
@@ -900,7 +840,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
   }
 
   // =========================================================================
-  // SLICE EDITOR SHEET
+  // SLICE EDITOR
   // =========================================================================
   Future<Map<String, dynamic>?> _openSliceEditor(
     BuildContext ctx, {
@@ -1050,6 +990,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                   const SizedBox(height: 12),
                   TextField(
                     controller: titleCtrl,
+                    onChanged: (_) => setL(() {}),
                     style: const TextStyle(color: Colors.white),
                     decoration: InputDecoration(
                       hintText: 'Prize / Slice title',
@@ -1088,11 +1029,10 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                         ),
                       ),
                       const SizedBox(width: 10),
-                      Expanded(
+                      const Expanded(
                         child: Text(
-                          'Optional icon/emoji shown if no picture.',
-                          style: TextStyle(
-                              color: _grey.withAlpha(200), fontSize: 11.5),
+                          'Emoji/icon shown if no picture is added.',
+                          style: TextStyle(color: _grey, fontSize: 11.5),
                         ),
                       ),
                     ],
@@ -1133,9 +1073,8 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                           style: const TextStyle(
                               color: Colors.white, fontSize: 13)),
                       const Spacer(),
-                      Text('Higher = more common',
-                          style: TextStyle(
-                              color: _grey.withAlpha(180), fontSize: 11)),
+                      const Text('Higher = more common',
+                          style: TextStyle(color: _grey, fontSize: 11)),
                     ],
                   ),
                   Slider(
@@ -1177,10 +1116,10 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
     iconCtrl.dispose();
     if (saved != true || title.isEmpty) return null;
 
-    final out = <String, dynamic>{
+    return <String, dynamic>{
       if (initial?['id'] != null) 'id': initial!['id'],
       'title': title,
-      'icon': icon,
+      'icon': icon.isEmpty ? '🎁' : icon,
       'rarity': rarity,
       'weight': weight,
       'image_url': imageUrl,
@@ -1189,15 +1128,12 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
       'claimed_by': initial?['claimed_by'],
       'claimed_at': initial?['claimed_at'],
     };
-    return out;
   }
 
   // =========================================================================
-  // CREATE / EDIT BOARD SHEET
+  // BOARD EDITOR
   // =========================================================================
-  Future<void> _openBoardEditor({
-    bool editing = false,
-  }) async {
+  Future<void> _openBoardEditor({bool editing = false}) async {
     final existing = editing ? _board : null;
     final titleCtrl =
         TextEditingController(text: (existing?['title'] ?? '').toString());
@@ -1301,7 +1237,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                                       : 'Rectangle'),
                             ),
                             selected: shape == s,
-                            selectedColor: _accent,
+                            selectedColor: _gold,
                             backgroundColor: const Color(0xFF1A1D24),
                             labelStyle: TextStyle(
                               color: shape == s ? Colors.black : Colors.white,
@@ -1324,7 +1260,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                         Switch(
                           value: isLive,
                           activeThumbColor: Colors.white,
-                          activeTrackColor: _accent,
+                          activeTrackColor: _gold,
                           onChanged: (v) => set(() => isLive = v),
                         ),
                       ],
@@ -1340,7 +1276,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                             ChoiceChip(
                               label: Text(t == 0 ? 'Off' : '${t}s'),
                               selected: timerSec == t,
-                              selectedColor: _accent,
+                              selectedColor: _gold,
                               backgroundColor: const Color(0xFF1A1D24),
                               labelStyle: TextStyle(
                                 color:
@@ -1367,10 +1303,9 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                           icon: const Icon(Icons.auto_awesome,
                               color: _gold, size: 18),
                           tooltip: 'Load preset',
-                          onSelected: (k) =>
-                              set(() => tempSlices
-                                ..clear()
-                                ..addAll(_preset(k))),
+                          onSelected: (k) => set(() => tempSlices
+                            ..clear()
+                            ..addAll(_preset(k))),
                           itemBuilder: (_) => const [
                             PopupMenuItem(
                                 value: 'codm',
@@ -1396,10 +1331,10 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                         ),
                         TextButton.icon(
                           onPressed: addSlice,
-                          icon: const Icon(Icons.add, size: 16, color: _accent),
+                          icon: const Icon(Icons.add, size: 16, color: _gold),
                           label: const Text('Add',
                               style:
-                                  TextStyle(color: _accent, fontSize: 12.5)),
+                                  TextStyle(color: _gold, fontSize: 12.5)),
                         ),
                       ],
                     ),
@@ -1437,7 +1372,10 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                                           child: ClipRRect(
                                             borderRadius:
                                                 BorderRadius.circular(7),
-                                            child: s['image_url'] != null
+                                            child: (s['image_url'] != null &&
+                                                    s['image_url']
+                                                        .toString()
+                                                        .isNotEmpty)
                                                 ? VMediaImage(
                                                     s['image_url'].toString(),
                                                     fit: BoxFit.cover,
@@ -1485,6 +1423,13 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                                               ),
                                             ],
                                           ),
+                                        ),
+                                        IconButton(
+                                          visualDensity:
+                                              VisualDensity.compact,
+                                          icon: const Icon(Icons.edit_outlined,
+                                              size: 16, color: _accent),
+                                          onPressed: () => editSlice(i),
                                         ),
                                         IconButton(
                                           visualDensity:
@@ -1574,7 +1519,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                                   ),
                                   selected: pickedQueue
                                       .contains(m['user_id'].toString()),
-                                  selectedColor: _accent,
+                                  selectedColor: _gold,
                                   backgroundColor: const Color(0xFF1A1D24),
                                   onSelected: (v) {
                                     set(() {
@@ -1597,14 +1542,14 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                       width: double.infinity,
                       child: FilledButton(
                         style: FilledButton.styleFrom(
-                          backgroundColor: _accent,
+                          backgroundColor: _gold,
                           foregroundColor: Colors.black,
                           padding: const EdgeInsets.symmetric(vertical: 13),
                         ),
                         onPressed: () => Navigator.pop(ctx, true),
                         child: Text(
                           editing ? 'Save Board Changes' : 'Create Spin Board',
-                          style: const TextStyle(fontWeight: FontWeight.w800),
+                          style: const TextStyle(fontWeight: FontWeight.w900),
                         ),
                       ),
                     ),
@@ -1677,7 +1622,6 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
           for (final s in tempSlices)
             if (s['id'] != null) s['id'].toString()
         };
-        // delete removed unclaimed slices
         for (final old in _slices) {
           final oid = old['id'].toString();
           if (!keptIds.contains(oid)) {
@@ -1685,7 +1629,6 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
             await _sb.from('spin_slices').delete().eq('id', oid);
           }
         }
-        // update or insert
         for (var i = 0; i < tempSlices.length; i++) {
           final s = tempSlices[i];
           final payload = {
@@ -1699,16 +1642,12 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
             'accent': s['accent'] == true,
           };
           if (s['id'] != null && existingIds.contains(s['id'].toString())) {
-            await _sb
-                .from('spin_slices')
-                .update(payload)
-                .eq('id', s['id']);
+            await _sb.from('spin_slices').update(payload).eq('id', s['id']);
           } else {
             await _sb.from('spin_slices').insert(payload);
           }
         }
 
-        // queue update
         if (isLive) {
           final existingQueue = _queue;
           final spunMap = {
@@ -1726,7 +1665,6 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
               });
             }
           } else {
-            // active: keep spun status for existing users
             final keepSet = pickedQueue.toSet();
             for (final q in existingQueue) {
               final uid = q['user_id'].toString();
@@ -1746,7 +1684,6 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
           }
         }
         _toast('Board updated');
-        // refresh board
         final refreshed = await _sb
             .from('spin_boards')
             .select()
@@ -1762,9 +1699,8 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
   }
 
   // =========================================================================
-  // UI BUILD
+  // BUILD
   // =========================================================================
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1813,7 +1749,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
             if (_isAdmin)
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                    backgroundColor: _accent, foregroundColor: Colors.black),
+                    backgroundColor: _gold, foregroundColor: Colors.black),
                 onPressed: () => _openBoardEditor(editing: false),
                 icon: const Icon(Icons.add),
                 label: const Text('Create Spin Board'),
@@ -1889,12 +1825,18 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
     final status = (b['status'] ?? 'draft').toString();
     final turnUser = b['current_turn_user_id']?.toString();
     final myTurn = isLive
-        ? turnUser == _me && status == 'active' && !_isAnimating && !_spinRequestPending
-        : b['created_by'].toString() == _me && status == 'active' && !_isAnimating;
+        ? turnUser == _me &&
+            status == 'active' &&
+            !_isAnimating &&
+            !_spinRequestPending
+        : b['created_by'].toString() == _me &&
+            status == 'active' &&
+            !_isAnimating;
     final shape = (b['shape'] ?? 'circle').toString();
 
     return Stack(
       children: [
+        Positioned.fill(child: CustomPaint(painter: _TechBackdropPainter())),
         Column(
           children: [
             Padding(
@@ -1958,11 +1900,9 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
-                  gradient: myTurn
-                      ? const LinearGradient(
-                          colors: [Color(0xFF1B2A3F), Color(0xFF162133)])
-                      : null,
-                  color: myTurn ? null : const Color(0xFF12141D),
+                  color: myTurn
+                      ? const Color(0xFF1B2A3F)
+                      : const Color(0xFF12141D),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                       color: myTurn ? _accent : _border,
@@ -2053,8 +1993,6 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
             _bottomControls(myTurn: myTurn, status: status, isLive: isLive),
           ],
         ),
-
-        // Confetti overlay
         AnimatedBuilder(
           animation: _confettiCtrl,
           builder: (_, __) {
@@ -2069,8 +2007,6 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
             );
           },
         ),
-
-        // Winner Modal overlay
         if (_winnerOverlay != null) _winnerModalOverlay(_winnerOverlay!),
       ],
     );
@@ -2153,7 +2089,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
   }
 
   // =========================================================================
-  // CIRCLE WHEEL
+  // CIRCLE WHEEL (WIDGET SLICES + TECH BEZEL)
   // =========================================================================
   Widget _circleBoard(bool myTurn, String status, bool isLive) {
     if (_slices.isEmpty) {
@@ -2168,139 +2104,60 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
         child: LayoutBuilder(
           builder: (context, constraints) {
             final size = math.min(constraints.maxWidth, constraints.maxHeight);
-            return Stack(
-              alignment: Alignment.center,
-              children: [
-                // Outer glow rim
-                Container(
-                  width: size * 0.96,
-                  height: size * 0.96,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: const RadialGradient(
-                      colors: [Color(0xFF1A1D24), Color(0xFF0A0A0C)],
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withAlpha(200),
-                        blurRadius: 24,
-                        spreadRadius: 4,
-                      ),
-                    ],
-                  ),
-                ),
-                Transform.rotate(
-                  angle: _rotation,
-                  child: CustomPaint(
-                    size: Size.square(size * 0.9),
-                    painter: _WheelPainter(
+            final radius = size / 2;
+            return SizedBox(
+              width: size,
+              height: size,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  // Outer metallic bezel + wedge backgrounds
+                  CustomPaint(
+                    size: Size.square(size),
+                    painter: _WheelBackgroundPainter(
                       slices: _slices,
-                      images: _imgCache,
                       rarityColor: _rarityColor,
-                      claimedName: (uid) => _nameOf(uid),
                     ),
                   ),
-                ),
-                // Pointer with bounce
-                Positioned(
-                  top: 0,
-                  child: AnimatedBuilder(
-                    animation: _pointerCtrl,
-                    builder: (_, __) {
-                      final angle =
-                          math.sin(_pointerCtrl.value * math.pi) * -0.45;
-                      return Transform.rotate(
-                        angle: angle,
-                        alignment: Alignment.topCenter,
-                        child: Container(
-                          width: 26,
-                          height: 34,
-                          decoration: const BoxDecoration(
-                            color: _gold,
-                            borderRadius: BorderRadius.only(
-                              bottomLeft: Radius.circular(14),
-                              bottomRight: Radius.circular(14),
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Color(0x88000000),
-                                blurRadius: 8,
-                                offset: Offset(0, 3),
-                              )
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.play_arrow_rounded,
-                            color: Colors.black,
-                            size: 20,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                // Center SPIN / LUCKY DRAW hub
-                GestureDetector(
-                  onTap: myTurn ? _spinNow : null,
-                  child: Container(
-                    width: size * 0.23,
-                    height: size * 0.23,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: myTurn
-                            ? const [
-                                Color(0xFF3A2B12),
-                                Color(0xFF14100A),
-                              ]
-                            : const [
-                                Color(0xFF22252E),
-                                Color(0xFF0E0F13),
-                              ],
+                  // Rotating slice contents (widgets with VMediaImage)
+                  Transform.rotate(
+                    angle: _rotation,
+                    child: SizedBox(
+                      width: size,
+                      height: size,
+                      child: Stack(
+                        children: [
+                          for (var i = 0; i < _slices.length; i++)
+                            _wheelSliceWidget(i, size, radius),
+                        ],
                       ),
-                      border: Border.all(
-                        color: myTurn ? _gold : const Color(0xFF3A3F4B),
-                        width: 2.4,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: myTurn
-                              ? _gold.withAlpha(120)
-                              : Colors.black.withAlpha(180),
-                          blurRadius: 16,
-                          spreadRadius: 1,
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.casino_rounded,
-                          color: myTurn ? _gold : _grey,
-                          size: size * 0.075,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _isAnimating
-                              ? '...'
-                              : (myTurn
-                                  ? (isLive ? 'SPIN' : 'DRAW')
-                                  : (status == 'draft'
-                                      ? 'READY'
-                                      : 'WAIT')),
-                          style: TextStyle(
-                            color: myTurn ? _gold : _grey,
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 0.6,
-                          ),
-                        ),
-                      ],
                     ),
                   ),
-                ),
-              ],
+                  // Pointer
+                  Positioned(
+                    top: 2,
+                    child: AnimatedBuilder(
+                      animation: _pointerCtrl,
+                      builder: (_, __) {
+                        final angle =
+                            math.sin(_pointerCtrl.value * math.pi) * -0.45;
+                        return Transform.rotate(
+                          angle: angle,
+                          alignment: Alignment.topCenter,
+                          child: _PointerWidget(),
+                        );
+                      },
+                    ),
+                  ),
+                  // Center hub
+                  _centerHub(
+                    size: size,
+                    myTurn: myTurn,
+                    status: status,
+                    isLive: isLive,
+                  ),
+                ],
+              ),
             );
           },
         ),
@@ -2308,8 +2165,221 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
     );
   }
 
+  Widget _wheelSliceWidget(int i, double size, double radius) {
+    final slices = _slices;
+    if (slices.isEmpty) return const SizedBox.shrink();
+    final sweep = _segmentSweep(i, slices);
+    final mid = _segmentMidAngle(i, slices);
+    final s = slices[i];
+    final rar = (s['rarity'] ?? 'common').toString();
+    final color = _rarityColor(rar);
+    final claimed = s['is_claimed'] == true;
+    final imageUrl = s['image_url']?.toString();
+    final count = slices.length;
+
+    // Distance from center for content card
+    final dist = radius * 0.56;
+    final dx = math.cos(mid) * dist;
+    final dy = math.sin(mid) * dist;
+    // Radial orientation: top of card points outward
+    final rot = mid + math.pi / 2;
+
+    // Compactness based on slice sweep
+    final compact = sweep < 0.55 || count > 8;
+    final veryCompact = sweep < 0.36 || count > 10;
+    final imgSize = veryCompact
+        ? 24.0
+        : (compact ? 32.0 : math.min(radius * 0.24, 48.0));
+    final cardW = compact ? math.min(radius * 0.62, 88.0) : math.min(radius * 0.52, 112.0);
+
+    return Positioned(
+      left: size / 2 + dx - cardW / 2,
+      top: size / 2 + dy - 42,
+      child: Transform.rotate(
+        angle: rot,
+        child: SizedBox(
+          width: cardW,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Image or emoji
+              Container(
+                width: imgSize,
+                height: imgSize,
+                decoration: BoxDecoration(
+                  color: Colors.black.withAlpha(110),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: color.withAlpha(claimed ? 50 : 200),
+                    width: 1.2,
+                  ),
+                  boxShadow: claimed
+                      ? null
+                      : [
+                          BoxShadow(
+                            color: color.withAlpha(80),
+                            blurRadius: 8,
+                            spreadRadius: 1,
+                          ),
+                        ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(7),
+                  child: (imageUrl != null &&
+                          imageUrl.isNotEmpty &&
+                          !claimed)
+                      ? VMediaImage(
+                          imageUrl,
+                          fit: BoxFit.contain,
+                          backgroundColor: Colors.transparent,
+                        )
+                      : Center(
+                          child: Text(
+                            claimed ? '🔒' : (s['icon'] ?? '🎁').toString(),
+                            style: TextStyle(fontSize: imgSize * 0.55),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 3),
+              // Label
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.black.withAlpha(150),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  (s['title'] ?? '').toString(),
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: claimed ? Colors.white38 : Colors.white,
+                    fontSize: veryCompact ? 7.5 : (compact ? 8.5 : 10),
+                    fontWeight: FontWeight.w800,
+                    height: 1.1,
+                    shadows: const [
+                      Shadow(color: Colors.black, blurRadius: 3),
+                    ],
+                  ),
+                ),
+              ),
+              if (claimed) ...[
+                const SizedBox(height: 2),
+                Transform.rotate(
+                  angle: -0.18,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: const Color(0xDD000000),
+                      border: Border.all(color: _red, width: 1),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: const Text(
+                      'CLAIMED',
+                      style: TextStyle(
+                        color: _red,
+                        fontSize: 7,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _centerHub({
+    required double size,
+    required bool myTurn,
+    required String status,
+    required bool isLive,
+  }) {
+    return GestureDetector(
+      onTap: myTurn ? _spinNow : null,
+      child: Container(
+        width: size * 0.27,
+        height: size * 0.27,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: myTurn
+                ? const [Color(0xFF4A3714), Color(0xFF171008)]
+                : const [Color(0xFF262A35), Color(0xFF0D0F14)],
+          ),
+          border: Border.all(
+            color: myTurn ? _gold : const Color(0xFF4A5160),
+            width: 2.6,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: myTurn
+                  ? _gold.withAlpha(140)
+                  : Colors.black.withAlpha(220),
+              blurRadius: 18,
+              spreadRadius: 2,
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.keyboard_double_arrow_down_rounded,
+                color: myTurn ? _gold : _grey, size: size * 0.04),
+            Text(
+              'LUCKY',
+              style: TextStyle(
+                color: myTurn ? _gold : Colors.white70,
+                fontSize: 8.5,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1.2,
+              ),
+            ),
+            Text(
+              'DRAW',
+              style: TextStyle(
+                color: myTurn ? Colors.white : Colors.white70,
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+              decoration: BoxDecoration(
+                color: myTurn ? _gold : const Color(0xFF1B1F27),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                _isAnimating
+                    ? '...'
+                    : (myTurn
+                        ? (isLive ? 'SPIN' : 'DRAW')
+                        : (status == 'draft' ? 'READY' : 'WAIT')),
+                style: TextStyle(
+                  color: myTurn ? Colors.black : _grey,
+                  fontSize: 8,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // =========================================================================
-  // SQUARE / RECTANGLE CODM GRID
+  // CODM GRID
   // =========================================================================
   Widget _gridBoard({
     required bool isWide,
@@ -2324,80 +2394,133 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
       );
     }
 
-    // Square with <=8 slices: CODM 3x3 ring with center SPIN cell
-    final useCenterRing = !isWide && _slices.length <= 8;
+    final useRing = !isWide && _slices.length <= 8;
 
-    if (useCenterRing) {
-      final ringPositions = <int, int>{
-        0: 0, // top-left
-        1: 1, // top-center
-        2: 2, // top-right
-        3: 5, // mid-right
-        4: 8, // bottom-right
-        5: 7, // bottom-center
-        6: 6, // bottom-left
-        7: 3, // mid-left
-      };
-      return Center(
-        child: AspectRatio(
-          aspectRatio: 1,
-          child: GridView.builder(
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              crossAxisSpacing: 7,
-              mainAxisSpacing: 7,
-            ),
-            itemCount: 9,
-            itemBuilder: (_, cell) {
-              if (cell == 4) {
-                return _centerDrawTile(myTurn, status, isLive);
-              }
-              int? sliceIndex;
-              ringPositions.forEach((k, v) {
-                if (v == cell && k < _slices.length) sliceIndex = k;
-              });
-              if (sliceIndex == null) {
-                return Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0E1014),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFF1B1E26)),
-                  ),
-                );
-              }
-              return _gridTile(sliceIndex!);
-            },
-          ),
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF353A46), width: 1.6),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF12151C), Color(0xFF07080B)],
         ),
-      );
-    }
+        boxShadow: const [
+          BoxShadow(color: Colors.black, blurRadius: 18, spreadRadius: 2),
+        ],
+      ),
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        children: [
+          // Header banner
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
+            margin: const EdgeInsets.only(bottom: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              gradient: const LinearGradient(
+                colors: [Color(0xFF2A2112), Color(0xFF120E08)],
+              ),
+              border: Border.all(color: _gold.withAlpha(150)),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.emoji_events_rounded, color: _gold, size: 16),
+                const SizedBox(width: 6),
+                Text(
+                  'LUCKY DRAW',
+                  style: TextStyle(
+                    color: _gold,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 2,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Icon(Icons.emoji_events_rounded, color: _gold, size: 16),
+              ],
+            ),
+          ),
+          Expanded(
+            child: useRing
+                ? _buildRingGrid(myTurn, status, isLive)
+                : _buildFullGrid(myTurn, status, isLive, isWide),
+          ),
+        ],
+      ),
+    );
+  }
 
-    // 3x4 grid + bottom golden Draw button
+  Widget _buildRingGrid(bool myTurn, String status, bool isLive) {
+    final ringPositions = <int, int>{
+      0: 0,
+      1: 1,
+      2: 2,
+      3: 5,
+      4: 8,
+      5: 7,
+      6: 6,
+      7: 3,
+    };
+    return GridView.builder(
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 7,
+        mainAxisSpacing: 7,
+      ),
+      itemCount: 9,
+      itemBuilder: (_, cell) {
+        if (cell == 4) {
+          return _centerDrawPanel(myTurn, status, isLive);
+        }
+        int? sliceIndex;
+        ringPositions.forEach((k, v) {
+          if (v == cell && k < _slices.length) sliceIndex = k;
+        });
+        if (sliceIndex == null) {
+          return Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFF0B0D12),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFF1B1E26)),
+            ),
+          );
+        }
+        return _gridTile(sliceIndex!);
+      },
+    );
+  }
+
+  Widget _buildFullGrid(
+      bool myTurn, String status, bool isLive, bool isWide) {
     return Column(
       children: [
         Expanded(
           child: GridView.builder(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: isWide ? 4 : 3,
               crossAxisSpacing: 7,
               mainAxisSpacing: 7,
-              childAspectRatio: 0.92,
+              childAspectRatio: isWide ? 1.15 : 0.9,
             ),
             itemCount: _slices.length,
             itemBuilder: (_, i) => _gridTile(i),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: _centerDrawTile(myTurn, status, isLive, wide: true),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 46,
+          child: _centerDrawPanel(myTurn, status, isLive, wide: true),
         ),
       ],
     );
   }
 
-  Widget _centerDrawTile(
+  Widget _centerDrawPanel(
     bool myTurn,
     String status,
     bool isLive, {
@@ -2410,17 +2533,17 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
           borderRadius: BorderRadius.circular(12),
           gradient: RadialGradient(
             colors: myTurn
-                ? const [Color(0xFF3B2B10), Color(0xFF120E08)]
-                : const [Color(0xFF1B1E26), Color(0xFF0C0D10)],
+                ? const [Color(0xFF4A3714), Color(0xFF151008)]
+                : const [Color(0xFF1B1E26), Color(0xFF0B0D12)],
           ),
           border: Border.all(
-            color: myTurn ? _gold : const Color(0xFF2A2F3B),
-            width: 1.5,
+            color: myTurn ? _gold : const Color(0xFF353A46),
+            width: 1.8,
           ),
           boxShadow: myTurn
               ? [
                   BoxShadow(
-                    color: _gold.withAlpha(90),
+                    color: _gold.withAlpha(110),
                     blurRadius: 14,
                     spreadRadius: 1,
                   )
@@ -2430,22 +2553,39 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.casino_rounded,
-                color: myTurn ? _gold : _grey, size: wide ? 20 : 22),
-            const SizedBox(height: 2),
+            Icon(Icons.keyboard_double_arrow_up_rounded,
+                color: myTurn ? _gold : _grey, size: wide ? 18 : 16),
             Text(
-              _isAnimating
-                  ? '...'
-                  : (myTurn
-                      ? (isLive ? 'SPIN' : 'DRAW')
-                      : (status == 'draft' ? 'READY' : 'WAIT')),
+              'LUCKY DRAW',
               style: TextStyle(
-                color: myTurn ? _gold : _grey,
-                fontSize: wide ? 11 : 9,
+                color: myTurn ? _gold : Colors.white70,
+                fontSize: wide ? 11 : 8.5,
                 fontWeight: FontWeight.w900,
-                letterSpacing: 0.5,
+                letterSpacing: 1,
               ),
             ),
+            const SizedBox(height: 2),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: myTurn ? _gold : const Color(0xFF1B1F27),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                _isAnimating
+                    ? '...'
+                    : (myTurn
+                        ? (isLive ? 'DRAW / SPIN' : 'DRAW')
+                        : (status == 'draft' ? 'READY' : 'WAIT')),
+                style: TextStyle(
+                  color: myTurn ? Colors.black : _grey,
+                  fontSize: wide ? 9.5 : 7.5,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            Icon(Icons.keyboard_double_arrow_down_rounded,
+                color: myTurn ? _gold : _grey, size: wide ? 18 : 16),
           ],
         ),
       ),
@@ -2465,23 +2605,27 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
       scale: active ? 1.04 : 1.0,
       duration: const Duration(milliseconds: 90),
       child: Container(
-        padding: const EdgeInsets.all(5),
         decoration: BoxDecoration(
-          color: claimed
-              ? const Color(0xFF0D0F14)
-              : (active
-                  ? color.withAlpha(65)
-                  : const Color(0xFF12151C)),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(11),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: claimed
+                ? const [Color(0xFF0C0E12), Color(0xFF07080B)]
+                : [
+                    color.withAlpha(active ? 110 : 55),
+                    const Color(0xFF0E1016),
+                  ],
+          ),
           border: Border.all(
-            color: active ? _gold : color.withAlpha(claimed ? 45 : 150),
-            width: active ? 2 : 1.1,
+            color: active ? _gold : color.withAlpha(claimed ? 45 : 190),
+            width: active ? 2.2 : 1.2,
           ),
           boxShadow: active
               ? [
                   BoxShadow(
                     color: _gold.withAlpha(120),
-                    blurRadius: 10,
+                    blurRadius: 12,
                     spreadRadius: 1,
                   )
                 ]
@@ -2491,91 +2635,125 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
           children: [
             Column(
               children: [
+                // Header strip
                 Container(
+                  width: double.infinity,
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                   decoration: BoxDecoration(
-                    color: color.withAlpha(35),
-                    borderRadius: BorderRadius.circular(5),
+                    color: color.withAlpha(claimed ? 20 : 45),
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(10),
+                    ),
                   ),
-                  child: Text(
-                    rar.toUpperCase(),
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 7.5,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.4,
+                  child: Row(
+                    children: [
+                      Icon(Icons.diamond_outlined, color: color, size: 10),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          rar.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: color,
+                            fontSize: 7.5,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                // Main image
+                Expanded(
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(5),
+                    child: Center(
+                      child: (imageUrl != null &&
+                              imageUrl.isNotEmpty &&
+                              !claimed)
+                          ? VMediaImage(
+                              imageUrl,
+                              fit: BoxFit.contain,
+                              backgroundColor: Colors.transparent,
+                            )
+                          : Text(
+                              claimed ? '🔒' : (s['icon'] ?? '🎁').toString(),
+                              style: const TextStyle(fontSize: 28),
+                            ),
                     ),
                   ),
                 ),
-                Expanded(
-                  child: Center(
-                    child: imageUrl != null && imageUrl.isNotEmpty
-                        ? ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: VMediaImage(
-                              imageUrl,
-                              width: 56,
-                              height: 56,
-                              fit: BoxFit.contain,
-                              backgroundColor: Colors.transparent,
-                            ),
-                          )
-                        : Text(
-                            (s['icon'] ?? '🎁').toString(),
-                            style: const TextStyle(fontSize: 24),
-                          ),
+                // Title bar
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+                  decoration: const BoxDecoration(
+                    color: Color(0xAA000000),
+                    borderRadius: BorderRadius.vertical(
+                      bottom: Radius.circular(10),
+                    ),
                   ),
-                ),
-                Text(
-                  (s['title'] ?? '').toString(),
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: claimed ? _grey : Colors.white,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    height: 1.15,
+                  child: Text(
+                    (s['title'] ?? '').toString(),
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: claimed ? _grey : Colors.white,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      height: 1.15,
+                    ),
                   ),
                 ),
               ],
             ),
             if (claimed)
               Positioned.fill(
-                child: Center(
-                  child: Transform.rotate(
-                    angle: -0.22,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: const Color(0xDD000000),
-                        border: Border.all(color: _red, width: 1.4),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text(
-                            'CLAIMED',
-                            style: TextStyle(
-                              color: _red,
-                              fontSize: 8,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                          if (claimedBy != null)
-                            Text(
-                              _nameOf(claimedBy),
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 7,
-                                fontWeight: FontWeight.w600,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.black.withAlpha(120),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Center(
+                    child: Transform.rotate(
+                      angle: -0.2,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2.5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xDD000000),
+                          border: Border.all(color: _red, width: 1.5),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text(
+                              'CLAIMED',
+                              style: TextStyle(
+                                color: _red,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.6,
                               ),
                             ),
-                        ],
+                            if (claimedBy != null)
+                              Text(
+                                _nameOf(claimedBy),
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 7.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -2588,7 +2766,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
   }
 
   // =========================================================================
-  // WINNER MODAL OVERLAY
+  // WINNER MODAL
   // =========================================================================
   Widget _winnerModalOverlay(Map<String, dynamic> ev) {
     final sid = ev['slice_id']?.toString();
@@ -2597,19 +2775,17 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
         slice.isNotEmpty ? (slice.first['title'] ?? 'Prize').toString() : 'Prize';
     final rar =
         slice.isNotEmpty ? (slice.first['rarity'] ?? 'common').toString() : 'common';
-    final imageUrl = slice.isNotEmpty
-        ? slice.first['image_url']?.toString()
-        : null;
-    final icon = slice.isNotEmpty
-        ? (slice.first['icon'] ?? '🏆').toString()
-        : '🏆';
+    final imageUrl =
+        slice.isNotEmpty ? slice.first['image_url']?.toString() : null;
+    final icon =
+        slice.isNotEmpty ? (slice.first['icon'] ?? '🏆').toString() : '🏆';
     final spinnerId = ev['spinner_id']?.toString();
     final spinnerName = _nameOf(spinnerId);
     final color = _rarityColor(rar);
 
     return Positioned.fill(
       child: Container(
-        color: Colors.black.withAlpha(205),
+        color: Colors.black.withAlpha(210),
         alignment: Alignment.center,
         padding: const EdgeInsets.all(22),
         child: Container(
@@ -2617,13 +2793,13 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
           constraints: const BoxConstraints(maxWidth: 380),
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
-            color: const Color(0xFF111319),
+            color: const Color(0xFF0F1117),
             borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: color.withAlpha(190), width: 1.6),
+            border: Border.all(color: color.withAlpha(200), width: 1.8),
             boxShadow: [
               BoxShadow(
-                color: color.withAlpha(80),
-                blurRadius: 24,
+                color: color.withAlpha(90),
+                blurRadius: 26,
                 spreadRadius: 2,
               )
             ],
@@ -2637,7 +2813,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                 decoration: BoxDecoration(
                   color: color.withAlpha(30),
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: color.withAlpha(140)),
+                  border: Border.all(color: color.withAlpha(150)),
                 ),
                 child: Text(
                   '${rar.toUpperCase()} PRIZE',
@@ -2650,19 +2826,28 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                 ),
               ),
               const SizedBox(height: 14),
-              if (imageUrl != null && imageUrl.isNotEmpty)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: VMediaImage(
-                    imageUrl,
-                    width: 110,
-                    height: 110,
-                    fit: BoxFit.contain,
-                    backgroundColor: Colors.transparent,
-                  ),
-                )
-              else
-                Text(icon, style: const TextStyle(fontSize: 56)),
+              Container(
+                width: 112,
+                height: 112,
+                decoration: BoxDecoration(
+                  color: color.withAlpha(25),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: color.withAlpha(180), width: 1.4),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(15),
+                  child: (imageUrl != null && imageUrl.isNotEmpty)
+                      ? VMediaImage(
+                          imageUrl,
+                          fit: BoxFit.contain,
+                          backgroundColor: Colors.transparent,
+                        )
+                      : Center(
+                          child: Text(icon,
+                              style: const TextStyle(fontSize: 54)),
+                        ),
+                ),
+              ),
               const SizedBox(height: 10),
               Text(
                 title,
@@ -2696,7 +2881,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                 width: double.infinity,
                 child: FilledButton(
                   style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white,
+                    backgroundColor: _gold,
                     foregroundColor: Colors.black,
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(
@@ -2707,7 +2892,7 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
                   child: const Text(
                     'AWESOME',
                     style: TextStyle(
-                        fontWeight: FontWeight.w800, letterSpacing: 0.5),
+                        fontWeight: FontWeight.w900, letterSpacing: 0.6),
                   ),
                 ),
               ),
@@ -2720,20 +2905,70 @@ class _SpinBoardScreenState extends State<SpinBoardScreen>
 }
 
 // ============================================================================
-// WHEEL PAINTER (IMAGES + CLAIMED STAMPS + RARITY)
+// POINTER WIDGET
 // ============================================================================
-class _WheelPainter extends CustomPainter {
-  _WheelPainter({
+class _PointerWidget extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 24,
+          height: 24,
+          decoration: BoxDecoration(
+            color: _gold,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.black, width: 2),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0xAAE0A24A),
+                blurRadius: 10,
+                spreadRadius: 1,
+              )
+            ],
+          ),
+          child: const Icon(Icons.keyboard_arrow_down_rounded,
+              color: Colors.black, size: 18),
+        ),
+        CustomPaint(
+          size: const Size(18, 16),
+          painter: _PointerTrianglePainter(),
+        ),
+      ],
+    );
+  }
+}
+
+class _PointerTrianglePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = _gold
+      ..style = PaintingStyle.fill;
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width / 2, size.height)
+      ..close();
+    canvas.drawPath(path, p);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+// ============================================================================
+// WHEEL BACKGROUND (METALLIC BEZEL + WEDGES)
+// ============================================================================
+class _WheelBackgroundPainter extends CustomPainter {
+  _WheelBackgroundPainter({
     required this.slices,
-    required this.images,
     required this.rarityColor,
-    required this.claimedName,
   });
 
   final List<Map<String, dynamic>> slices;
-  final Map<String, ui.Image> images;
   final Color Function(String) rarityColor;
-  final String Function(String?) claimedName;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2741,15 +2976,60 @@ class _WheelPainter extends CustomPainter {
     if (count == 0) return;
 
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) / 2;
-    final rect = Rect.fromCircle(center: center, radius: radius);
+    final outerR = math.min(size.width, size.height) / 2;
+    final wheelR = outerR * 0.9;
 
+    // Outer metallic bezel
+    canvas.drawCircle(
+      center,
+      outerR,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [Color(0xFF2A2F3B), Color(0xFF0B0D12)],
+        ).createShader(Rect.fromCircle(center: center, radius: outerR)),
+    );
+    canvas.drawCircle(
+      center,
+      outerR - 4,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = const Color(0xFF4B5263),
+    );
+    canvas.drawCircle(
+      center,
+      wheelR + 4,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = const Color(0x33FFFFFF),
+    );
+
+    // Amber tech ticks around bezel
+    final tickPaint = Paint()
+      ..color = _gold.withAlpha(180)
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 24; i++) {
+      final a = (i / 24) * math.pi * 2;
+      final p1 = Offset(
+        center.dx + math.cos(a) * (outerR - 8),
+        center.dy + math.sin(a) * (outerR - 8),
+      );
+      final p2 = Offset(
+        center.dx + math.cos(a) * (outerR - 2),
+        center.dy + math.sin(a) * (outerR - 2),
+      );
+      canvas.drawLine(p1, p2, tickPaint);
+    }
+
+    // Wedge backgrounds
     final weights = [
       for (final s in slices)
         ((s['weight'] as num?)?.toDouble() ?? 10).clamp(1, 100)
     ];
     final totalW = weights.fold<double>(0, (a, b) => a + b);
-
+    final rect = Rect.fromCircle(center: center, radius: wheelR);
     var cursor = -math.pi / 2;
 
     for (var i = 0; i < count; i++) {
@@ -2757,216 +3037,145 @@ class _WheelPainter extends CustomPainter {
       final sweep = (weights[i] / totalW) * math.pi * 2;
       final start = cursor;
       final end = cursor + sweep;
-      final mid = start + sweep / 2;
       final rar = (s['rarity'] ?? 'common').toString();
-      final base = rarityColor(rar);
+      final color = rarityColor(rar);
       final claimed = s['is_claimed'] == true;
-      final accent = s['accent'] == true || rar == 'legendary';
 
-      // Fill slice
       final path = Path()
         ..moveTo(center.dx, center.dy)
         ..arcTo(rect, start, sweep, false)
         ..close();
 
       final fill = Paint()
-        ..style = PaintingStyle.fill
-        ..color = claimed
-            ? const Color(0xFF13151A)
-            : (accent
-                ? base.withAlpha(i.isEven ? 95 : 60)
-                : (i.isEven
-                    ? const Color(0xFF17191F)
-                    : const Color(0xFF111318)));
+        ..shader = RadialGradient(
+          colors: claimed
+              ? const [Color(0xFF15171D), Color(0xFF08090C)]
+              : [
+                  color.withAlpha(i.isEven ? 120 : 80),
+                  const Color(0xFF0D0F14),
+                ],
+          stops: const [0.0, 0.92],
+        ).createShader(rect);
       canvas.drawPath(path, fill);
 
-      // Hairline border
-      final border = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.15
-        ..color = base.withAlpha(claimed ? 40 : 150);
-      canvas.drawPath(path, border);
-
-      // Accent outer rim
-      if (accent && !claimed) {
-        final arcPaint = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 3
-          ..color = base.withAlpha(190);
-        canvas.drawArc(rect.deflate(3), start + 0.015, sweep - 0.03, false,
-            arcPaint);
-      }
-
-      // Slice content (image/icon + label) drawn radially
-      canvas.save();
-      canvas.translate(center.dx, center.dy);
-      canvas.rotate(mid);
-      final flip = math.cos(mid) < 0;
-      if (flip) canvas.rotate(math.pi);
-
-      final dir = flip ? -1.0 : 1.0;
-
-      // Image if available
-      final imgUrl = s['image_url']?.toString();
-      final uiImg = (imgUrl != null && imgUrl.isNotEmpty)
-          ? images[imgUrl]
-          : null;
-      final imgSize = math.min(radius * 0.27, 44.0);
-
-      if (uiImg != null && !claimed) {
-        final dst = Rect.fromCenter(
-          center: Offset(dir * radius * 0.56, 0),
-          width: imgSize,
-          height: imgSize,
-        );
-        final src = Rect.fromLTWH(
-          0,
-          0,
-          uiImg.width.toDouble(),
-          uiImg.height.toDouble(),
-        );
-        canvas.save();
-        final clipRRect = RRect.fromRectAndRadius(
-          dst,
-          Radius.circular(imgSize * 0.18),
-        );
-        canvas.clipRRect(clipRRect);
-        canvas.drawImageRect(
-          uiImg,
-          src,
-          dst,
-          Paint()..filterQuality = FilterQuality.medium,
-        );
-        canvas.restore();
-        // Subtle border around image
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(dst, Radius.circular(imgSize * 0.18)),
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1
-            ..color = base.withAlpha(170),
-        );
-      } else if (claimed) {
-        // claimed stamp
-        final tp = TextPainter(
-          text: TextSpan(
-            text: 'CLAIMED',
-            style: const TextStyle(
-              color: Color(0xFFF43F5E),
-              fontSize: 9,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.6,
-            ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        canvas.save();
-        canvas.translate(dir * radius * 0.54, 0);
-        canvas.rotate(-0.18 * dir);
-        final box = RRect.fromRectAndRadius(
-          Rect.fromCenter(
-            center: Offset.zero,
-            width: tp.width + 10,
-            height: tp.height + 6,
-          ),
-          const Radius.circular(3),
-        );
-        canvas.drawRRect(box, Paint()..color = const Color(0xCC000000));
-        canvas.drawRRect(
-          box,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.2
-            ..color = const Color(0xFFF43F5E),
-        );
-        tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
-        canvas.restore();
-      } else {
-        // icon fallback
-        final icon = (s['icon'] ?? '🎁').toString();
-        final ip = TextPainter(
-          text: TextSpan(
-            text: icon,
-            style: TextStyle(fontSize: math.min(radius * 0.16, 24)),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        ip.paint(
-          canvas,
-          Offset(dir * radius * 0.56 - ip.width / 2, -ip.height / 2),
-        );
-      }
-
-      // Label
-      final label = (s['title'] ?? '').toString().trim();
-      final labelPainter = TextPainter(
-        text: TextSpan(
-          text: label,
-          style: TextStyle(
-            color: claimed ? Colors.white38 : Colors.white,
-            fontSize: count > 8 ? 8.5 : 10.0,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        textAlign: TextAlign.center,
-        textDirection: TextDirection.ltr,
-        maxLines: 2,
-        ellipsis: '…',
-      )..layout(maxWidth: math.min(radius * 0.42, 82));
-
-      final labelY = radius * 0.78;
-      labelPainter.paint(
-        canvas,
-        Offset(dir * labelY - labelPainter.width / 2, -labelPainter.height - 2),
+      // Inner dark vignette near center so content pops
+      canvas.drawPath(
+        path,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              Colors.black.withAlpha(180),
+              Colors.transparent,
+            ],
+            stops: const [0.0, 0.55],
+          ).createShader(rect),
       );
 
-      // Claimed winner tiny name
-      if (claimed) {
-        final uid = s['claimed_by']?.toString();
-        final wn = claimedName(uid);
-        final wp = TextPainter(
-          text: TextSpan(
-            text: wn,
-            style: const TextStyle(
-              color: Colors.white54,
-              fontSize: 7.5,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout(maxWidth: 60);
-        wp.paint(
-          canvas,
-          Offset(dir * radius * 0.52 - wp.width / 2, radius * 0.10),
+      final border = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = color.withAlpha(claimed ? 50 : 190);
+      canvas.drawPath(path, border);
+
+      if ((s['accent'] == true || rar == 'legendary') && !claimed) {
+        canvas.drawArc(
+          rect.deflate(4),
+          start + 0.015,
+          sweep - 0.03,
+          false,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 3
+            ..color = _gold.withAlpha(200),
         );
       }
-
-      canvas.restore();
 
       cursor = end;
     }
 
-    // Metallic outer rim
+    // Inner hub ring
     canvas.drawCircle(
       center,
-      radius,
+      wheelR * 0.27 + 6,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 5
-        ..color = const Color(0xFF23262F),
+        ..strokeWidth = 3
+        ..color = const Color(0xFF2C313D),
     );
     canvas.drawCircle(
       center,
-      radius - 2.5,
+      wheelR * 0.27 + 8,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
-        ..color = const Color(0x55FFFFFF),
+        ..strokeWidth = 1
+        ..color = _gold.withAlpha(140),
     );
   }
 
   @override
-  bool shouldRepaint(covariant _WheelPainter old) => true;
+  bool shouldRepaint(covariant _WheelBackgroundPainter old) => true;
+}
+
+// ============================================================================
+// TECH BACKDROP (GRID + AMBER CORNERS)
+// ============================================================================
+class _TechBackdropPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    // subtle radial spotlight
+    final bg = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0, -0.2),
+        colors: [
+          const Color(0xFF12151D),
+          const Color(0xFF050608),
+        ],
+      ).createShader(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, bg);
+
+    // grid lines
+    final grid = Paint()
+      ..color = Colors.white.withAlpha(8)
+      ..strokeWidth = 1;
+    const step = 34.0;
+    for (double x = 0; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
+    }
+    for (double y = 0; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    }
+
+    // corner brackets
+    final corner = Paint()
+      ..color = _gold.withAlpha(130)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    const len = 22.0;
+    const pad = 10.0;
+    // top-left
+    canvas.drawLine(
+        const Offset(pad, pad + len), const Offset(pad, pad), corner);
+    canvas.drawLine(
+        const Offset(pad, pad), const Offset(pad + len, pad), corner);
+    // top-right
+    canvas.drawLine(Offset(size.width - pad, pad),
+        Offset(size.width - pad - len, pad), corner);
+    canvas.drawLine(Offset(size.width - pad, pad),
+        Offset(size.width - pad, pad + len), corner);
+    // bottom-left
+    canvas.drawLine(Offset(pad, size.height - pad - len),
+        Offset(pad, size.height - pad), corner);
+    canvas.drawLine(Offset(pad, size.height - pad),
+        Offset(pad + len, size.height - pad), corner);
+    // bottom-right
+    canvas.drawLine(Offset(size.width - pad, size.height - pad - len),
+        Offset(size.width - pad, size.height - pad), corner);
+    canvas.drawLine(Offset(size.width - pad, size.height - pad),
+        Offset(size.width - pad - len, size.height - pad), corner);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 // ============================================================================
@@ -2980,17 +3189,17 @@ class _ConfettiPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rng = math.Random(42);
     final colors = [
-      const Color(0xFFFFFFFF),
-      const Color(0xFFE0A24A),
-      const Color(0xFFC56BFF),
-      const Color(0xFF8AB4F8),
-      const Color(0xFF3DDC84),
-      const Color(0xFFF43F5E),
+      Colors.white,
+      _gold,
+      _epic,
+      _accent,
+      _green,
+      _red,
     ];
     final cx = size.width / 2;
     final cy = size.height * 0.42;
 
-    for (var i = 0; i < 85; i++) {
+    for (var i = 0; i < 90; i++) {
       final angle = rng.nextDouble() * math.pi * 2;
       final speed = 140 + rng.nextDouble() * 260;
       final vx = math.cos(angle) * speed;
@@ -3004,7 +3213,8 @@ class _ConfettiPainter extends CustomPainter {
       final color = colors[i % colors.length];
       final w = 4 + rng.nextDouble() * 5;
       final h = 3 + rng.nextDouble() * 4;
-      final rot = rng.nextDouble() * math.pi * 2 + t * 8 * (rng.nextBool() ? 1 : -1);
+      final rot =
+          rng.nextDouble() * math.pi * 2 + t * 8 * (rng.nextBool() ? 1 : -1);
 
       canvas.save();
       canvas.translate(x, y);
