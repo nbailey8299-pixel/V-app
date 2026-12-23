@@ -26,7 +26,6 @@ const _emojis = ['❤️', '🔥', '😂', '👍', '🎮'];
 
 class CommunityScreen extends StatefulWidget {
   const CommunityScreen({super.key, required this.communityId});
-
   final String communityId;
 
   @override
@@ -40,6 +39,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   StreamSubscription<dynamic>? _msgSub;
   StreamSubscription<dynamic>? _reactSub;
   StreamSubscription<dynamic>? _roomSub;
+  StreamSubscription<dynamic>? _roomPlayerSub;
 
   Map<String, dynamic>? _community;
   String _role = 'member';
@@ -53,9 +53,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
   List<Map<String, dynamic>> _reactions = [];
   List<Map<String, dynamic>> _optimistic = [];
   List<Map<String, dynamic>> _activeRooms = [];
+  final Set<String> _myRoomIds = {};
+  Offset? _bubbleOffset;
+
   final Map<String, Map<String, dynamic>> _profiles = {};
   final Set<String> _admins = {};
-
   final Set<String> _hidden = {};
   List<String> _favs = [];
   bool _flushing = false;
@@ -65,6 +67,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
   bool get _isAdmin => _role == 'owner' || _role == 'admin';
   bool get _isOwner => _role == 'owner';
   bool get _canReact => _community?['allow_reactions'] != false;
+
+  List<Map<String, dynamic>> get _visibleRooms {
+    if (_isAdmin) return _activeRooms;
+    return _activeRooms
+        .where((r) => _myRoomIds.contains(r['id'].toString()))
+        .toList();
+  }
 
   String _k(String prefix) => 'comm_${prefix}_$_cid';
 
@@ -80,6 +89,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
     _msgSub?.cancel();
     _reactSub?.cancel();
     _roomSub?.cancel();
+    _roomPlayerSub?.cancel();
     _ctrl.dispose();
     _focus.dispose();
     super.dispose();
@@ -178,11 +188,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
         await _sb.rpc('process_pending_community_deletes');
       } catch (_) {}
 
-      final c = await _sb
-          .from('communities')
-          .select()
-          .eq('id', _cid)
-          .single();
+      final c = await _sb.from('communities').select().eq('id', _cid).single();
       final me = await _sb
           .from('community_members')
           .select('role, status')
@@ -253,6 +259,30 @@ class _CommunityScreenState extends State<CommunityScreen> {
         }
       } catch (_) {}
 
+      try {
+        final pr = await _sb
+            .from('tournament_room_players')
+            .select('room_id')
+            .eq('user_id', _me);
+        _myRoomIds
+          ..clear()
+          ..addAll(pr.map((e) => e['room_id'].toString()));
+      } catch (_) {}
+
+      _roomPlayerSub?.cancel();
+      _roomPlayerSub = _sb
+          .from('tournament_room_players')
+          .stream(primaryKey: ['room_id', 'user_id'])
+          .eq('user_id', _me)
+          .listen((rows) {
+        if (!mounted) return;
+        setState(() {
+          _myRoomIds
+            ..clear()
+            ..addAll(rows.map((e) => e['room_id'].toString()));
+        });
+      }, onError: (_) {});
+
       _roomSub?.cancel();
       _roomSub = _sb
           .from('tournament_rooms')
@@ -300,8 +330,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   Future<void> _loadMeta() async {
     try {
-      final stats =
-          await _sb.rpc('community_stats', params: {'cid': _cid});
+      final stats = await _sb.rpc('community_stats', params: {'cid': _cid});
       final admins = await _sb
           .from('community_members')
           .select('user_id')
@@ -325,11 +354,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   Future<void> _reloadCommunity() async {
     try {
-      final c = await _sb
-          .from('communities')
-          .select()
-          .eq('id', _cid)
-          .single();
+      final c = await _sb.from('communities').select().eq('id', _cid).single();
       await OfflineCache.save(_k('meta'), c);
       await _loadMeta();
       if (mounted) {
@@ -371,8 +396,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   String _hm(String iso) {
     final t = DateTime.tryParse(iso)?.toLocal();
     if (t == null) return '';
-    return '${t.hour.toString().padLeft(2, '0')}:'
-        '${t.minute.toString().padLeft(2, '0')}';
+    return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
   }
 
   Future<void> _flushOutbox() async {
@@ -387,9 +411,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
         if (payloadRaw is! Map) continue;
         final payload = <String, dynamic>{};
         for (final e in payloadRaw.entries) {
-          if (!e.key.toString().startsWith('_')) {
-            payload[e.key.toString()] = e.value;
-          }
+          if (!e.key.toString().startsWith('_')) payload[e.key.toString()] = e.value;
         }
         final lid = a['_local_id']?.toString() ?? '';
         try {
@@ -574,8 +596,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       context: context,
       builder: (d) => AlertDialog(
         backgroundColor: const Color(0xFF111111),
-        title: const Text('Delete community?',
-            style: TextStyle(color: Colors.white)),
+        title: const Text('Delete community?', style: TextStyle(color: Colors.white)),
         content: const Text(
           'If this community has more than 50 members, deletion waits 24 hours so the owner can cancel it.',
           style: TextStyle(color: _grey),
@@ -587,8 +608,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.of(d).pop(true),
-            child: const Text('Delete',
-                style: TextStyle(color: Color(0xFFFF5A67))),
+            child: const Text('Delete', style: TextStyle(color: Color(0xFFFF5A67))),
           ),
         ],
       ),
@@ -596,8 +616,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
     if (ok != true) return;
 
     try {
-      final res = await _sb
-          .rpc('request_delete_community', params: {'p_cid': _cid});
+      final res =
+          await _sb.rpc('request_delete_community', params: {'p_cid': _cid});
       if (!mounted) return;
       if (res == 'scheduled') {
         _toast('Community will delete in 24h (>50 members).');
@@ -632,109 +652,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
         initialTab: tab,
       ),
     ));
-  }
-
-  String _roomCountdown(String iso) {
-    final exp = DateTime.tryParse(iso)?.toLocal();
-    if (exp == null) return '';
-    final diff = exp.difference(DateTime.now());
-    if (diff.isNegative) return 'Expired';
-    return '${diff.inHours}h ${diff.inMinutes % 60}m';
-  }
-
-  Widget _floatingRoomBar() {
-    if (_activeRooms.isEmpty) return const SizedBox.shrink();
-    final room = _activeRooms.first;
-    final title = (room['title'] ?? 'Tournament Room').toString();
-    final maxP = (room['max_players'] as num? ?? 6).toInt();
-    final locked = room['status'] == 'locked';
-    final left = _roomCountdown((room['expires_at'] ?? '').toString());
-
-    return GestureDetector(
-      onTap: () => _openTournament(tab: 1),
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        decoration: BoxDecoration(
-          color: const Color(0xF014171F),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFF262B3A), width: 1),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color:
-                    locked ? const Color(0xFFE0A24A) : const Color(0xFF2DD4BF),
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      if (_activeRooms.length > 1) ...[
-                        const SizedBox(width: 6),
-                        Text(
-                          '+${_activeRooms.length - 1}',
-                          style: const TextStyle(
-                            color: Color(0xFF8AB4F8),
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${locked ? 'Locked' : 'Live'} • 2–$maxP players • $left left',
-                    style: const TextStyle(
-                      color: Color(0xFF8A8A8A),
-                      fontSize: 11.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: const Color(0xFF8AB4F8),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Text(
-                'Enter',
-                style: TextStyle(
-                  color: Colors.black,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   void _actions(Map<String, dynamic> m) {
@@ -789,9 +706,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             if (_isAdmin)
               ListTile(
                 leading: Icon(
-                  m['is_pinned'] == true
-                      ? Icons.push_pin
-                      : Icons.push_pin_outlined,
+                  m['is_pinned'] == true ? Icons.push_pin : Icons.push_pin_outlined,
                   color: Colors.white,
                 ),
                 title: Text(m['is_pinned'] == true ? 'Unpin' : 'Pin message',
@@ -803,8 +718,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               ),
             if (_canUnsend(m))
               ListTile(
-                leading:
-                    const Icon(Icons.delete_outline, color: Color(0xFFF43F5E)),
+                leading: const Icon(Icons.delete_outline, color: Color(0xFFF43F5E)),
                 title: const Text('Delete for everyone',
                     style: TextStyle(color: Color(0xFFF43F5E))),
                 onTap: () {
@@ -815,8 +729,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
             if (!mine)
               ListTile(
                 leading: const Icon(Icons.block_outlined, color: Colors.white),
-                title: const Text('Block user',
-                    style: TextStyle(color: Colors.white)),
+                title: const Text('Block user', style: TextStyle(color: Colors.white)),
                 onTap: () async {
                   Navigator.pop(ctx);
                   await vToggleBlock(context, sender);
@@ -825,16 +738,14 @@ class _CommunityScreenState extends State<CommunityScreen> {
             if (!mine)
               ListTile(
                 leading: const Icon(Icons.flag_outlined, color: Colors.white),
-                title: const Text('Report',
-                    style: TextStyle(color: Colors.white)),
+                title: const Text('Report', style: TextStyle(color: Colors.white)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _toast('Reported');
                 },
               ),
             ListTile(
-              leading: const Icon(Icons.visibility_off_outlined,
-                  color: Colors.white),
+              leading: const Icon(Icons.visibility_off_outlined, color: Colors.white),
               title: const Text('Delete for me',
                   style: TextStyle(color: Colors.white)),
               onTap: () {
@@ -937,8 +848,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               local != null
                   ? VLocalVideoPreview(path: local, pending: pending)
                   : VideoPostPlayer(url: url),
-              if (overlayTime)
-                Positioned(right: 8, bottom: 8, child: _timePill(m)),
+              if (overlayTime) Positioned(right: 8, bottom: 8, child: _timePill(m)),
             ],
           ),
         ),
@@ -973,8 +883,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               fit: BoxFit.cover,
               backgroundColor: const Color(0xFF141722),
             ),
-            if (overlayTime)
-              Positioned(right: 8, bottom: 8, child: _timePill(m)),
+            if (overlayTime) Positioned(right: 8, bottom: 8, child: _timePill(m)),
           ],
         ),
       ),
@@ -991,12 +900,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final mid = m['id'].toString();
 
     final rawBody = (m['body'] ?? '').toString().trim();
-    final hasImage =
-        (m['attachment_url'] ?? '').toString().isNotEmpty &&
-            (m['attachment_type'] ?? '') == 'image';
-    final hasVideo =
-        (m['attachment_url'] ?? '').toString().isNotEmpty &&
-            (m['attachment_type'] ?? '') == 'video';
+    final hasImage = (m['attachment_url'] ?? '').toString().isNotEmpty &&
+        (m['attachment_type'] ?? '') == 'image';
+    final hasVideo = (m['attachment_url'] ?? '').toString().isNotEmpty &&
+        (m['attachment_type'] ?? '') == 'video';
     final hasMedia = hasImage || hasVideo;
     final hasVoice = (m['audio_url'] ?? '').toString().isNotEmpty;
     final isVoiceBody = _isVoiceBody(rawBody);
@@ -1006,7 +913,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
             rawBody == '📷 Photo' ||
             rawBody == '🎥 Video' ||
             rawBody == '🖼️ Image');
-
     final showCaption = rawBody.isNotEmpty && !isVoiceBody && !mediaOnly;
 
     final reacts = _reactions
@@ -1045,10 +951,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ),
               ),
             ),
-            if (badge != null) ...[
-              const SizedBox(width: 4),
-              badge,
-            ],
+            if (badge != null) ...[const SizedBox(width: 4), badge],
             _roleBadge(sid),
           ],
         );
@@ -1069,14 +972,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
         child: Row(
-          mainAxisAlignment:
-              mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+          mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            if (!mine) ...[
-              avatarWidget!,
-              const SizedBox(width: 7),
-            ],
+            if (!mine) ...[avatarWidget!, const SizedBox(width: 7)],
             VHold(
               onHold: () => _actions(m),
               child: Stack(
@@ -1116,14 +1015,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
         child: Row(
-          mainAxisAlignment:
-              mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+          mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            if (!mine) ...[
-              avatarWidget!,
-              const SizedBox(width: 7),
-            ],
+            if (!mine) ...[avatarWidget!, const SizedBox(width: 7)],
             VHold(
               onHold: () => _actions(m),
               child: Stack(
@@ -1170,10 +1065,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
         mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          if (!mine) ...[
-            avatarWidget!,
-            const SizedBox(width: 7),
-          ],
+          if (!mine) ...[avatarWidget!, const SizedBox(width: 7)],
           VHold(
             onHold: () => _actions(m),
             child: Container(
@@ -1282,8 +1174,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                         shape: BoxShape.circle,
                         border: Border.all(color: const Color(0xFF262B3D)),
                       ),
-                      child:
-                          const Icon(Icons.add, color: Colors.white, size: 24),
+                      child: const Icon(Icons.add, color: Colors.white, size: 24),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -1312,8 +1203,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                     ? 'Announce to everyone...'
                                     : 'Message the community',
                                 hintStyle: const TextStyle(color: _grey),
-                                contentPadding: const EdgeInsets.fromLTRB(
-                                    16, 11, 8, 11),
+                                contentPadding:
+                                    const EdgeInsets.fromLTRB(16, 11, 8, 11),
                                 border: InputBorder.none,
                               ),
                             ),
@@ -1328,11 +1219,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
                           ),
                           IconButton(
                             tooltip: 'Announcement',
-                            onPressed: () =>
-                                setState(() => _announce = !_announce),
+                            onPressed: () => setState(() => _announce = !_announce),
                             icon: Icon(Icons.campaign,
-                                color:
-                                    _announce ? kCommAccent : Colors.white70,
+                                color: _announce ? kCommAccent : Colors.white70,
                                 size: 21),
                           ),
                         ],
@@ -1361,14 +1250,67 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
+  Widget _floatingRoomSquare(List<Map<String, dynamic>> rooms) {
+    final locked = rooms.every((r) => r['status'] == 'locked');
+    return Container(
+      width: 50,
+      height: 50,
+      decoration: BoxDecoration(
+        color: const Color(0xFF12151C),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [
+          BoxShadow(color: Colors.black54, blurRadius: 10, offset: Offset(0, 4)),
+        ],
+      ),
+      child: Stack(
+        children: [
+          const Center(
+            child: Icon(Icons.emoji_events_rounded,
+                color: Color(0xFF8AB4F8), size: 22),
+          ),
+          Positioned(
+            top: 8,
+            right: 8,
+            child: Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: locked ? const Color(0xFFE0A24A) : const Color(0xFF3DDC84),
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+          if (rooms.length > 1)
+            Positioned(
+              right: 5,
+              bottom: 5,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF8AB4F8),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '${rooms.length}',
+                  style: const TextStyle(
+                      color: Colors.black,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final combined = [..._optimistic, ..._messages];
     final roots = combined
         .where((m) => !_hidden.contains(m['id'].toString()))
         .toList()
-      ..sort((a, b) =>
-          '${b['created_at']}'.compareTo('${a['created_at']}'));
+      ..sort((a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'));
 
     final c = _community;
     return Scaffold(
@@ -1430,13 +1372,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
             itemBuilder: (_) => [
               const PopupMenuItem(
                 value: 'info',
-                child: Text('Community info',
-                    style: TextStyle(color: Colors.white)),
+                child: Text('Community info', style: TextStyle(color: Colors.white)),
               ),
               const PopupMenuItem(
                 value: 'tournament',
-                child:
-                    Text('Tournament', style: TextStyle(color: Colors.white)),
+                child: Text('Tournament', style: TextStyle(color: Colors.white)),
               ),
               if (!_isOwner)
                 const PopupMenuItem(
@@ -1473,30 +1413,57 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   ]),
                 ),
               Expanded(
-                child: Stack(
-                  children: [
-                    roots.isEmpty
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final visible = _visibleRooms;
+                    final chat = roots.isEmpty
                         ? const Center(
                             child: Text('No messages yet.',
                                 style: TextStyle(color: _grey)),
                           )
                         : ListView.builder(
                             reverse: true,
-                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            padding: const EdgeInsets.only(top: 10, bottom: 56),
                             itemCount: roots.length,
                             itemBuilder: (context, i) => KeyedSubtree(
                               key: ValueKey(roots[i]['id'].toString()),
                               child: _bubble(roots[i]),
                             ),
+                          );
+                    if (visible.isEmpty) return chat;
+                    final maxX =
+                        (constraints.maxWidth - 58).clamp(8.0, double.infinity);
+                    final maxY =
+                        (constraints.maxHeight - 58).clamp(8.0, double.infinity);
+                    final defPos = Offset(maxX, maxY);
+                    final rawPos = _bubbleOffset ?? defPos;
+                    final pos = Offset(
+                      rawPos.dx.clamp(8.0, maxX),
+                      rawPos.dy.clamp(8.0, maxY),
+                    );
+                    return Stack(
+                      children: [
+                        chat,
+                        Positioned(
+                          left: pos.dx,
+                          top: pos.dy,
+                          child: GestureDetector(
+                            onPanUpdate: (d) {
+                              final base = _bubbleOffset ?? defPos;
+                              setState(() {
+                                _bubbleOffset = Offset(
+                                  (base.dx + d.delta.dx).clamp(8.0, maxX),
+                                  (base.dy + d.delta.dy).clamp(8.0, maxY),
+                                );
+                              });
+                            },
+                            onTap: () => _openTournament(tab: 1),
+                            child: _floatingRoomSquare(visible),
                           ),
-                    if (_activeRooms.isNotEmpty)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 4,
-                        child: _floatingRoomBar(),
-                      ),
-                  ],
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
               _composer(),
