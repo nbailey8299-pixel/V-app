@@ -10,28 +10,62 @@ String _dur(Duration d) {
   return '$m:$s';
 }
 
-/// A video inside a post. Tap to play or pause. Only one plays at a time, and
-/// it pauses by itself when you scroll it off the screen.
 class VideoPostPlayer extends StatefulWidget {
-  const VideoPostPlayer({super.key, required this.url});
+  const VideoPostPlayer({
+    super.key,
+    required this.url,
+    this.trimStartMs,
+    this.trimEndMs,
+  });
 
   final String url;
+  final int? trimStartMs;
+  final int? trimEndMs;
+
+  static final Set<_VideoPostPlayerState> _instances = {};
+
+  static void pauseAll() {
+    for (final s in List<_VideoPostPlayerState>.from(_instances)) {
+      s._pause();
+    }
+  }
 
   @override
   State<VideoPostPlayer> createState() => _VideoPostPlayerState();
 }
 
-class _VideoPostPlayerState extends State<VideoPostPlayer> {
+class _VideoPostPlayerState extends State<VideoPostPlayer>
+    with WidgetsBindingObserver {
   static _VideoPostPlayerState? _current;
 
   VideoPlayerController? _c;
   bool _failed = false;
   bool _muted = false;
 
+  int get _trimStart => widget.trimStartMs ?? 0;
+  int get _trimEnd => widget.trimEndMs ?? 0;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    VideoPostPlayer._instances.add(this);
     _init();
+  }
+
+  @override
+  void didUpdateWidget(covariant VideoPostPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _c?.removeListener(_tick);
+      _c?.dispose();
+      _c = null;
+      _failed = false;
+      _init();
+    } else if (oldWidget.trimStartMs != widget.trimStartMs ||
+        oldWidget.trimEndMs != widget.trimEndMs) {
+      _seekToStart();
+    }
   }
 
   Future<void> _init() async {
@@ -39,7 +73,10 @@ class _VideoPostPlayerState extends State<VideoPostPlayer> {
       final c = VideoPlayerController.networkUrl(Uri.parse(widget.url));
       _c = c;
       await c.initialize();
-      await c.setLooping(true);
+      await c.setLooping(_trimEnd <= 0);
+      if (_trimStart > 0) {
+        await c.seekTo(Duration(milliseconds: _trimStart));
+      }
       c.addListener(_tick);
       if (mounted) setState(() {});
     } catch (_) {
@@ -47,12 +84,32 @@ class _VideoPostPlayerState extends State<VideoPostPlayer> {
     }
   }
 
+  Future<void> _seekToStart() async {
+    final c = _c;
+    if (c == null || !c.value.isInitialized) return;
+    await c.seekTo(Duration(milliseconds: _trimStart));
+  }
+
   void _tick() {
     final c = _c;
     if (!mounted || c == null) return;
 
-    // scrolled away: stop the sound
-    if (c.value.isPlaying && !_onScreen()) c.pause();
+    final pos = c.value.position.inMilliseconds;
+    if (_trimEnd > 0 && c.value.isPlaying && pos >= _trimEnd) {
+      if (_trimStart > 0) {
+        c.pause();
+        c.seekTo(Duration(milliseconds: _trimStart));
+      } else {
+        c.pause();
+        c.seekTo(Duration.zero);
+      }
+    }
+
+    final currentRoute = ModalRoute.of(context);
+    final routeActive = currentRoute == null || currentRoute.isCurrent;
+    if (c.value.isPlaying && (!_onScreen() || !routeActive)) {
+      c.pause();
+    }
 
     setState(() {});
   }
@@ -67,17 +124,29 @@ class _VideoPostPlayerState extends State<VideoPostPlayer> {
     return top + box.size.height > 90 && top < screen - 50;
   }
 
-  void _pause() => _c?.pause();
+  void _pause() {
+    final c = _c;
+    if (c != null && c.value.isPlaying) {
+      c.pause();
+      if (mounted) setState(() {});
+    }
+  }
 
   void _toggle() {
     final c = _c;
-    if (c == null) return;
+    if (c == null || !c.value.isInitialized) return;
 
     if (c.value.isPlaying) {
       c.pause();
     } else {
       if (_current != null && _current != this) _current!._pause();
       _current = this;
+
+      final pos = c.value.position.inMilliseconds;
+      if (_trimEnd > 0 &&
+          (pos < _trimStart || pos >= _trimEnd - 50)) {
+        c.seekTo(Duration(milliseconds: _trimStart));
+      }
       c.play();
     }
 
@@ -93,7 +162,17 @@ class _VideoPostPlayerState extends State<VideoPostPlayer> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _pause();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    VideoPostPlayer._instances.remove(this);
     if (_current == this) _current = null;
     _c?.removeListener(_tick);
     _c?.dispose();
@@ -137,6 +216,14 @@ class _VideoPostPlayerState extends State<VideoPostPlayer> {
 
     final ratio = c.value.aspectRatio.clamp(0.8, 1.78).toDouble();
     final playing = c.value.isPlaying;
+
+    final start = _trimStart;
+    final end = _trimEnd > 0 ? _trimEnd : c.value.duration.inMilliseconds;
+    final totalTrim = (end - start) > 0 ? (end - start) : 1;
+    final currentMs = (c.value.position.inMilliseconds - start)
+        .clamp(0, totalTrim)
+        .toInt();
+    final progress = currentMs / totalTrim;
 
     return AspectRatio(
       aspectRatio: ratio,
@@ -188,7 +275,7 @@ class _VideoPostPlayerState extends State<VideoPostPlayer> {
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    _dur(c.value.duration),
+                    _dur(Duration(milliseconds: totalTrim)),
                     style: const TextStyle(color: Colors.white, fontSize: 12),
                   ),
                 ),
@@ -218,15 +305,11 @@ class _VideoPostPlayerState extends State<VideoPostPlayer> {
               left: 0,
               right: 0,
               bottom: 0,
-              child: VideoProgressIndicator(
-                c,
-                allowScrubbing: true,
-                padding: EdgeInsets.zero,
-                colors: const VideoProgressColors(
-                  playedColor: Colors.white,
-                  bufferedColor: Colors.white24,
-                  backgroundColor: Colors.white12,
-                ),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 2,
+                backgroundColor: Colors.white12,
+                valueColor: const AlwaysStoppedAnimation(Colors.white),
               ),
             ),
           ],

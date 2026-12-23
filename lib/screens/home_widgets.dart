@@ -287,120 +287,6 @@ class _FadeDivider extends StatelessWidget {
   }
 }
 
-class _FollowPill extends StatefulWidget {
-  const _FollowPill({required this.profile});
-  final Map? profile;
-
-  @override
-  State<_FollowPill> createState() => _FollowPillState();
-}
-
-class _FollowPillState extends State<_FollowPill> {
-  bool _following = false;
-  bool _busy = false;
-  bool _loaded = false;
-
-  String? get _uid => widget.profile?['id']?.toString();
-  bool get _official => widget.profile?['account_type'] == 'official';
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final uid = _uid;
-    if (uid == null) return;
-    final sb = Supabase.instance.client;
-    final me = sb.auth.currentUser?.id;
-    if (me == null || me == uid) return;
-    try {
-      if (_official) {
-        final r = await sb.rpc('official_follow_info', params: {'p_user': uid});
-        final list = r as List;
-        if (list.isNotEmpty) {
-          _following = (list.first as Map)['i_follow'] == true;
-        }
-      } else {
-        final r = await sb
-            .from('follows')
-            .select('follower_id')
-            .eq('follower_id', me)
-            .eq('followee_id', uid)
-            .maybeSingle();
-        _following = r != null;
-      }
-    } catch (_) {}
-    if (mounted) setState(() => _loaded = true);
-  }
-
-  Future<void> _toggle() async {
-    if (_busy) return;
-    final uid = _uid;
-    if (uid == null) return;
-    final sb = Supabase.instance.client;
-    final me = sb.auth.currentUser?.id;
-    if (me == null) return;
-    setState(() => _busy = true);
-    final want = !_following;
-    setState(() => _following = want);
-    try {
-      if (_official) {
-        await sb.rpc('follow_official', params: {
-          'p_user': uid,
-          'p_follow': want,
-        });
-      } else {
-        if (want) {
-          await sb.from('follows').insert({
-            'follower_id': me,
-            'followee_id': uid,
-          });
-        } else {
-          await sb
-              .from('follows')
-              .delete()
-              .eq('follower_id', me)
-              .eq('followee_id', uid);
-        }
-      }
-    } catch (_) {
-      if (mounted) setState(() => _following = !want);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!_loaded) return const SizedBox.shrink();
-    return GestureDetector(
-      onTap: _toggle,
-      child: Container(
-        height: 28,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: _following ? Colors.transparent : Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: _following ? const Color(0xFF444444) : Colors.white,
-          ),
-        ),
-        child: Text(
-          _following ? 'Following' : 'Follow',
-          style: TextStyle(
-            color: _following ? Colors.white70 : Colors.black,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class PostCard extends StatelessWidget {
   const PostCard({
     super.key,
@@ -542,8 +428,23 @@ class PostCard extends StatelessWidget {
       for (final t in (post['game_tags'] as List? ?? const [])) t.toString()
     ];
     final timeAgo = _timeAgo((post['created_at'] ?? '').toString());
-    final isVerifiedAuthor = verifiedBadgeFor(profile) != null;
     final localVideoPath = VMediaCache.localPath(videoUrl);
+    final trimStartMs = (post['video_trim_start_ms'] as num?)?.toInt();
+    final trimEndMs = (post['video_trim_end_ms'] as num?)?.toInt();
+
+    Widget mediaContent(TileWrap wrap) {
+      if (videoUrl.isNotEmpty) {
+        final videoWidget = localVideoPath != null
+            ? VLocalVideoPreview(path: localVideoPath, pending: pending)
+            : VideoPostPlayer(
+                url: videoUrl,
+                trimStartMs: trimStartMs,
+                trimEndMs: trimEndMs,
+              );
+        return wrap(0, videoWidget);
+      }
+      return _PostMedia(urls: urls, wrap: wrap);
+    }
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
@@ -584,7 +485,7 @@ class PostCard extends StatelessWidget {
                             ),
                           ),
                           if (badge != null) ...[
-                            const SizedBox(width: 5),
+                            const SizedBox(width: 3),
                             badge,
                           ],
                         ],
@@ -598,10 +499,6 @@ class PostCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (isVerifiedAuthor && !mine) ...[
-                  _FollowPill(profile: profile),
-                  const SizedBox(width: 4),
-                ],
                 if (pending)
                   const Row(
                     mainAxisSize: MainAxisSize.min,
@@ -650,19 +547,15 @@ class PostCard extends StatelessWidget {
                 ],
               ),
             ),
-          if (videoUrl.isNotEmpty)
-            localVideoPath != null
-                ? VLocalVideoPreview(path: localVideoPath, pending: pending)
-                : VideoPostPlayer(url: videoUrl),
           IgnorePointer(
             ignoring: pending,
             child: PostEngagement(
               postId: post['id'].toString(),
-              urls: urls,
+              urls: videoUrl.isNotEmpty ? [videoUrl] : urls,
               initialLiked: post['liked'] as bool?,
               initialLikes: (post['like_count'] as num?)?.toInt(),
               initialComments: (post['comment_count'] as num?)?.toInt(),
-              mediaBuilder: (wrap) => _PostMedia(urls: urls, wrap: wrap),
+              mediaBuilder: mediaContent,
             ),
           ),
           const _FadeDivider(),
@@ -702,7 +595,6 @@ class _PostMedia extends StatelessWidget {
   final List<String> urls;
   final TileWrap wrap;
 
-  // Force EVERY picture post on Home to this single ratio.
   static const double forcedRatio = 4 / 5;
 
   Widget _tile(int i) => wrap(

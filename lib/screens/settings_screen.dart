@@ -50,7 +50,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
       final me = await _sb
           .from('profiles')
-          .select('account_type, allow_messages')
+          .select('account_type, allow_messages, message_privacy')
           .eq('id', uid)
           .maybeSingle();
 
@@ -60,7 +60,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (!mounted) return;
       setState(() {
         _official = me?['account_type'] == 'official';
-        _allowMessages = me?['allow_messages'] == true;
+        _allowMessages = (me?['message_privacy'] == 'public') ||
+            (me?['allow_messages'] == true);
         _onlineMode = mode;
         _loading = false;
       });
@@ -74,7 +75,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (uid == null) return;
     setState(() => _allowMessages = v);
     try {
-      await _sb.from('profiles').update({'allow_messages': v}).eq('id', uid);
+      await _sb.from('profiles').update({
+        'allow_messages': v,
+        'message_privacy': v ? 'public' : 'private',
+      }).eq('id', uid);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('v_msg_privacy', v ? 'public' : 'private');
     } catch (_) {
       if (mounted) setState(() => _allowMessages = !v);
       _toast('Could not save. Try again.');
@@ -223,7 +229,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                 ),
                 ExpansionTile(
-                  leading: const Icon(Icons.circle, color: Colors.white, size: 16),
+                  leading:
+                      const Icon(Icons.circle, color: Colors.white, size: 16),
                   iconColor: Colors.white,
                   collapsedIconColor: _grey,
                   title: const Text('Online stats',
@@ -327,7 +334,23 @@ class _VisibilityScreenState extends State<_VisibilityScreen> {
     for (final k in _vis.keys) {
       vis[k] = prefs.getString('v_vis_$k') ?? 'everyone';
     }
-    final msg = prefs.getString('v_msg_privacy') ?? 'public';
+    String msg = prefs.getString('v_msg_privacy') ?? 'public';
+    try {
+      final me = _sb.auth.currentUser?.id;
+      if (me != null) {
+        final row = await _sb
+            .from('profiles')
+            .select('message_privacy, allow_messages')
+            .eq('id', me)
+            .maybeSingle();
+        if (row != null) {
+          msg = (row['message_privacy'] ?? 'public').toString();
+          if (row['allow_messages'] == false && msg == 'public') {
+            msg = 'private';
+          }
+        }
+      }
+    } catch (_) {}
 
     final list = <Map<String, dynamic>>[];
     try {
@@ -375,6 +398,24 @@ class _VisibilityScreenState extends State<_VisibilityScreen> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('v_msg_privacy', value);
     if (mounted) setState(() => _msgPrivacy = value);
+    try {
+      final me = _sb.auth.currentUser?.id;
+      if (me != null) {
+        await _sb.from('profiles').update({
+          'message_privacy': value,
+          'allow_messages': value == 'public',
+        }).eq('id', me);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not save privacy. Try again.'),
+            backgroundColor: Color(0xFF1A1A1A),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _unblock(Map<String, dynamic> p) async {

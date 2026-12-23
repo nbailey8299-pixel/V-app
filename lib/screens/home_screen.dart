@@ -21,6 +21,7 @@ import 'profile_screen.dart';
 import 'search_screen.dart';
 import 'verified_badge.dart';
 import 'verified_create_post_screen.dart';
+import 'video_post_player.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _navBar = Color(0xFF0F1014);
@@ -55,7 +56,6 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _watchNotifications();
     _beat();
-    // tells the server which phone this account is on (for second accounts)
     VDevice.register();
     _presence = Timer.periodic(const Duration(seconds: 45), (_) => _beat());
   }
@@ -134,6 +134,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _switchTab(int i) {
     if (_index == i) return;
     HapticFeedback.selectionClick();
+    VideoPostPlayer.pauseAll();
     setState(() => _index = i);
   }
 
@@ -264,6 +265,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           _HomeFeed(
             key: ValueKey(_refresh),
+            active: _index == 0,
             onNotifications: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const NotificationsPage()),
             ),
@@ -509,10 +511,12 @@ class _HomeFeed extends StatefulWidget {
     super.key,
     required this.onNotifications,
     this.hasUnread = false,
+    this.active = true,
   });
 
   final VoidCallback onNotifications;
   final bool hasUnread;
+  final bool active;
 
   @override
   State<_HomeFeed> createState() => _HomeFeedState();
@@ -543,7 +547,6 @@ class _HomeFeedState extends State<_HomeFeed>
   bool _armed = false;
   bool _prefetched = false;
 
-  // changes on every refresh so the server mixes the feed differently
   int _seed = math.Random().nextInt(1000000) + 1;
 
   @override
@@ -553,6 +556,14 @@ class _HomeFeedState extends State<_HomeFeed>
     unawaited(VMediaCache.warm());
     VMediaOutbox.homeFeedTick.addListener(_onFeedTick);
     _loadInitial();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HomeFeed oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active && !widget.active) {
+      VideoPostPlayer.pauseAll();
+    }
   }
 
   @override
@@ -636,11 +647,10 @@ class _HomeFeedState extends State<_HomeFeed>
     final uid = _sb.auth.currentUser?.id;
     if (uid == null) return;
     try {
-      // 1. Own full profile
       final prof = await _sb
           .from('profiles')
           .select(
-              'username, display_name, avatar_url, banner_url, bio, game_tags, is_verified, account_type, paid_verified_until, game_uid, game_uid_game, links')
+              'username, display_name, avatar_url, banner_url, bio, game_tags, is_verified, account_type, paid_verified_until, game_uid, game_uid_game, links, message_privacy')
           .eq('id', uid)
           .maybeSingle();
       if (prof != null) {
@@ -651,20 +661,17 @@ class _HomeFeedState extends State<_HomeFeed>
         ]);
       }
 
-      // 2. Own posts
       try {
         final ownPosts = await loadProfilePosts(uid);
         await OfflineCache.save('profile_posts_$uid', ownPosts);
         _prefetchPostMedia(ownPosts);
       } catch (_) {}
 
-      // 3. Own status
       try {
         final has = await loadHasStatus(uid);
         await OfflineCache.save('profile_status_$uid', has);
       } catch (_) {}
 
-      // 4. Comms chats
       try {
         final chats = await _sb.rpc('my_chats');
         final list = [
@@ -675,7 +682,6 @@ class _HomeFeedState extends State<_HomeFeed>
             list.map((c) => c['other_avatar']?.toString()));
       } catch (_) {}
 
-      // 5. Comms groups
       try {
         final groups = await _sb.rpc('my_groups');
         final list = [
@@ -686,7 +692,6 @@ class _HomeFeedState extends State<_HomeFeed>
             list.map((g) => g['avatar_url']?.toString()));
       } catch (_) {}
 
-      // 6. Communities overview + membership
       try {
         final mem = await _sb
             .from('community_members')
@@ -850,8 +855,6 @@ class _HomeFeedState extends State<_HomeFeed>
   Future<List<Map<String, dynamic>>> _fetchPage(int offset) async {
     List<Map<String, dynamic>> posts;
     try {
-      // The ranked feed first (friends first, strangers only when they earned
-      // it). If it is not installed yet, the old feed function is used.
       dynamic raw;
       try {
         raw = await _sb.rpc(
@@ -879,7 +882,7 @@ class _HomeFeedState extends State<_HomeFeed>
           .from('posts')
           .select(
             'id, author_id, community_id, body, image_urls, image_ratios, '
-            'video_url, created_at, game_tags',
+            'video_url, video_trim_start_ms, video_trim_end_ms, created_at, game_tags',
           )
           .order('created_at', ascending: false)
           .range(offset, offset + 29);
@@ -901,7 +904,7 @@ class _HomeFeedState extends State<_HomeFeed>
             .from('profiles')
             .select(
               'id, username, display_name, avatar_url, is_verified, '
-              'account_type, paid_verified_until',
+              'account_type, paid_verified_until, message_privacy',
             )
             .inFilter('id', authorIds);
         final map = {
@@ -1083,7 +1086,6 @@ class _HomeFeedState extends State<_HomeFeed>
       _refreshing = true;
     });
     _shimmer.repeat();
-    // save what the user just looked at, so it is not shown again
     try {
       VImpressions.flush();
     } catch (_) {}
@@ -1129,38 +1131,27 @@ class _HomeFeedState extends State<_HomeFeed>
     return SizedBox(
       width: 30,
       height: 30,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          AnimatedBuilder(
-            animation: _shimmer,
-            builder: (_, __) {
-              final t = _shimmer.value;
-              return ShaderMask(
-                blendMode: BlendMode.srcIn,
-                shaderCallback: (rect) => LinearGradient(
-                  begin: Alignment(-1.5 + t * 3, 0),
-                  end: Alignment(-0.5 + t * 3, 0),
-                  colors: const [
-                    Color(0xFF4DA3FF),
-                    Colors.white,
-                    Color(0xFF4DA3FF),
-                  ],
-                  stops: const [0.25, 0.5, 0.75],
-                ).createShader(rect),
-                child: const VMark(width: 28),
-              );
-            },
-          ),
-          const SizedBox(
-            width: 26,
-            height: 26,
-            child: CircularProgressIndicator(
-              strokeWidth: 1.4,
-              color: Color(0x664DA3FF),
-            ),
-          ),
-        ],
+      child: Center(
+        child: AnimatedBuilder(
+          animation: _shimmer,
+          builder: (_, __) {
+            final t = _shimmer.value;
+            return ShaderMask(
+              blendMode: BlendMode.srcIn,
+              shaderCallback: (rect) => LinearGradient(
+                begin: Alignment(-1.5 + t * 3, 0),
+                end: Alignment(-0.5 + t * 3, 0),
+                colors: const [
+                  Color(0xFF4DA3FF),
+                  Colors.white,
+                  Color(0xFF4DA3FF),
+                ],
+                stops: const [0.25, 0.5, 0.75],
+              ).createShader(rect),
+              child: const VMark(width: 28),
+            );
+          },
+        ),
       ),
     );
   }
@@ -1271,7 +1262,6 @@ class _HomeFeedState extends State<_HomeFeed>
       children: [
         if (_offline) const _OfflineNotice(),
         for (final p in _posts)
-          // counts how long each post is really on screen (for the algorithm)
           ImpressionBox(
             key: ValueKey('imp_${p['id']}'),
             postId: p['id'].toString(),

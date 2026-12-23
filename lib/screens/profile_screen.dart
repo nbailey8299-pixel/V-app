@@ -187,8 +187,25 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     }
   }
 
+  bool _canMessage(Map<String, dynamic> p) {
+    if (_mine || _blocked) return false;
+    final privacy = (p['message_privacy'] ?? 'public').toString();
+    if (privacy == 'private') return false;
+    if (privacy == 'connected') {
+      return _conn != null && _conn!['status'] == 'accepted';
+    }
+    return true;
+  }
+
   Future<void> _message(Map<String, dynamic> p) async {
     if (_msgBusy || _blocked) return;
+    if (!_canMessage(p)) {
+      final privacy = (p['message_privacy'] ?? 'public').toString();
+      _toast(privacy == 'connected'
+          ? 'Only connections can message this user.'
+          : 'This user has messages turned off.');
+      return;
+    }
     setState(() => _msgBusy = true);
     try {
       final cid = await _sb.rpc('start_chat', params: {'other': _uid});
@@ -217,7 +234,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     return _sb
         .from('profiles')
         .select(
-            'username, display_name, avatar_url, banner_url, bio, game_tags, is_verified, account_type, paid_verified_until, game_uid, game_uid_game, links')
+            'username, display_name, avatar_url, banner_url, bio, game_tags, is_verified, account_type, paid_verified_until, game_uid, game_uid_game, links, message_privacy')
         .eq('id', _uid)
         .maybeSingle();
   }
@@ -730,6 +747,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     final top = MediaQuery.of(context).padding.top;
     final bannerH = top + 132;
     final hasUid = uid.isNotEmpty && uidGame.isNotEmpty;
+    final showMessage = _canMessage(p);
     final localBanner = VMediaCache.localPath(banner);
     if (banner.startsWith('http') && localBanner == null) {
       unawaited(VMediaCache.downloadAndCache(banner));
@@ -740,7 +758,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(
-        height: bannerH + ((!_mine && hasUid) ? 104 : 82),
+        height: bannerH + 94,
         width: double.infinity,
         child: Stack(children: [
           Positioned(
@@ -807,10 +825,37 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
               ),
             ),
           ),
-          if (hasUid || !_mine)
+          Positioned(
+            left: 19,
+            right: (!_mine || hasUid) ? 150 : 19,
+            top: bannerH + 50,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Flexible(
+                    child: Text(name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700)),
+                  ),
+                  if (badge != null) ...[
+                    const SizedBox(width: 3),
+                    badge,
+                  ],
+                ]),
+                if (username.isNotEmpty)
+                  Text('@$username',
+                      style: const TextStyle(color: _grey, fontSize: 14)),
+              ],
+            ),
+          ),
+          if (hasUid || (!_mine && !_blocked))
             Positioned(
               right: 16,
-              top: bannerH + 12,
+              top: bannerH + 10,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -818,7 +863,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
                     PUidLine(
                         game: uidGame, uid: uid, onCopy: () => _copyUid(uid)),
                   if (hasUid && !_mine) const SizedBox(height: 8),
-                  if (!_mine && !_blocked)
+                  if (showMessage)
                     PMessageButton(
                       busy: _msgBusy,
                       onTap: () => _message(p),
@@ -844,43 +889,26 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
         ]),
       ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(19, 2, 19, 0),
+        padding: const EdgeInsets.fromLTRB(19, 4, 19, 0),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Flexible(
-              child: Text(name,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700)),
-            ),
-            if (badge != null) ...[
-              const SizedBox(width: 6),
-              badge,
-            ],
-          ]),
-          if (username.isNotEmpty)
-            Text('@$username',
-                style: const TextStyle(color: _grey, fontSize: 14)),
           if (tags.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 14),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Wrap(spacing: 6, runSpacing: 6, children: [
                 for (final t in tags) PChip(t),
               ]),
             ),
           if (bio.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 12),
+              padding: const EdgeInsets.only(bottom: 4),
               child: Text(bio,
                   style: const TextStyle(
                       color: Colors.white, fontSize: 14, height: 1.35)),
             ),
           if (links.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.only(top: 2),
               child: Row(children: [
                 for (final l in links)
                   GestureDetector(
