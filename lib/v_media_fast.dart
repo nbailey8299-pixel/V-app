@@ -140,12 +140,9 @@ class VMediaCache {
     return file.path;
   }
 
+  // Always copy large videos too, so image_picker temp cleanup doesn't break upload
   static Future<String> saveFile(File src, {String ext = 'bin'}) async {
     if (!src.existsSync()) return src.path;
-    try {
-      final len = await src.length();
-      if (len > 2 * 1024 * 1024) return src.path;
-    } catch (_) {}
     if (src.parent.path.contains('${Platform.pathSeparator}v_media')) {
       return src.path;
     }
@@ -535,6 +532,8 @@ class VMediaOutbox {
 
   static bool _flushing = false;
   static final ValueNotifier<int> homeFeedTick = ValueNotifier<int>(0);
+  static final ValueNotifier<String?> uploadNotice =
+      ValueNotifier<String?>(null);
 
   static Future<void> flush() async {
     if (_flushing) return;
@@ -715,7 +714,7 @@ class VMediaOutbox {
       await sb.storage.from(bucket).upload(
             remotePath,
             File(lp),
-            fileOptions: FileOptions(contentType: mime),
+            fileOptions: FileOptions(contentType: mime, upsert: true),
           );
       final url = sb.storage.from(bucket).getPublicUrl(remotePath);
       await VMediaCache.register(url, lp);
@@ -730,7 +729,8 @@ class VMediaOutbox {
       if (vMime.isEmpty || vMime == 'application/octet-stream') {
         vMime = VMediaCache.mimeFromName(vPath);
       }
-      var vExt = VMediaCache.extFromName(vPath);
+      var vExt = payload['video_ext']?.toString() ??
+          VMediaCache.extFromName(vPath);
       if (vExt == 'bin' || vExt.isEmpty) {
         vExt = VMediaCache.extForMime(vMime, fallback: 'mp4');
       }
@@ -738,7 +738,7 @@ class VMediaOutbox {
       await sb.storage.from('post-videos').upload(
             remotePath,
             File(vPath),
-            fileOptions: FileOptions(contentType: vMime),
+            fileOptions: FileOptions(contentType: vMime, upsert: true),
           );
       videoUrl = sb.storage.from('post-videos').getPublicUrl(remotePath);
       await VMediaCache.register(videoUrl!, vPath);
@@ -754,17 +754,19 @@ class VMediaOutbox {
       await sb.storage.from('post-audio').upload(
             remotePath,
             File(aPath),
-            fileOptions: FileOptions(contentType: aMime),
+            fileOptions: FileOptions(contentType: aMime, upsert: true),
           );
       audioUrl = sb.storage.from('post-audio').getPublicUrl(remotePath);
       await VMediaCache.register(audioUrl!, aPath);
     }
 
+    uploadNotice.value = 'Uploading media...';
     await Future.wait([
       for (var i = 0; i < localPaths.length; i++) uploadPhoto(i),
       uploadVideo(),
       uploadAudio(),
     ]);
+    uploadNotice.value = 'Saving post...';
 
     final finalUrls = <String>[
       for (final u in urls)
@@ -786,6 +788,10 @@ class VMediaOutbox {
       if (videoUrl != null) 'video_url': videoUrl,
       if (payload['video_duration_sec'] != null)
         'video_duration_sec': payload['video_duration_sec'],
+      if (payload['video_trim_start_ms'] != null)
+        'video_trim_start_ms': payload['video_trim_start_ms'],
+      if (payload['video_trim_end_ms'] != null)
+        'video_trim_end_ms': payload['video_trim_end_ms'],
       if (payload['link'] != null) 'link': payload['link'],
       'allow_comments': payload['allow_comments'] ?? true,
       'allow_share': payload['allow_share'] ?? true,
@@ -805,7 +811,6 @@ class VMediaOutbox {
     final row = await sb.from('posts').insert(insertRow).select().single();
     final real = Map<String, dynamic>.from(row as Map);
 
-    // Create sponsorship request if official
     if (payload['sponsor_type'] == 'official' &&
         payload['sponsor_official_id'] != null) {
       try {
@@ -861,6 +866,7 @@ class VMediaOutbox {
         maxItems: 80,
       );
     } catch (_) {}
+    uploadNotice.value = null;
     homeFeedTick.value++;
     return true;
   }

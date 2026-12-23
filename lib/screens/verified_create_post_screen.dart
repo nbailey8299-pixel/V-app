@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:video_player/video_player.dart';
 
 import '../offline_cache.dart';
 import '../v_image_crop.dart';
@@ -74,6 +75,12 @@ class _VerifiedCreatePostScreenState
   String? _videoLocalPath;
   String? _videoName;
   int _videoSizeBytes = 0;
+  VideoPlayerController? _videoCtrl;
+  bool _videoReady = false;
+  double _videoDurationSec = 0;
+  double _trimStartSec = 0;
+  double _trimEndSec = 0;
+  bool _videoPreviewPlaying = false;
 
   bool _allowComments = true;
   bool _allowShare = true;
@@ -91,8 +98,7 @@ class _VerifiedCreatePostScreenState
 
   String _audience = 'public'; // public | connected | only_you
 
-  static const int _maxVideoSeconds = 45;
-  static const int _maxVideoBytes = 10 * 1024 * 1024;
+  static const int _maxVideoSeconds = 30; // 30s cap, no MB cap
 
   @override
   void initState() {
@@ -109,6 +115,7 @@ class _VerifiedCreatePostScreenState
     _text.dispose();
     _linkCtrl.dispose();
     _sponsorNoteCtrl.dispose();
+    _videoCtrl?.dispose();
     super.dispose();
   }
 
@@ -201,6 +208,14 @@ class _VerifiedCreatePostScreenState
     }
   }
 
+  void _disposeVideoCtrl() {
+    _videoPreviewPlaying = false;
+    _videoCtrl?.pause();
+    _videoCtrl?.dispose();
+    _videoCtrl = null;
+    _videoReady = false;
+  }
+
   Future<void> _pickVideo() async {
     try {
       final x = await _picker.pickVideo(
@@ -211,28 +226,59 @@ class _VerifiedCreatePostScreenState
       final f = File(x.path);
       if (!f.existsSync()) return;
       final len = await f.length();
-      if (len > _maxVideoBytes) {
-        if (mounted) {
-          showAuthError(
-            context,
-            'Video is too heavy (${(len / 1024 / 1024).toStringAsFixed(1)} MB). Keep it under 10 MB / 45s.',
-          );
-        }
-        return;
-      }
       final name = x.name.isNotEmpty ? x.name : x.path.split('/').last;
       var ext = VMediaCache.extFromName(name);
       if (ext == 'bin' || ext.isEmpty) ext = 'mp4';
       final local = await VMediaCache.saveFile(f, ext: ext);
-      if (!mounted) return;
+
+      _disposeVideoCtrl();
+      final ctrl = VideoPlayerController.file(File(local));
+      await ctrl.initialize();
+      if (!mounted) {
+        await ctrl.dispose();
+        return;
+      }
+      ctrl.addListener(() {
+        if (!mounted) return;
+        final pos = ctrl.value.position.inMilliseconds / 1000.0;
+        final playing = ctrl.value.isPlaying;
+        if (pos >= _trimEndSec && playing) {
+          ctrl.pause();
+          ctrl.seekTo(Duration(milliseconds: (_trimStartSec * 1000).round()));
+        }
+        if (playing != _videoPreviewPlaying) {
+          setState(() => _videoPreviewPlaying = playing);
+        }
+      });
+
+      final dur = ctrl.value.duration.inMilliseconds / 1000.0;
       setState(() {
         _videoLocalPath = local;
         _videoName = name;
         _videoSizeBytes = len;
-        _pics.clear();
+        _videoCtrl = ctrl;
+        _videoReady = true;
+        _videoDurationSec = dur;
+        _trimStartSec = 0;
+        _trimEndSec = dur > _maxVideoSeconds
+            ? _maxVideoSeconds.toDouble()
+            : dur;
+        _pics.clear(); // video post = video only
       });
+      await ctrl.seekTo(Duration.zero);
     } catch (_) {
       if (mounted) showAuthError(context, 'Could not pick video.');
+    }
+  }
+
+  void _togglePreviewPlay() {
+    final c = _videoCtrl;
+    if (c == null) return;
+    if (c.value.isPlaying) {
+      c.pause();
+    } else {
+      c.seekTo(Duration(milliseconds: (_trimStartSec * 1000).round()));
+      c.play();
     }
   }
 
@@ -776,112 +822,395 @@ class _VerifiedCreatePostScreenState
   Future<void> _post() async {
     if (_posting) return;
     setState(() => _posting = true);
+
+    final uid = _sb.auth.currentUser!.id;
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final optimisticId = 'local_post_$stamp';
+    final localPaths = <String>[];
+    final ratios = <double>[];
+
+    for (final p in _pics) {
+      final mime = VMediaCache.detectMime(p.bytes);
+      final ext = VMediaCache.extForMime(mime, fallback: 'jpg');
+      final lp = await VMediaCache.saveBytes(p.bytes, ext: ext);
+      localPaths.add(lp);
+      ratios.add(double.parse(p.ratio.toStringAsFixed(3)));
+    }
+
+    String? localAudioPath;
+    final audio = _audio;
+    if (audio != null) {
+      localAudioPath = await VMediaCache.saveBytes(audio, ext: _audioExt);
+    }
+
+    final body = _text.text.trim();
+    final link = _linkCtrl.text.trim();
+    final sponsorNote = _sponsorNoteCtrl.text.trim();
+    final trimStartMs = (_trimStartSec * 1000).round();
+    final trimEndMs = (_trimEndSec * 1000).round();
+    final trimmedSec = _videoLocalPath != null
+        ? ((trimEndMs - trimStartMs) / 1000).round().clamp(1, _maxVideoSeconds)
+        : null;
+
+    final profileMap = <String, dynamic>{
+      if (_meProfile != null) ...Map<String, dynamic>.from(_meProfile!),
+      'id': uid,
+      'display_name': _name,
+      'avatar_url': _avatar,
+      'is_verified': true,
+    };
+
+    final optimistic = <String, dynamic>{
+      'id': optimisticId,
+      '_local_id': optimisticId,
+      '_pending': true,
+      'author_id': uid,
+      'body': body.isEmpty ? null : body,
+      'link': link.isEmpty ? null : link,
+      'allow_comments': _allowComments,
+      'allow_share': _allowShare,
+      'image_urls': localPaths,
+      'image_ratios': ratios,
+      'video_url': _videoLocalPath,
+      'video_duration_sec': trimmedSec,
+      'video_trim_start_ms': trimStartMs,
+      'video_trim_end_ms': trimEndMs,
+      'is_sponsored': _sponsorType != 'none',
+      'sponsor_type': _sponsorType == 'none' ? null : _sponsorType,
+      'sponsor_official_id': _selectedOfficial?['id']?.toString(),
+      'sponsor_status': _sponsorType == 'none' ? null : _sponsorStatus,
+      'sponsor_note': sponsorNote.isEmpty ? null : sponsorNote,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+      'game_tags': _gameTags,
+      'community_id': _communityId,
+      'audience': _communityId != null ? 'community' : _audience,
+      'visibility': _communityId != null ? 'community' : _audience,
+      'liked': false,
+      'like_count': 0,
+      'comment_count': 0,
+      'profiles': profileMap,
+    };
+
+    await OfflineCache.prependToList('home_posts', optimistic, maxItems: 80);
     try {
-      final uid = _sb.auth.currentUser!.id;
-      final stamp = DateTime.now().millisecondsSinceEpoch;
-      final optimisticId = 'local_post_$stamp';
-      final localPaths = <String>[];
-      final ratios = <double>[];
-      for (final p in _pics) {
-        final mime = VMediaCache.detectMime(p.bytes);
-        final ext = VMediaCache.extForMime(mime, fallback: 'jpg');
-        final lp = await VMediaCache.saveBytes(p.bytes, ext: ext);
-        localPaths.add(lp);
-        ratios.add(double.parse(p.ratio.toStringAsFixed(3)));
-      }
+      await OfflineCache.prependToList('profile_posts_$uid', optimistic,
+          maxItems: 80);
+    } catch (_) {}
 
-      String? localAudioPath;
-      final audio = _audio;
-      if (audio != null) {
-        localAudioPath = await VMediaCache.saveBytes(audio, ext: _audioExt);
-      }
+    final payload = <String, dynamic>{
+      'optimistic_id': optimisticId,
+      'author_id': uid,
+      'body': body,
+      'link': link.isEmpty ? null : link,
+      'allow_comments': _allowComments,
+      'allow_share': _allowShare,
+      'image_local_paths': localPaths,
+      'image_ratios': ratios,
+      'video_local_path': _videoLocalPath,
+      'video_mime': _videoLocalPath != null
+          ? VMediaCache.mimeFromName(_videoLocalPath!)
+          : null,
+      'video_ext': _videoLocalPath != null
+          ? VMediaCache.extFromName(_videoLocalPath!)
+          : null,
+      'video_duration_sec': trimmedSec,
+      'video_trim_start_ms': trimStartMs,
+      'video_trim_end_ms': trimEndMs,
+      'is_sponsored': _sponsorType != 'none',
+      'sponsor_type': _sponsorType == 'none' ? null : _sponsorType,
+      'sponsor_official_id': _selectedOfficial?['id']?.toString(),
+      'sponsor_status': _sponsorType == 'none' ? null : _sponsorStatus,
+      'sponsor_note': sponsorNote.isEmpty ? null : sponsorNote,
+      'game_tags': _gameTags,
+      'community_id': _communityId,
+      'audience': _communityId != null ? 'community' : _audience,
+      'visibility': _communityId != null ? 'community' : _audience,
+      'photo_bucket': 'post-images',
+      'audio_local_path': localAudioPath,
+      'audio_ext': _audioExt,
+      'audio_mime': _types[_audioExt] ?? 'audio/mp4',
+      'audio_name': _audioName,
+      'author_profile': profileMap,
+    };
 
-      final body = _text.text.trim();
-      final link = _linkCtrl.text.trim();
-      final sponsorNote = _sponsorNoteCtrl.text.trim();
-      final profileMap = <String, dynamic>{
-        if (_meProfile != null) ...Map<String, dynamic>.from(_meProfile!),
-        'id': uid,
-        'display_name': _name,
-        'avatar_url': _avatar,
-        'is_verified': true,
-      };
-      final optimistic = <String, dynamic>{
-        'id': optimisticId,
-        '_local_id': optimisticId,
-        '_pending': true,
-        'author_id': uid,
-        'body': body.isEmpty ? null : body,
-        'link': link.isEmpty ? null : link,
-        'allow_comments': _allowComments,
-        'allow_share': _allowShare,
-        'image_urls': localPaths,
-        'image_ratios': ratios,
-        'video_url': _videoLocalPath,
-        'video_duration_sec': _maxVideoSeconds,
-        'is_sponsored': _sponsorType != 'none',
-        'sponsor_type': _sponsorType == 'none' ? null : _sponsorType,
-        'sponsor_official_id': _selectedOfficial?['id']?.toString(),
-        'sponsor_status': _sponsorType == 'none' ? null : _sponsorStatus,
-        'sponsor_note': sponsorNote.isEmpty ? null : sponsorNote,
-        'created_at': DateTime.now().toUtc().toIso8601String(),
-        'game_tags': _gameTags,
-        'community_id': _communityId,
-        'audience': _communityId != null ? 'community' : _audience,
-        'visibility': _communityId != null ? 'community' : _audience,
-        'liked': false,
-        'like_count': 0,
-        'comment_count': 0,
-        'profiles': profileMap,
-      };
-
-      await OfflineCache.prependToList('home_posts', optimistic, maxItems: 80);
-      try {
-        await OfflineCache.prependToList('profile_posts_$uid', optimistic,
-            maxItems: 80);
-      } catch (_) {}
-
+    if (_videoLocalPath == null) {
+      // No video: keep fast outbox flow for photos/audio
       await OfflineCache.queueAction(
         type: 'post_media',
-        payload: {
-          'optimistic_id': optimisticId,
-          'author_id': uid,
-          'body': body,
-          'link': link.isEmpty ? null : link,
-          'allow_comments': _allowComments,
-          'allow_share': _allowShare,
-          'image_local_paths': localPaths,
-          'image_ratios': ratios,
-          'video_local_path': _videoLocalPath,
-          'video_duration_sec': _maxVideoSeconds,
-          'is_sponsored': _sponsorType != 'none',
-          'sponsor_type': _sponsorType == 'none' ? null : _sponsorType,
-          'sponsor_official_id': _selectedOfficial?['id']?.toString(),
-          'sponsor_status': _sponsorType == 'none' ? null : _sponsorStatus,
-          'sponsor_note': sponsorNote.isEmpty ? null : sponsorNote,
-          'game_tags': _gameTags,
-          'community_id': _communityId,
-          'audience': _communityId != null ? 'community' : _audience,
-          'visibility': _communityId != null ? 'community' : _audience,
-          'photo_bucket': 'post-images',
-          'audio_local_path': localAudioPath,
-          'audio_ext': _audioExt,
-          'audio_mime': _types[_audioExt] ?? 'audio/mp4',
-          'audio_name': _audioName,
-          'author_profile': profileMap,
-        },
+        payload: payload,
       );
       unawaited(VMediaOutbox.flush());
       if (!mounted) return;
       setState(() => _posting = false);
       Navigator.of(context).pop(true);
-    } catch (e) {
+      return;
+    }
+
+    // Video: upload directly with visible progress dialog
+    final stage = ValueNotifier<String>('Preparing video...');
+    final errorText = ValueNotifier<String?>(null);
+    var dialogOpen = true;
+
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dCtx) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF111319),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: Color(0xFF262B3A)),
+          ),
+          content: ValueListenableBuilder<String>(
+            valueListenable: stage,
+            builder: (_, val, __) => ValueListenableBuilder<String?>(
+              valueListenable: errorText,
+              builder: (_, err, __) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (err == null) ...[
+                    const CircularProgressIndicator(
+                        strokeWidth: 2.5, color: Colors.white),
+                    const SizedBox(height: 14),
+                    Text(val,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 13.5)),
+                  ] else ...[
+                    const Icon(Icons.error_outline,
+                        color: Color(0xFFF43F5E), size: 36),
+                    const SizedBox(height: 10),
+                    Text(err,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 13)),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        TextButton(
+                          onPressed: () {
+                            if (dialogOpen) {
+                              dialogOpen = false;
+                              Navigator.of(dCtx).pop();
+                            }
+                            if (mounted) setState(() => _posting = false);
+                          },
+                          child: const Text('Close',
+                              style: TextStyle(color: _grey)),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _gold,
+                            foregroundColor: Colors.black,
+                          ),
+                          onPressed: () async {
+                            await OfflineCache.queueAction(
+                              type: 'post_media',
+                              payload: payload,
+                            );
+                            if (dialogOpen) {
+                              dialogOpen = false;
+                              Navigator.of(dCtx).pop();
+                            }
+                            if (mounted) {
+                              setState(() => _posting = false);
+                              Navigator.of(context).pop(true);
+                            }
+                          },
+                          child: const Text('Save offline'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    try {
+      // 1. Upload photos
+      final urls = List<String?>.filled(localPaths.length, null);
+      for (var i = 0; i < localPaths.length; i++) {
+        final lp = localPaths[i];
+        stage.value = 'Uploading photos (${i + 1}/${localPaths.length})...';
+        var mime = VMediaCache.mimeFromName(lp);
+        var ext = VMediaCache.extFromName(lp);
+        if (mime == 'application/octet-stream' || ext == 'bin') {
+          final bytes = await VMediaCache.readBytes(lp);
+          mime = VMediaCache.detectMime(bytes);
+          ext = VMediaCache.extForMime(mime, fallback: 'jpg');
+        }
+        final remotePath = '$uid/${stamp}_$i.$ext';
+        await _sb.storage.from('post-images').upload(
+              remotePath,
+              File(lp),
+              fileOptions: FileOptions(contentType: mime, upsert: true),
+            );
+        final url = _sb.storage.from('post-images').getPublicUrl(remotePath);
+        await VMediaCache.register(url, lp);
+        urls[i] = url;
+      }
+
+      // 2. Upload audio
+      String? audioUrl;
+      if (localAudioPath != null && File(localAudioPath).existsSync()) {
+        stage.value = 'Uploading audio...';
+        final aMime = _types[_audioExt] ?? 'audio/mp4';
+        final remotePath = '$uid/$stamp.$_audioExt';
+        await _sb.storage.from('post-audio').upload(
+              remotePath,
+              File(localAudioPath),
+              fileOptions: FileOptions(contentType: aMime, upsert: true),
+            );
+        audioUrl = _sb.storage.from('post-audio').getPublicUrl(remotePath);
+        await VMediaCache.register(audioUrl, localAudioPath);
+      }
+
+      // 3. Upload video
+      final vPath = _videoLocalPath!;
+      final vBytes = await File(vPath).length();
+      final mb = (vBytes / 1024 / 1024).toStringAsFixed(1);
+      stage.value = 'Uploading video ($mb MB)...';
+      var vMime = VMediaCache.mimeFromName(vPath);
+      if (vMime == 'application/octet-stream') vMime = 'video/mp4';
+      var vExt = VMediaCache.extFromName(vPath);
+      if (vExt == 'bin' || vExt.isEmpty) {
+        vExt = VMediaCache.extForMime(vMime, fallback: 'mp4');
+      }
+      final vRemotePath = '$uid/${stamp}_v.$vExt';
+      await _sb.storage.from('post-videos').upload(
+            vRemotePath,
+            File(vPath),
+            fileOptions: FileOptions(contentType: vMime, upsert: true),
+          );
+      final videoUrl =
+          _sb.storage.from('post-videos').getPublicUrl(vRemotePath);
+      await VMediaCache.register(videoUrl, vPath);
+
+      stage.value = 'Saving post...';
+
+      final finalUrls = <String>[
+        for (final u in urls)
+          if (u != null) u
+      ];
+
+      final insertRow = <String, dynamic>{
+        'author_id': uid,
+        'body': body.isEmpty ? null : body,
+        'image_urls': finalUrls,
+        'image_ratios': ratios,
+        if (_gameTags.isNotEmpty) 'game_tags': _gameTags,
+        if (_communityId != null) 'community_id': _communityId,
+        if (audioUrl != null) 'audio_url': audioUrl,
+        if (audioUrl != null) 'audio_name': _audioName,
+        'video_url': videoUrl,
+        'video_duration_sec': trimmedSec,
+        'video_trim_start_ms': trimStartMs,
+        'video_trim_end_ms': trimEndMs,
+        if (link.isNotEmpty) 'link': link,
+        'allow_comments': _allowComments,
+        'allow_share': _allowShare,
+        'audience': _communityId != null ? 'community' : _audience,
+        'visibility': _communityId != null ? 'community' : _audience,
+        'is_sponsored': _sponsorType != 'none',
+        if (_sponsorType != 'none') 'sponsor_type': _sponsorType,
+        if (_selectedOfficial?['id'] != null)
+          'sponsor_official_id': _selectedOfficial!['id'],
+        if (_sponsorType != 'none') 'sponsor_status': _sponsorStatus,
+        if (sponsorNote.isNotEmpty) 'sponsor_note': sponsorNote,
+      };
+
+      final row =
+          await _sb.from('posts').insert(insertRow).select().single();
+      final real = Map<String, dynamic>.from(row as Map);
+
+      if (_sponsorType == 'official' && _selectedOfficial?['id'] != null) {
+        try {
+          await _sb.from('sponsorship_requests').insert({
+            'post_id': real['id'],
+            'creator_id': uid,
+            'official_id': _selectedOfficial!['id'],
+            'note': sponsorNote.isEmpty ? null : sponsorNote,
+            'status': 'pending',
+          });
+        } catch (_) {}
+      }
+
+      real['profiles'] = profileMap;
+      if (_communityId != null) {
+        real['communities'] = {
+          'id': _communityId,
+          'name': _communityName ?? 'Community',
+          'is_verified': false,
+        };
+      }
+      real['liked'] = false;
+      real['like_count'] = 0;
+      real['comment_count'] = 0;
+
+      await OfflineCache.removeListItem(
+        'home_posts',
+        (e) => e['id']?.toString() == optimisticId,
+      );
+      await OfflineCache.prependToList('home_posts', real, maxItems: 80);
+      try {
+        await OfflineCache.removeListItem(
+          'profile_posts_$uid',
+          (e) => e['id']?.toString() == optimisticId,
+        );
+        await OfflineCache.prependToList('profile_posts_$uid', real,
+            maxItems: 80);
+      } catch (_) {}
+      VMediaOutbox.homeFeedTick.value++;
+
+      if (dialogOpen) {
+        dialogOpen = false;
+        if (mounted) Navigator.of(context, rootNavigator: true).pop();
+      }
       if (mounted) {
         setState(() => _posting = false);
-        showAuthError(context, 'Could not prepare post: $e');
+        Navigator.of(context).pop(true);
       }
+    } catch (e) {
+      final msg = e.toString();
+      final isNet = msg.contains('SocketException') ||
+          msg.contains('Failed host lookup') ||
+          msg.contains('ClientException') ||
+          msg.contains('TimeoutException');
+
+      if (isNet) {
+        await OfflineCache.queueAction(type: 'post_media', payload: payload);
+        if (dialogOpen) {
+          dialogOpen = false;
+          if (mounted) Navigator.of(context, rootNavigator: true).pop();
+        }
+        if (mounted) {
+          setState(() => _posting = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                  'No connection. Video post queued to upload when online.'),
+              backgroundColor: Color(0xFF1A1A1A),
+            ),
+          );
+          Navigator.of(context).pop(true);
+        }
+        return;
+      }
+
+      errorText.value = msg.replaceFirst('PostgrestException: ', '');
     }
   }
+
+  // =========================================================================
+  // AUDIENCE + UI
+  // =========================================================================
 
   Future<void> _pickAudience() async {
     List<Map<String, dynamic>> communities = [];
@@ -1026,6 +1355,13 @@ class _VerifiedCreatePostScreenState
             ? 'Only you'
             : 'Public';
     return 'Visible to $vis$sponsorBit';
+  }
+
+  String _fmtSec(double sec) {
+    final s = sec.round();
+    final m = s ~/ 60;
+    final r = s % 60;
+    return '$m:${r.toString().padLeft(2, '0')}';
   }
 
   Widget _pillBtn({
@@ -1226,6 +1562,149 @@ class _VerifiedCreatePostScreenState
                 color: on ? const Color(0xFFB9B2FF) : _grey,
                 fontSize: 12,
                 fontWeight: FontWeight.w500)),
+      ),
+    );
+  }
+
+  Widget _videoTrimCard() {
+    if (!_videoReady || _videoCtrl == null) return const SizedBox.shrink();
+    final duration = _videoDurationSec;
+    final previewAspect =
+        _videoCtrl!.value.aspectRatio.clamp(0.75, 1.8).toDouble();
+
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.movie_outlined, color: _purple, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _videoName ?? 'Video',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700),
+                ),
+              ),
+              GestureDetector(
+                onTap: () {
+                  _disposeVideoCtrl();
+                  setState(() {
+                    _videoLocalPath = null;
+                    _videoName = null;
+                    _videoSizeBytes = 0;
+                    _trimStartSec = 0;
+                    _trimEndSec = 0;
+                    _videoDurationSec = 0;
+                  });
+                },
+                child: const Icon(Icons.close, color: _grey, size: 18),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: AspectRatio(
+              aspectRatio: previewAspect,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.cover,
+                    clipBehavior: Clip.hardEdge,
+                    child: SizedBox(
+                      width: _videoCtrl!.value.size.width,
+                      height: _videoCtrl!.value.size.height,
+                      child: VideoPlayer(_videoCtrl!),
+                    ),
+                  ),
+                  Center(
+                    child: GestureDetector(
+                      onTap: _togglePreviewPlay,
+                      child: Container(
+                        width: 46,
+                        height: 46,
+                        decoration: const BoxDecoration(
+                          color: Color(0x88000000),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          _videoPreviewPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: Colors.white,
+                          size: 28,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Text(
+                'Trim: ${_fmtSec(_trimStartSec)} → ${_fmtSec(_trimEndSec)}',
+                style: const TextStyle(
+                    color: Colors.white, fontSize: 12.5),
+              ),
+              const Spacer(),
+              Text(
+                '${(_trimEndSec - _trimStartSec).ceil()}s (max $_maxVideoSeconds s)',
+                style: const TextStyle(
+                    color: _gold,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          RangeSlider(
+            values: RangeValues(
+              _trimStartSec.clamp(0, duration),
+              _trimEndSec.clamp(_trimStartSec, duration),
+            ),
+            min: 0,
+            max: duration <= 0 ? 1 : duration,
+            activeColor: _purple,
+            inactiveColor: const Color(0xFF2A2F3A),
+            labels: RangeLabels(
+              _fmtSec(_trimStartSec),
+              _fmtSec(_trimEndSec),
+            ),
+            onChanged: (v) {
+              var s = v.start;
+              var e = v.end;
+              if (e - s > _maxVideoSeconds) {
+                if ((s - _trimStartSec).abs() > (e - _trimEndSec).abs()) {
+                  s = (e - _maxVideoSeconds).clamp(0, duration);
+                } else {
+                  e = (s + _maxVideoSeconds).clamp(0, duration);
+                }
+              }
+              setState(() {
+                _trimStartSec = s;
+                _trimEndSec = e;
+              });
+              _videoCtrl
+                  ?.seekTo(Duration(milliseconds: (s * 1000).round()));
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1541,55 +2020,7 @@ class _VerifiedCreatePostScreenState
                         ),
                       ],
                     ),
-                    if (_videoLocalPath != null) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: _panel,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: _border),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.play_circle_fill_rounded,
-                                color: _purple, size: 28),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    _videoName ?? 'Video',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600),
-                                  ),
-                                  Text(
-                                    '≤45s • ${(_videoSizeBytes / 1024 / 1024).toStringAsFixed(1)} MB',
-                                    style: const TextStyle(
-                                        color: _grey, fontSize: 11),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            GestureDetector(
-                              onTap: () => setState(() {
-                                _videoLocalPath = null;
-                                _videoName = null;
-                                _videoSizeBytes = 0;
-                              }),
-                              child: const Icon(Icons.close,
-                                  color: _grey, size: 18),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                    _videoTrimCard(),
                     const SizedBox(height: 14),
                     Wrap(
                       spacing: 8,

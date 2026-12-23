@@ -31,7 +31,6 @@ jobs:
           echo "Disk before cleanup:"
           df -h
 
-          # Remove big pre-installed toolchains not needed for Android build
           sudo rm -rf /usr/share/dotnet || true
           sudo rm -rf /opt/ghc || true
           sudo rm -rf /usr/local/share/boost || true
@@ -41,7 +40,6 @@ jobs:
           sudo rm -rf /usr/local/.ghcup || true
           sudo rm -rf /opt/hostedtoolcache || true
 
-          # Remove unused Android emulator + system images + older platforms
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           if [ -n "$SDK" ] && [ -d "$SDK" ]; then
             sudo rm -rf "$SDK/system-images" || true
@@ -52,7 +50,6 @@ jobs:
             sudo rm -rf "$SDK/platforms/android-33" || true
           fi
 
-          # Clean apt & docker
           sudo apt-get clean || true
           sudo rm -rf /var/lib/apt/lists/* || true
           sudo docker system prune -af --volumes || true
@@ -151,9 +148,13 @@ jobs:
               print('no android gradle file found')
           PY
 
-      - uses: shorebirdtech/setup-shorebird@v1
-        with:
-          cache: true
+      - name: Install Shorebird CLI
+        shell: bash
+        run: |
+          set -e
+          curl -Ss https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh | bash
+          echo "$HOME/.shorebird/bin" >> "$GITHUB_PATH"
+          "$HOME/.shorebird/bin/shorebird" --version
 
       - name: Create the Shorebird app and save its settings
         if: ${{ inputs.action == 'setup' }}
