@@ -24,6 +24,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Free disk space on runner
+        shell: bash
+        run: |
+          set -e
+          echo "Disk before cleanup:"
+          df -h
+
+          # Remove big pre-installed toolchains not needed for Android build
+          sudo rm -rf /usr/share/dotnet || true
+          sudo rm -rf /opt/ghc || true
+          sudo rm -rf /usr/local/share/boost || true
+          sudo rm -rf /usr/local/share/chromium || true
+          sudo rm -rf /opt/microsoft || true
+          sudo rm -rf /usr/share/swift || true
+          sudo rm -rf /usr/local/.ghcup || true
+          sudo rm -rf /opt/hostedtoolcache || true
+
+          # Remove unused Android emulator + system images + older platforms
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -n "$SDK" ] && [ -d "$SDK" ]; then
+            sudo rm -rf "$SDK/system-images" || true
+            sudo rm -rf "$SDK/emulator" || true
+            sudo rm -rf "$SDK/sources" || true
+            sudo rm -rf "$SDK/platforms/android-31" || true
+            sudo rm -rf "$SDK/platforms/android-32" || true
+            sudo rm -rf "$SDK/platforms/android-33" || true
+          fi
+
+          # Clean apt & docker
+          sudo apt-get clean || true
+          sudo rm -rf /var/lib/apt/lists/* || true
+          sudo docker system prune -af --volumes || true
+
+          echo "Disk after cleanup:"
+          df -h
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
