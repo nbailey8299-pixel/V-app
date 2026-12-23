@@ -13,6 +13,7 @@ import 'profile_screen.dart';
 typedef TileWrap = Widget Function(int index, Widget tile);
 
 const _red = Color(0xFFFF3B4F);
+const _iconWhite = Color(0xE6FFFFFF);
 
 class PostEngagement extends StatefulWidget {
   const PostEngagement({
@@ -64,9 +65,7 @@ class _PostEngagementState extends State<PostEngagement> {
   @override
   void initState() {
     super.initState();
-
     if (widget.initialLiked == null) _loadLiked();
-
     if (widget.initialLikes == null || widget.initialComments == null) {
       _loadCounts();
     }
@@ -91,14 +90,12 @@ class _PostEngagementState extends State<PostEngagement> {
     try {
       final uid = _sb.auth.currentUser?.id;
       if (uid == null) return;
-
       final r = await _sb
           .from('post_likes')
           .select('post_id')
           .eq('post_id', widget.postId)
           .eq('user_id', uid)
           .maybeSingle();
-
       if (mounted) setState(() => _liked = r != null);
     } catch (_) {}
   }
@@ -110,9 +107,7 @@ class _PostEngagementState extends State<PostEngagement> {
           .select('like_count, comment_count')
           .eq('post_id', widget.postId)
           .maybeSingle();
-
       if (r == null || !mounted) return;
-
       setState(() {
         _likes = (r['like_count'] as num?)?.toInt() ?? _likes;
         _comments = (r['comment_count'] as num?)?.toInt() ?? _comments;
@@ -122,22 +117,17 @@ class _PostEngagementState extends State<PostEngagement> {
 
   Future<void> _setLiked(bool want) async {
     if (_busy || want == _liked) return;
-
     final uid = _sb.auth.currentUser?.id;
-
     if (uid == null) {
       _toast('Sign in to like posts.');
       return;
     }
-
     _busy = true;
     HapticFeedback.lightImpact();
-
     setState(() {
       _liked = want;
       _likes = _bump(want ? 1 : -1);
     });
-
     try {
       if (want) {
         await _sb.from('post_likes').insert({
@@ -177,17 +167,13 @@ class _PostEngagementState extends State<PostEngagement> {
   void _doubleTap() {
     HapticFeedback.mediumImpact();
     _setLiked(true);
-
     final box = _mediaKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
-
     final global = _lastTap;
     final pos = global == null
         ? box.size.center(Offset.zero)
         : box.globalToLocal(global);
-
     final tilt = (_rng.nextDouble() - 0.5) * 0.6;
-
     setState(() => _bursts.add(_Burst(_burstId++, pos, tilt)));
   }
 
@@ -219,7 +205,6 @@ class _PostEngagementState extends State<PostEngagement> {
       }
     } catch (_) {}
     if (!mounted) return;
-    void soon(String what) => _toast('$what is coming soon');
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF111111),
@@ -366,7 +351,14 @@ class _PostEngagementState extends State<PostEngagement> {
 
   Widget _wrap(int index, Widget tile) {
     return GestureDetector(
-      onTap: () => openPhotoViewer(context, widget.urls, index: index),
+      behavior: HitTestBehavior.translucent,
+      onTap: () {
+        // Only open photo viewer for images; video handles its own tap
+        if (!widget.urls[index].contains('.mp4') &&
+            !widget.urls[index].contains('video')) {
+          openPhotoViewer(context, widget.urls, index: index);
+        }
+      },
       onDoubleTapDown: (d) => _lastTap = d.globalPosition,
       onDoubleTap: _doubleTap,
       child: tile,
@@ -441,8 +433,8 @@ class _PostEngagementState extends State<PostEngagement> {
       child: Icon(
         _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
         key: ValueKey(_liked),
-        size: 29,
-        color: _liked ? _red : Colors.white,
+        size: 28,
+        color: _liked ? _red : _iconWhite,
       ),
     );
   }
@@ -487,20 +479,17 @@ class _PostEngagementState extends State<PostEngagement> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
         child: Row(children: [
           _action(_heart(), () => _setLiked(!_liked)),
-          _action(const VBubbleIcon(size: 24), _openComments),
+          _action(const VBubbleIcon(size: 24, color: _iconWhite), _openComments),
           const Spacer(),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: _share,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-              child: Transform.scale(
-                scaleX: -1,
-                child: const Icon(
-                  Icons.reply_rounded,
-                  size: 30,
-                  color: Colors.white,
-                ),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              child: Icon(
+                Icons.reply_rounded,
+                size: 28,
+                color: _iconWhite,
               ),
             ),
           ),
@@ -512,7 +501,6 @@ class _PostEngagementState extends State<PostEngagement> {
 
 class _HeartBurst extends StatefulWidget {
   const _HeartBurst({required this.tilt, required this.onDone});
-
   final double tilt;
   final VoidCallback onDone;
 
@@ -530,11 +518,9 @@ class _HeartBurstState extends State<_HeartBurst>
   @override
   void initState() {
     super.initState();
-
     _c.addStatusListener((s) {
       if (s == AnimationStatus.completed) widget.onDone();
     });
-
     _c.forward();
   }
 
@@ -557,7 +543,6 @@ class _HeartBurstState extends State<_HeartBurst>
           final settle = t < 0.3 ? 0.0 : (t - 0.3) / 0.7;
           final rise = -46.0 * settle;
           final fade = settle < 0.5 ? 1.0 : 1.0 - (settle - 0.5) * 2.0;
-
           return Opacity(
             opacity: fade < 0.0 ? 0.0 : fade,
             child: Transform.translate(
@@ -570,9 +555,7 @@ class _HeartBurstState extends State<_HeartBurst>
                     Icons.favorite_rounded,
                     size: 90,
                     color: _red,
-                    shadows: [
-                      Shadow(blurRadius: 24, color: Colors.black54),
-                    ],
+                    shadows: [Shadow(blurRadius: 24, color: Colors.black54)],
                   ),
                 ),
               ),
@@ -589,7 +572,6 @@ String? sharedPostId(String body) =>
 
 class SharedPost extends StatefulWidget {
   const SharedPost({super.key, required this.postId, required this.color});
-
   final String postId;
   final Color color;
 
@@ -626,8 +608,7 @@ class _SharedPostState extends State<SharedPost> {
           final body = (p['body'] ?? '').toString();
           return GestureDetector(
             onTap: () => openVLink(context, vPostLink(widget.postId)),
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${a?['display_name'] ?? a?['username'] ?? 'V user'}',
                   style: style.copyWith(fontWeight: FontWeight.w700)),
               if (body.isNotEmpty)
