@@ -47,11 +47,40 @@ class _CommunityTabState extends State<CommunityTab> {
   final Map<String, String> _roles = {};
   bool _suppress = false;
 
+  bool _hideSuggestions = false;
+  final Set<String> _dismissedSuggestions = {};
+
   @override
   void initState() {
     super.initState();
     initCommBannerOpacity();
+    _loadSuggestionPrefs();
     _load();
+  }
+
+  Future<void> _loadSuggestionPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _hideSuggestions = prefs.getBool('comm_hide_suggestions') ?? false;
+      _dismissedSuggestions
+        ..clear()
+        ..addAll(prefs.getStringList('comm_dismissed_suggestions') ?? []);
+    });
+  }
+
+  Future<void> _toggleHideSuggestions() async {
+    final next = !_hideSuggestions;
+    setState(() => _hideSuggestions = next);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('comm_hide_suggestions', next);
+  }
+
+  Future<void> _dismissSuggestion(String id) async {
+    setState(() => _dismissedSuggestions.add(id));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+        'comm_dismissed_suggestions', _dismissedSuggestions.toList());
   }
 
   void _toast(String msg, {int secs = 2}) {
@@ -550,7 +579,8 @@ class _CommunityTabState extends State<CommunityTab> {
         ),
       );
 
-  Widget _card(Map<String, dynamic> c, {required bool joined, required double bannerOpacity}) {
+  Widget _card(Map<String, dynamic> c,
+      {required bool joined, required double bannerOpacity}) {
     final id = c['id'].toString();
     final members = (c['member_count'] ?? 0) as int;
     final online = (c['online_count'] ?? 0) as int;
@@ -606,9 +636,11 @@ class _CommunityTabState extends State<CommunityTab> {
                       end: Alignment.bottomCenter,
                       colors: showBanner
                           ? [
-                              Color.fromRGBO(11, 13, 18, bannerOpacity > 0.75 ? 0.15 : 0.45),
-                              Color.fromRGBO(11, 13, 18, bannerOpacity > 0.75 ? 0.55 : 0.82),
-                              Color.fromRGBO(11, 13, 18, 0.96),
+                              Color.fromRGBO(11, 13, 18,
+                                  bannerOpacity > 0.75 ? 0.15 : 0.45),
+                              Color.fromRGBO(11, 13, 18,
+                                  bannerOpacity > 0.75 ? 0.55 : 0.82),
+                              const Color.fromRGBO(11, 13, 18, 0.96),
                             ]
                           : const [
                               Color(0xFF14161D),
@@ -781,6 +813,7 @@ class _CommunityTabState extends State<CommunityTab> {
   }
 
   Widget _discoverSquare(Map<String, dynamic> c, double bannerOpacity) {
+    final id = c['id'].toString();
     final members = (c['member_count'] ?? 0) as int;
     final banner = (c['banner_url'] ?? '').toString();
     final showBanner = banner.isNotEmpty && bannerOpacity > 0.01;
@@ -818,8 +851,10 @@ class _CommunityTabState extends State<CommunityTab> {
                       end: Alignment.bottomCenter,
                       colors: showBanner
                           ? [
-                              Color.fromRGBO(0, 0, 0, bannerOpacity > 0.75 ? 0.15 : 0.35),
-                              Color.fromRGBO(15, 17, 23, bannerOpacity > 0.75 ? 0.55 : 0.85),
+                              Color.fromRGBO(
+                                  0, 0, 0, bannerOpacity > 0.75 ? 0.15 : 0.35),
+                              Color.fromRGBO(15, 17, 23,
+                                  bannerOpacity > 0.75 ? 0.55 : 0.85),
                               const Color(0xFA0F1117),
                             ]
                           : const [
@@ -886,6 +921,24 @@ class _CommunityTabState extends State<CommunityTab> {
                   ],
                 ),
               ),
+              Positioned(
+                right: 4,
+                top: 4,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _dismissSuggestion(id),
+                  child: Container(
+                    width: 24,
+                    height: 24,
+                    decoration: const BoxDecoration(
+                      color: Color(0x99000000),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.close,
+                        size: 14, color: Colors.white70),
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -902,6 +955,11 @@ class _CommunityTabState extends State<CommunityTab> {
     }
 
     final nothing = _mine.isEmpty && _discover.isEmpty;
+
+    final visibleDiscover = [
+      for (final c in _discover)
+        if (!_dismissedSuggestions.contains(c['id'].toString())) c
+    ];
 
     return ValueListenableBuilder<double>(
       valueListenable: commBannerOpacity,
@@ -924,18 +982,55 @@ class _CommunityTabState extends State<CommunityTab> {
                             style: TextStyle(color: _grey, fontSize: 12.5)),
                       ]),
                     ),
-                  if (_discover.isNotEmpty) ...[
-                    _label('SUGGESTED COMMUNITIES'),
-                    SizedBox(
-                      height: 182,
-                      child: ListView.builder(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        itemCount: _discover.take(8).length,
-                        itemBuilder: (context, i) =>
-                            _discoverSquare(_discover[i], bannerOpacity),
+                  if (visibleDiscover.isNotEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 16, 12, 10),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Text('SUGGESTED COMMUNITIES',
+                                style: TextStyle(
+                                    color: _grey,
+                                    fontSize: 11.5,
+                                    letterSpacing: 0.8,
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                          if (!_hideSuggestions)
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: _toggleHideSuggestions,
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                child: Text('Hide',
+                                    style: TextStyle(
+                                        color: _grey, fontSize: 11.5)),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
+                    if (!_hideSuggestions)
+                      SizedBox(
+                        height: 182,
+                        child: ListView.builder(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          itemCount: visibleDiscover.take(8).length,
+                          itemBuilder: (context, i) => _discoverSquare(
+                              visibleDiscover[i], bannerOpacity),
+                        ),
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                        child: GestureDetector(
+                          onTap: _toggleHideSuggestions,
+                          child: const Text('Show suggestions',
+                              style: TextStyle(
+                                  color: kCommAccent, fontSize: 12.5)),
+                        ),
+                      ),
                   ],
                   if (_mine.isNotEmpty) ...[
                     _label('YOUR COMMUNITIES'),

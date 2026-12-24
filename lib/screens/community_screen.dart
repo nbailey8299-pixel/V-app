@@ -524,7 +524,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
     try {
       final ext = res.name.split('.').last;
       final path =
-          'community/$_cid/${DateTime.now().millisecondsSinceEpoch}.$ext';
+          'community/$_cid/${DateTime.now().millisecondsSinceEpoch}_${res.name}';
       await _sb.storage.from('chat-media').upload(
             path,
             File(res.localPath),

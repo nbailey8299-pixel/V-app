@@ -12,7 +12,7 @@ import '../v_media_fast.dart';
 import '../widgets/auth_kit.dart' show VMark;
 import '../widgets/v_icons.dart';
 import '../widgets/v_skeleton.dart';
-import 'comms_screen.dart';          // <-- required for CommsScreen
+import 'comms_screen.dart';
 import 'create_post_screen.dart';
 import 'home_widgets.dart';
 import 'notifications_page.dart';
@@ -271,7 +271,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             hasUnread: _hasUnread,
           ),
-          CommsScreen(),                 // <-- no `const` needed
+          CommsScreen(),
           const SearchScreen(),
         ],
       ),
@@ -725,8 +725,14 @@ class _HomeFeedState extends State<_HomeFeed>
         await OfflineCache.save('comm_muted', muted);
         await OfflineCache.save('comm_roles', roles);
         VMediaCache.prefetch([
-          for (final c in mine) c['avatar_url']?.toString(),
-          for (final c in discover.take(20)) c['avatar_url']?.toString(),
+          for (final c in mine) ...[
+            c['avatar_url']?.toString(),
+            c['banner_url']?.toString(),
+          ],
+          for (final c in discover.take(20)) ...[
+            c['avatar_url']?.toString(),
+            c['banner_url']?.toString(),
+          ],
         ]);
       } catch (_) {}
     } catch (_) {}
