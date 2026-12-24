@@ -519,22 +519,38 @@ class _CommsScreenState extends State<CommsScreen> {
     if (mounted) _reloadGroups();
   }
 
+  Widget _plusFab() {
+    return GestureDetector(
+      onTap: _tab == 0 ? _newChat : _newGroup,
+      child: Container(
+        width: 48,
+        height: 48,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF2A3252), Color(0xFF151928)],
+          ),
+          border: Border.all(color: const Color(0xFF48527A), width: 1.2),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x55000000),
+              blurRadius: 12,
+              offset: Offset(0, 4),
+            ),
+          ],
+        ),
+        child: const Icon(Icons.add_rounded, color: Colors.white, size: 26),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      floatingActionButton: (_tab == 0 || _tab == 1)
-          ? FloatingActionButton(
-              mini: true,
-              onPressed: _tab == 0 ? _newChat : _newGroup,
-              backgroundColor: const Color(0xFF1A1A1A),
-              foregroundColor: Colors.white,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(15)),
-              child: const Icon(Icons.add, size: 22),
-            )
-          : null,
+      floatingActionButton: (_tab == 0 || _tab == 1) ? _plusFab() : null,
       body: SafeArea(
         bottom: false,
         child: Column(children: [
@@ -750,7 +766,9 @@ class _CommsScreenState extends State<CommsScreen> {
   Widget _groupCard(Map<String, dynamic> g) {
     final name = (g['name'] ?? 'Group').toString();
     final members = int.tryParse('${g['member_count']}') ?? 0;
-    final online = int.tryParse('${g['online_count']}') ?? 0;
+    final online = int.tryParse(
+            '${g['online_count'] ?? g['online'] ?? g['active_count'] ?? 0}') ??
+        0;
     final unread = int.tryParse('${g['unread']}') ?? 0;
     final locked = g['locked'] == true;
     final cid = g['conversation_id'].toString();
@@ -778,12 +796,12 @@ class _CommsScreenState extends State<CommsScreen> {
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: _line),
           gradient: const LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF14151B), Color(0xFF0E0F13)],
+            colors: [Color(0xFF151720), Color(0xFF0D0E13)],
           ),
         ),
         child: Column(
@@ -791,7 +809,7 @@ class _CommsScreenState extends State<CommsScreen> {
           children: [
             Row(
               children: [
-                _groupAvatar(g['avatar_url']?.toString(), 46),
+                _groupAvatar(g['avatar_url']?.toString(), 48),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -806,7 +824,7 @@ class _CommsScreenState extends State<CommsScreen> {
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 color: Colors.white,
-                                fontSize: 15,
+                                fontSize: 15.5,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -818,9 +836,25 @@ class _CommsScreenState extends State<CommsScreen> {
                           ],
                         ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '$members ${members == 1 ? 'member' : 'members'}${online > 0 ? ' • $online online' : ''}',
+                      const SizedBox(height: 3),
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text:
+                                  '$members ${members == 1 ? 'Member' : 'Members'}',
+                            ),
+                            const TextSpan(text: ' • '),
+                            TextSpan(
+                              text: '$online Online',
+                              style: TextStyle(
+                                color: online > 0
+                                    ? const Color(0xFF4ADE80)
+                                    : _grey,
+                              ),
+                            ),
+                          ],
+                        ),
                         style: const TextStyle(color: _grey, fontSize: 12),
                       ),
                     ],

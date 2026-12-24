@@ -881,64 +881,128 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _showPlusMenu() async {
-    await showModalBottomSheet<void>(
+    final picked = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: _dark,
+      backgroundColor: const Color(0xFF14171F),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const SizedBox(height: 8),
-          ListTile(
-            leading: const Icon(Icons.photo_outlined,
-                color: Colors.white, size: 21),
-            title: const Text('Photos',
-                style: TextStyle(color: Colors.white, fontSize: 15)),
-            onTap: () {
-              Navigator.pop(sheet);
-              _pickPhoto(false);
-            },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF3A4050),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Share',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              GridView.count(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisCount: 3,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: 0.95,
+                children: [
+                  _attachTile(
+                    icon: Icons.photo_outlined,
+                    label: 'Photos',
+                    color: const Color(0xFF7FA6F0),
+                    onTap: () => Navigator.pop(sheet, 'photos'),
+                  ),
+                  _attachTile(
+                    icon: Icons.camera_alt_outlined,
+                    label: 'Camera',
+                    color: const Color(0xFF4ADE80),
+                    onTap: () => Navigator.pop(sheet, 'camera'),
+                  ),
+                  _attachTile(
+                    icon: Icons.videocam_outlined,
+                    label: 'Video',
+                    color: const Color(0xFFB58CFF),
+                    onTap: () => Navigator.pop(sheet, 'video'),
+                  ),
+                  _attachTile(
+                    icon: Icons.attach_file_rounded,
+                    label: 'Files',
+                    color: const Color(0xFFF5B942),
+                    onTap: () => Navigator.pop(sheet, 'files'),
+                  ),
+                  _attachTile(
+                    icon: Icons.emoji_emotions_outlined,
+                    label: 'Sticker',
+                    color: const Color(0xFF5CE1E6),
+                    onTap: () => Navigator.pop(sheet, 'sticker'),
+                  ),
+                ],
+              ),
+            ],
           ),
-          ListTile(
-            leading: const Icon(Icons.camera_alt_outlined,
-                color: Colors.white, size: 21),
-            title: const Text('Camera',
-                style: TextStyle(color: Colors.white, fontSize: 15)),
-            onTap: () {
-              Navigator.pop(sheet);
-              _pickPhoto(true);
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.videocam_outlined,
-                color: Colors.white, size: 21),
-            title: const Text('Video',
-                style: TextStyle(color: Colors.white, fontSize: 15)),
-            onTap: () {
-              Navigator.pop(sheet);
-              _pickVideo(false);
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.attach_file_rounded,
-                color: Colors.white, size: 21),
-            title: const Text('Files',
-                style: TextStyle(color: Colors.white, fontSize: 15)),
-            onTap: () {
-              Navigator.pop(sheet);
-              _pickFile();
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.emoji_emotions_outlined,
-                color: Colors.white, size: 21),
-            title: const Text('Sticker',
-                style: TextStyle(color: Colors.white, fontSize: 15)),
-            onTap: () {
-              Navigator.pop(sheet);
-              _pickSticker();
-            },
-          ),
-          const SizedBox(height: 8),
-        ]),
+        ),
+      ),
+    );
+    if (picked == 'photos') _pickPhoto(false);
+    if (picked == 'camera') _pickPhoto(true);
+    if (picked == 'video') _pickVideo(false);
+    if (picked == 'files') _pickFile();
+    if (picked == 'sticker') _pickSticker();
+  }
+
+  Widget _attachTile({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF1B1F2C),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFF2B3145)),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: color.withAlpha(34),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: color, size: 21),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1836,12 +1900,26 @@ class _ChatScreenState extends State<ChatScreen> {
                       width: 42,
                       height: 42,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF151823),
                         shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFF262B3D)),
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF262E4A), Color(0xFF121522)],
+                        ),
+                        border: Border.all(
+                          color: const Color(0xFF404A70),
+                          width: 1.2,
+                        ),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x223F51FF),
+                            blurRadius: 8,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
                       ),
-                      child:
-                          const Icon(Icons.add, color: Colors.white, size: 24),
+                      child: const Icon(Icons.add_rounded,
+                          color: Colors.white, size: 24),
                     ),
                   ),
                   const SizedBox(width: 8),

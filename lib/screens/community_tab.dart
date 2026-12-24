@@ -74,10 +74,43 @@ class _CommunityTabState extends State<CommunityTab> {
         _loading = false;
       });
       VMediaCache.prefetch([
-        for (final c in _mine) c['avatar_url']?.toString(),
-        for (final c in _discover.take(20)) c['avatar_url']?.toString(),
+        for (final c in _mine) ...[
+          c['avatar_url']?.toString(),
+          c['banner_url']?.toString(),
+        ],
+        for (final c in _discover.take(20)) ...[
+          c['avatar_url']?.toString(),
+          c['banner_url']?.toString(),
+        ],
       ]);
     }
+  }
+
+  Future<void> _enrichBanners(List<Map<String, dynamic>> rows) async {
+    final missingIds = [
+      for (final c in rows)
+        if ((c['banner_url'] ?? '').toString().isEmpty &&
+            c['id'] != null)
+          c['id'].toString()
+    ];
+    if (missingIds.isEmpty) return;
+    try {
+      final banners = await _sb
+          .from('communities')
+          .select('id, banner_url')
+          .inFilter('id', missingIds);
+      final map = {
+        for (final b in banners) b['id'].toString(): b['banner_url']?.toString()
+      };
+      for (final c in rows) {
+        final id = c['id'].toString();
+        if ((c['banner_url'] ?? '').toString().isEmpty &&
+            map[id] != null &&
+            map[id]!.isNotEmpty) {
+          c['banner_url'] = map[id];
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _load() async {
@@ -121,6 +154,8 @@ class _CommunityTabState extends State<CommunityTab> {
           .limit(120);
 
       final list = [for (final r in all) Map<String, dynamic>.from(r as Map)];
+      await _enrichBanners(list);
+
       final mine = list.where((c) => ids.contains(c['id'].toString())).toList();
       final other =
           list.where((c) => !ids.contains(c['id'].toString())).toList();
@@ -138,8 +173,14 @@ class _CommunityTabState extends State<CommunityTab> {
         _offline = false;
       });
       VMediaCache.prefetch([
-        for (final c in mine) c['avatar_url']?.toString(),
-        for (final c in other.take(20)) c['avatar_url']?.toString(),
+        for (final c in mine) ...[
+          c['avatar_url']?.toString(),
+          c['banner_url']?.toString(),
+        ],
+        for (final c in other.take(20)) ...[
+          c['avatar_url']?.toString(),
+          c['banner_url']?.toString(),
+        ],
       ]);
     } catch (e) {
       if (!mounted) return;
@@ -495,6 +536,7 @@ class _CommunityTabState extends State<CommunityTab> {
     final members = (c['member_count'] ?? 0) as int;
     final online = (c['online_count'] ?? 0) as int;
     final bio = (c['description'] ?? '').toString().trim();
+    final banner = (c['banner_url'] ?? '').toString();
     final tags = [
       for (final t in (c['tags'] as List? ?? const [])) t.toString()
     ].take(3).toList();
@@ -515,157 +557,200 @@ class _CommunityTabState extends State<CommunityTab> {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: _line),
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF14161D), Color(0xFF0D0E13)],
-          ),
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
-            onTap: () {
-              if (_suppress) {
-                _suppress = false;
-                return;
-              }
-              joined ? _open(id) : _join(c);
-            },
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    CommunityAvatar(url: c['avatar_url']?.toString(), size: 50),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(children: [
-                            Flexible(
-                              child: Text(c['name'].toString(),
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w600)),
-                            ),
-                            if (c['is_verified'] == true) ...[
-                              const SizedBox(width: 5),
-                              const VerifiedBadge(size: 14),
+            border: Border.all(color: _line),
+            color: const Color(0xFF101218),
+          ),
+          child: Stack(
+            children: [
+              if (banner.isNotEmpty)
+                Positioned.fill(
+                  child: VMediaImage(
+                    banner,
+                    fit: BoxFit.cover,
+                    backgroundColor: const Color(0xFF101218),
+                  ),
+                ),
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: banner.isNotEmpty
+                          ? const [
+                              Color(0xAA0B0D12),
+                              Color(0xE60B0D12),
+                              Color(0xFA0B0D12),
+                            ]
+                          : const [
+                              Color(0xFF14161D),
+                              Color(0xFF0D0E13),
                             ],
-                            if (c['is_private'] == true) ...[
-                              const SizedBox(width: 5),
-                              const Icon(Icons.lock_outline,
-                                  size: 13, color: _grey),
-                            ],
-                          ]),
-                          const SizedBox(height: 2),
-                          Text(bio.isEmpty ? 'Community' : bio,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  color: _grey, fontSize: 12.5)),
-                          const SizedBox(height: 2),
-                          Text.rich(
-                            TextSpan(children: [
-                              TextSpan(text: '${fmtCount(members)} Members'),
-                              const TextSpan(text: ' \u2022 '),
-                              TextSpan(
-                                text: '${fmtCount(online)} Online',
-                                style: TextStyle(
-                                    color: online > 0 ? _green : _grey),
-                              ),
-                            ]),
-                            style: const TextStyle(
-                                color: _grey, fontSize: 12.5),
-                          ),
-                        ],
-                      ),
                     ),
-                    const SizedBox(width: 8),
-                    Column(children: [
-                      _pill(
-                        joined
-                            ? 'Enter'
-                            : (c['is_private'] == true ? 'Request' : 'Join'),
-                        () => joined ? _open(id) : _join(c),
-                      ),
-                      if (joined) ...[
-                        const SizedBox(height: 6),
-                        const Text('Joined',
-                            style: TextStyle(color: _grey, fontSize: 11.5)),
-                      ],
-                    ]),
-                  ]),
-                  if (showPreview) ...[
-                    const SizedBox(height: 12),
-                    Container(height: 1, color: const Color(0xFF22262E)),
-                    const SizedBox(height: 10),
-                    Text(
-                      ann.isNotEmpty
-                          ? '\u{1F4E2} Announcement: $ann'
-                          : 'No announcements yet.',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          color: ann.isNotEmpty ? _soft : _grey,
-                          fontSize: 12.5,
-                          height: 1.3),
-                    ),
-                    if (line2 != null) ...[
-                      const SizedBox(height: 6),
-                      Text(line2,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: _grey, fontSize: 12.5)),
-                    ],
-                  ],
-                  if (tags.isNotEmpty || joined) ...[
-                    const SizedBox(height: 10),
-                    Row(children: [
-                      Expanded(
-                        child: Wrap(spacing: 6, runSpacing: 6, children: [
-                          for (final t in tags)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF1B1F27),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Text(t,
-                                  style: const TextStyle(
-                                      color: _soft, fontSize: 11.5)),
-                            ),
-                        ]),
-                      ),
-                      if (joined)
-                        GestureDetector(
-                          onTap: () => _toggleMute(id),
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              (_muted[id] ?? false)
-                                  ? Icons.notifications_off_outlined
-                                  : Icons.notifications_none,
-                              color: _grey,
-                              size: 19,
-                            ),
-                          ),
-                        ),
-                    ]),
-                  ],
-                ],
+                  ),
+                ),
               ),
-            ),
+              Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: () {
+                    if (_suppress) {
+                      _suppress = false;
+                      return;
+                    }
+                    joined ? _open(id) : _join(c);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            CommunityAvatar(
+                                url: c['avatar_url']?.toString(), size: 50),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(children: [
+                                    Flexible(
+                                      child: Text(c['name'].toString(),
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w600)),
+                                    ),
+                                    if (c['is_verified'] == true) ...[
+                                      const SizedBox(width: 5),
+                                      const VerifiedBadge(size: 14),
+                                    ],
+                                    if (c['is_private'] == true) ...[
+                                      const SizedBox(width: 5),
+                                      const Icon(Icons.lock_outline,
+                                          size: 13, color: _grey),
+                                    ],
+                                  ]),
+                                  const SizedBox(height: 2),
+                                  Text(bio.isEmpty ? 'Community' : bio,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          color: _soft, fontSize: 12.5)),
+                                  const SizedBox(height: 2),
+                                  Text.rich(
+                                    TextSpan(children: [
+                                      TextSpan(
+                                          text: '${fmtCount(members)} Members'),
+                                      const TextSpan(text: ' \u2022 '),
+                                      TextSpan(
+                                        text: '${fmtCount(online)} Online',
+                                        style: TextStyle(
+                                            color:
+                                                online > 0 ? _green : _grey),
+                                      ),
+                                    ]),
+                                    style: const TextStyle(
+                                        color: _grey, fontSize: 12.5),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Column(children: [
+                              _pill(
+                                joined
+                                    ? 'Enter'
+                                    : (c['is_private'] == true
+                                        ? 'Request'
+                                        : 'Join'),
+                                () => joined ? _open(id) : _join(c),
+                              ),
+                              if (joined) ...[
+                                const SizedBox(height: 6),
+                                const Text('Joined',
+                                    style: TextStyle(
+                                        color: _grey, fontSize: 11.5)),
+                              ],
+                            ]),
+                          ],
+                        ),
+                        if (showPreview) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                              height: 1, color: const Color(0xFF22262E)),
+                          const SizedBox(height: 10),
+                          Text(
+                            ann.isNotEmpty
+                                ? '\u{1F4E2} Announcement: $ann'
+                                : 'No announcements yet.',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: ann.isNotEmpty ? _soft : _grey,
+                                fontSize: 12.5,
+                                height: 1.3),
+                          ),
+                          if (line2 != null) ...[
+                            const SizedBox(height: 6),
+                            Text(line2,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    color: _grey, fontSize: 12.5)),
+                          ],
+                        ],
+                        if (tags.isNotEmpty || joined) ...[
+                          const SizedBox(height: 10),
+                          Row(children: [
+                            Expanded(
+                              child:
+                                  Wrap(spacing: 6, runSpacing: 6, children: [
+                                for (final t in tags)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF1B1F27),
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Text(t,
+                                        style: const TextStyle(
+                                            color: _soft, fontSize: 11.5)),
+                                  ),
+                              ]),
+                            ),
+                            if (joined)
+                              GestureDetector(
+                                onTap: () => _toggleMute(id),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(4),
+                                  child: Icon(
+                                    (_muted[id] ?? false)
+                                        ? Icons.notifications_off_outlined
+                                        : Icons.notifications_none,
+                                    color: _grey,
+                                    size: 19,
+                                  ),
+                                ),
+                              ),
+                          ]),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -674,53 +759,93 @@ class _CommunityTabState extends State<CommunityTab> {
 
   Widget _discoverSquare(Map<String, dynamic> c) {
     final members = (c['member_count'] ?? 0) as int;
+    final banner = (c['banner_url'] ?? '').toString();
+
     return GestureDetector(
       onTap: () => _join(c),
-      child: Container(
-        width: 140,
-        margin: const EdgeInsets.only(right: 12),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: const Color(0xFF14161D),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: _line),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            CommunityAvatar(url: c['avatar_url']?.toString(), size: 54),
-            const SizedBox(height: 8),
-            Text(
-              c['name'].toString(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text('${fmtCount(members)} members',
-                style: const TextStyle(color: _grey, fontSize: 11)),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              decoration: BoxDecoration(
-                color: kCommAccent,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                c['is_private'] == true ? 'Request' : 'Join',
-                style: const TextStyle(
-                  color: Colors.black,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          width: 140,
+          margin: const EdgeInsets.only(right: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: _line),
+            color: const Color(0xFF14161D),
+          ),
+          child: Stack(
+            children: [
+              if (banner.isNotEmpty)
+                Positioned.fill(
+                  child: VMediaImage(
+                    banner,
+                    fit: BoxFit.cover,
+                    backgroundColor: const Color(0xFF14161D),
+                  ),
+                ),
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: banner.isNotEmpty
+                          ? const [
+                              Color(0x55000000),
+                              Color(0xDD0F1117),
+                              Color(0xFA0F1117),
+                            ]
+                          : const [
+                              Color(0xFF14161D),
+                              Color(0xFF0F1117),
+                            ],
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ],
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    CommunityAvatar(url: c['avatar_url']?.toString(), size: 52),
+                    const SizedBox(height: 8),
+                    Text(
+                      c['name'].toString(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text('${fmtCount(members)} members',
+                        style: const TextStyle(color: _grey, fontSize: 11)),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: kCommAccent,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        c['is_private'] == true ? 'Request' : 'Join',
+                        style: const TextStyle(
+                          color: Colors.black,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -795,15 +920,29 @@ class _CommunityTabState extends State<CommunityTab> {
         Positioned(
           right: 16,
           bottom: 16,
-          child: FloatingActionButton(
-            mini: true,
-            backgroundColor: const Color(0xFF1A1A1A),
-            foregroundColor: Colors.white,
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(15)),
-            onPressed: _create,
-            child: const Icon(Icons.add, size: 22),
+          child: GestureDetector(
+            onTap: _create,
+            child: Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF2A3252), Color(0xFF151928)],
+                ),
+                border: Border.all(color: const Color(0xFF48527A), width: 1.2),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x55000000),
+                    blurRadius: 12,
+                    offset: Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: const Icon(Icons.add_rounded, color: Colors.white, size: 26),
+            ),
           ),
         ),
       ],

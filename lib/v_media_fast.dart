@@ -630,7 +630,17 @@ class VMediaOutbox {
     }
 
     final stamp = DateTime.now().millisecondsSinceEpoch;
-    final path = '$senderId/$cid/$stamp.$ext';
+
+    String stickerTag = '';
+    if (payload['attachment_type'] == 'sticker') {
+      final rawName = payload['attachment_name']?.toString() ?? '';
+      final m = RegExp(
+        r'vsticker_t\d+_e\d+_(?:rounded|circle|cutout)',
+      ).firstMatch(rawName);
+      if (m != null) stickerTag = '_${m.group(0)}';
+    }
+
+    final path = '$senderId/$cid/$stamp$stickerTag.$ext';
     await sb.storage.from('chat-media').upload(
           path,
           File(localPath),
