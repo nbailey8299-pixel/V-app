@@ -57,10 +57,33 @@ jobs:
           echo "Disk after cleanup:"
           df -h
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java 17 (primary)
+        uses: actions/setup-java@v5
+        continue-on-error: true
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Ensure Java 17 is available (fallback if Adoptium is offline)
+        shell: bash
+        run: |
+          set -e
+          if command -v java >/dev/null 2>&1 && java -version 2>&1 | grep -q '"17\.'; then
+            echo "Java 17 already available:"
+            java -version
+          elif [ -n "${JAVA_HOME_17_X64:-}" ] && [ -d "$JAVA_HOME_17_X64" ]; then
+            echo "Using preinstalled runner Java 17 at $JAVA_HOME_17_X64"
+            echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+            echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+            export PATH="$JAVA_HOME_17_X64/bin:$PATH"
+            java -version
+          else
+            echo "Installing OpenJDK 17 via apt fallback..."
+            sudo apt-get update -y
+            sudo apt-get install -y openjdk-17-jdk-headless
+            java -version
+          fi
 
       - uses: subosito/flutter-action@v2
         with:
