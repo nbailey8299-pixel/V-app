@@ -1024,6 +1024,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
                 post: p,
                 mine: p['author_id'] == _me,
                 onChanged: _reload,
+                hideHeader: true,
               ),
         ]);
       },

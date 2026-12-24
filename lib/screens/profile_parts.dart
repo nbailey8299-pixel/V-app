@@ -151,7 +151,6 @@ Widget linkIcon(String url, {Color color = _grey}) {
   return Icon(Icons.link, size: 24, color: color);
 }
 
-/// Avatar with status ring ONLY when [live] is true.
 class PAvatar extends StatelessWidget {
   const PAvatar({
     super.key,
@@ -289,7 +288,6 @@ class PUidLine extends StatelessWidget {
   }
 }
 
-/// Message button with NO icon, just "Message" text.
 class PMessageButton extends StatelessWidget {
   const PMessageButton({super.key, required this.onTap, this.busy = false});
 
@@ -477,7 +475,11 @@ class ProfilePhotoPost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Reuse PostCard from home_widgets so profile and home look consistent
-    return PostCard(post: post, mine: mine, onChanged: onChanged);
+    return PostCard(
+      post: post,
+      mine: mine,
+      onChanged: onChanged,
+      hideHeader: true,
+    );
   }
 }

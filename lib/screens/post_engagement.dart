@@ -353,7 +353,6 @@ class _PostEngagementState extends State<PostEngagement> {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: () {
-        // Only open photo viewer for images; video handles its own tap
         if (!widget.urls[index].contains('.mp4') &&
             !widget.urls[index].contains('video')) {
           openPhotoViewer(context, widget.urls, index: index);
@@ -465,14 +464,23 @@ class _PostEngagementState extends State<PostEngagement> {
       if (widget.urls.isEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-          child: Text(
-            '${_fmt(_likes)} ${_likes == 1 ? 'Like' : 'Likes'}  •  '
-            '${_fmt(_comments)} ${_comments == 1 ? 'Comment' : 'Comments'}',
-            style: const TextStyle(
-              color: Color(0xFF8A8A8A),
-              fontSize: 12.5,
-              fontWeight: FontWeight.w500,
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (widget.overlayHeader != null) ...[
+                widget.overlayHeader!,
+                const SizedBox(height: 4),
+              ],
+              Text(
+                '${_fmt(_likes)} ${_likes == 1 ? 'Like' : 'Likes'}  •  '
+                '${_fmt(_comments)} ${_comments == 1 ? 'Comment' : 'Comments'}',
+                style: const TextStyle(
+                  color: Color(0xFF8A8A8A),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
           ),
         ),
       Padding(
