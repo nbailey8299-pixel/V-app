@@ -271,7 +271,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             hasUnread: _hasUnread,
           ),
-          const CommsScreen(),
+          CommsScreen(),
           const SearchScreen(),
         ],
       ),
