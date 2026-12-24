@@ -293,11 +293,13 @@ class PostCard extends StatelessWidget {
     required this.post,
     required this.mine,
     required this.onChanged,
+    this.hideHeader = false,
   });
 
   final Map<String, dynamic> post;
   final bool mine;
   final Future<void> Function() onChanged;
+  final bool hideHeader;
 
   Future<void> _cancelPending(BuildContext context) async {
     final id = post['id'].toString();
@@ -446,11 +448,42 @@ class PostCard extends StatelessWidget {
       return _PostMedia(urls: urls, wrap: wrap);
     }
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+    final avatarUrl = community != null
+        ? community['avatar_url']?.toString()
+        : profile?['avatar_url']?.toString();
+
+    final Widget? profileOverlayHeader = hideHeader
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              VAvatar(url: avatarUrl, size: 18),
+              const SizedBox(width: 5),
+              Text(
+                '• $timeAgo',
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _menu(context),
+                child: const Padding(
+                  padding: EdgeInsets.all(2),
+                  child: Icon(Icons.more_horiz,
+                      color: Colors.white70, size: 16),
+                ),
+              ),
+            ],
+          )
+        : null;
+
+    Widget content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!hideHeader)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 6, 6),
             child: Row(
@@ -463,8 +496,7 @@ class PostCard extends StatelessWidget {
                   child: community != null
                       ? CommunityAvatar(
                           url: community['avatar_url']?.toString(), size: 40)
-                      : VAvatar(
-                          url: profile?['avatar_url']?.toString(), size: 40),
+                      : VAvatar(url: avatarUrl, size: 40),
                 ),
                 const SizedBox(width: 11),
                 Expanded(
@@ -523,44 +555,57 @@ class PostCard extends StatelessWidget {
               ],
             ),
           ),
-          if (body.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: VExpandableText(
-                body,
-                trimLines: 2,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 15,
-                  height: 1.35,
-                ),
+        if (body.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.fromLTRB(16, hideHeader ? 8 : 0, 16, 8),
+            child: VExpandableText(
+              body,
+              trimLines: 2,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 15,
+                height: 1.35,
               ),
-            ),
-          if (gameTags.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final t in gameTags.take(4)) _PostTag(t),
-                ],
-              ),
-            ),
-          IgnorePointer(
-            ignoring: pending,
-            child: PostEngagement(
-              postId: post['id'].toString(),
-              urls: videoUrl.isNotEmpty ? [videoUrl] : urls,
-              initialLiked: post['liked'] as bool?,
-              initialLikes: (post['like_count'] as num?)?.toInt(),
-              initialComments: (post['comment_count'] as num?)?.toInt(),
-              mediaBuilder: mediaContent,
             ),
           ),
-          const _FadeDivider(),
-        ],
-      ),
+        if (gameTags.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final t in gameTags.take(4)) _PostTag(t),
+              ],
+            ),
+          ),
+        IgnorePointer(
+          ignoring: pending,
+          child: PostEngagement(
+            postId: post['id'].toString(),
+            urls: videoUrl.isNotEmpty ? [videoUrl] : urls,
+            initialLiked: post['liked'] as bool?,
+            initialLikes: (post['like_count'] as num?)?.toInt(),
+            initialComments: (post['comment_count'] as num?)?.toInt(),
+            overlayHeader: profileOverlayHeader,
+            mediaBuilder: mediaContent,
+          ),
+        ),
+        const _FadeDivider(),
+      ],
+    );
+
+    if (hideHeader) {
+      content = GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onLongPress: () => _menu(context),
+        child: content,
+      );
+    }
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: hideHeader ? 14 : 18),
+      child: content,
     );
   }
 }
