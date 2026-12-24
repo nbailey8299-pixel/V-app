@@ -269,7 +269,7 @@ class _StickerSheetState extends State<_StickerSheet> {
             ),
             const SizedBox(height: 4),
             const Text(
-              'Video stickers: trim to 3–5s muted loop',
+              'Video stickers: drag handles to pick any 3–5s · muted when sent',
               style: TextStyle(
                 color: Color(0xFF8A8A8A),
                 fontSize: 11.5,
@@ -298,7 +298,7 @@ class _StickerSheetState extends State<_StickerSheet> {
                     child: _createCard(
                       icon: Icons.videocam_outlined,
                       title: 'Video sticker',
-                      subtitle: 'Trim 3–5s · muted loop',
+                      subtitle: 'Manual trim 3–5s',
                       gradient: const [
                         Color(0xFF2B233D),
                         Color(0xFF191524),
@@ -657,7 +657,7 @@ class _StickerPhotoEditorScreenState
 }
 
 // =========================================================================
-// VIDEO STICKER EDITOR (Trim + Shape + Muted Loop)
+// VIDEO STICKER EDITOR (Manual RangeSlider trim + Audio toggle + Shape)
 // =========================================================================
 
 class _StickerVideoEditorScreen extends StatefulWidget {
@@ -681,6 +681,7 @@ class _StickerVideoEditorScreenState
 
   bool _ready = false;
   bool _playing = false;
+  bool _soundOn = true;
   double _trimStartMs = 0;
   double _trimEndMs = 5000;
   double _posMs = 0;
@@ -701,20 +702,20 @@ class _StickerVideoEditorScreenState
       final c = VideoPlayerController.file(File(widget.path));
       _ctrl = c;
       await c.initialize();
-      await c.setVolume(0);
+      await c.setVolume(_soundOn ? 1.0 : 0.0);
       await c.setLooping(false);
-      await c.seek(Duration.zero);
+      await c.seekTo(Duration.zero);
       _posSub = c.positionStream.listen((pos) {
         if (!mounted) return;
         final ms = pos.inMilliseconds.toDouble();
         setState(() => _posMs = ms);
         if (_trimEndMs > _trimStartMs && ms >= _trimEndMs) {
-          c.seek(Duration(milliseconds: _trimStartMs.round()));
+          c.seekTo(Duration(milliseconds: _trimStartMs.round()));
           if (!c.value.isPlaying) {
             c.play();
           }
         } else if (ms < _trimStartMs - 120) {
-          c.seek(Duration(milliseconds: _trimStartMs.round()));
+          c.seekTo(Duration(milliseconds: _trimStartMs.round()));
         }
       });
       await c.play();
@@ -744,11 +745,18 @@ class _StickerVideoEditorScreenState
       if (mounted) setState(() => _playing = false);
     } else {
       if (_posMs >= _trimEndMs || _posMs < _trimStartMs) {
-        await c.seek(Duration(milliseconds: _trimStartMs.round()));
+        await c.seekTo(Duration(milliseconds: _trimStartMs.round()));
       }
       await c.play();
       if (mounted) setState(() => _playing = true);
     }
+  }
+
+  Future<void> _toggleSound() async {
+    setState(() => _soundOn = !_soundOn);
+    try {
+      await _ctrl?.setVolume(_soundOn ? 1.0 : 0.0);
+    } catch (_) {}
   }
 
   void _onRangeChanged(RangeValues vals) {
@@ -783,7 +791,7 @@ class _StickerVideoEditorScreenState
 
     final c = _ctrl;
     if (c != null) {
-      c.seek(Duration(milliseconds: s.round()));
+      c.seekTo(Duration(milliseconds: s.round()));
       if (!c.value.isPlaying) {
         c.play();
         setState(() => _playing = true);
@@ -840,6 +848,7 @@ class _StickerVideoEditorScreenState
     final size = MediaQuery.of(context).size.width - 48;
     final shapeStr = _shapeName(_shape);
     final selectedMs = (_trimEndMs - _trimStartMs).round();
+    final selectedSec = (selectedMs / 1000).toStringAsFixed(1);
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -852,6 +861,16 @@ class _StickerVideoEditorScreenState
           style: TextStyle(color: Colors.white, fontSize: 17),
         ),
         actions: [
+          IconButton(
+            onPressed: _toggleSound,
+            icon: Icon(
+              _soundOn
+                  ? Icons.volume_up_rounded
+                  : Icons.volume_off_rounded,
+              color: _soundOn ? const Color(0xFFB58CFF) : Colors.white70,
+              size: 22,
+            ),
+          ),
           TextButton(
             onPressed: _saving ? null : _confirm,
             child: _saving
@@ -878,7 +897,7 @@ class _StickerVideoEditorScreenState
         children: [
           const SizedBox(height: 10),
           Text(
-            'Trim range: 1–5s · Selected ${_fmt(selectedMs.toDouble())} · Muted',
+            'Selected: ${selectedSec}s of 5s max · sticker will be muted when sent',
             style: const TextStyle(color: Color(0xFF8A8A8A), fontSize: 12),
           ),
           const SizedBox(height: 14),
@@ -970,26 +989,56 @@ class _StickerVideoEditorScreenState
               ),
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(
               children: [
-                RangeSlider(
-                  values: RangeValues(
-                    _trimStartMs.clamp(0.0, _totalMs),
-                    _trimEndMs.clamp(0.0, _totalMs),
+                const Text(
+                  'Drag LEFT handle = start · RIGHT handle = end',
+                  style: TextStyle(
+                    color: Color(0xFFB58CFF),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
                   ),
-                  min: 0,
-                  max: _totalMs,
-                  divisions: (_totalMs / 100).round().clamp(10, 600),
-                  activeColor: const Color(0xFFB58CFF),
-                  inactiveColor: const Color(0xFF272C3B),
-                  labels: RangeLabels(
-                    _fmt(_trimStartMs),
-                    _fmt(_trimEndMs),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Slide the window anywhere in the video',
+                  style: TextStyle(
+                    color: Color(0xFF8A8A8A),
+                    fontSize: 11,
                   ),
-                  onChanged: _ready ? _onRangeChanged : null,
+                ),
+                const SizedBox(height: 6),
+                SliderTheme(
+                  data: SliderThemeData(
+                    rangeThumbShape: const RoundRangeSliderThumbShape(
+                      enabledThumbRadius: 11,
+                    ),
+                    trackHeight: 5,
+                    activeTrackColor: const Color(0xFFB58CFF),
+                    inactiveTrackColor: const Color(0xFF272C3B),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 18,
+                    ),
+                    thumbColor: Colors.white,
+                    overlayColor: const Color(0x33B58CFF),
+                  ),
+                  child: RangeSlider(
+                    values: RangeValues(
+                      _trimStartMs.clamp(0.0, _totalMs),
+                      _trimEndMs.clamp(0.0, _totalMs),
+                    ),
+                    min: 0,
+                    max: _totalMs,
+                    divisions: (_totalMs / 100).round().clamp(10, 600),
+                    labels: RangeLabels(
+                      _fmt(_trimStartMs),
+                      _fmt(_trimEndMs),
+                    ),
+                    onChanged: _ready ? _onRangeChanged : null,
+                  ),
                 ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1002,7 +1051,7 @@ class _StickerVideoEditorScreenState
                       ),
                     ),
                     Text(
-                      'Max 5s',
+                      'Selected ${selectedSec}s',
                       style: const TextStyle(
                         color: Color(0xFFB58CFF),
                         fontSize: 11.5,
@@ -1176,7 +1225,7 @@ class _CheckerPainter extends CustomPainter {
 }
 
 // =========================================================================
-// STICKER VIEW (Bezelless + Parses trim/shape from URL/path)
+// STICKER VIEW (Bezelless · Always muted · Parses trim/shape from URL)
 // =========================================================================
 
 class VStickerView extends StatelessWidget {
@@ -1305,14 +1354,14 @@ class _StickerVideoState extends State<_StickerVideo> {
 
       if (widget.endMs > widget.startMs) {
         await c.setLooping(false);
-        await c.seek(Duration(milliseconds: widget.startMs));
+        await c.seekTo(Duration(milliseconds: widget.startMs));
         _posSub = c.positionStream.listen((pos) {
           if (!mounted) return;
           final ms = pos.inMilliseconds;
           if (ms >= widget.endMs) {
-            c.seek(Duration(milliseconds: widget.startMs));
+            c.seekTo(Duration(milliseconds: widget.startMs));
           } else if (ms < widget.startMs - 100) {
-            c.seek(Duration(milliseconds: widget.startMs));
+            c.seekTo(Duration(milliseconds: widget.startMs));
           }
         });
       } else {
