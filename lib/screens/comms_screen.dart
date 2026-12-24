@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -207,10 +208,49 @@ class _CommsScreenState extends State<CommsScreen> {
       final list = [
         for (final r in (rows as List)) Map<String, dynamic>.from(r as Map),
       ];
+
+      // Enrich missing banner_url from conversations table (safe fallback)
+      final missing = [
+        for (final g in list)
+          if ((g['banner_url'] ?? '').toString().isEmpty &&
+              g['conversation_id'] != null)
+            g['conversation_id'].toString()
+      ];
+      if (missing.isNotEmpty) {
+        try {
+          final convs = await _sb
+              .from('conversations')
+              .select()
+              .inFilter('id', missing);
+          final map = {
+            for (final c in convs) c['id'].toString(): c,
+          };
+          for (final g in list) {
+            final cid = g['conversation_id']?.toString();
+            if ((g['banner_url'] ?? '').toString().isEmpty &&
+                cid != null &&
+                map[cid] != null) {
+              final c = map[cid]!;
+              final b = (c['banner_url'] ??
+                      c['group_banner_url'] ??
+                      c['cover_url'] ??
+                      '')
+                  .toString();
+              if (b.isNotEmpty) g['banner_url'] = b;
+            }
+          }
+        } catch (_) {}
+      }
+
       _cachedGroups = list;
       _groupsOffline = false;
       await OfflineCache.save('comms_groups', list);
-      VMediaCache.prefetch(list.map((g) => g['avatar_url']?.toString()));
+      VMediaCache.prefetch([
+        for (final g in list) ...[
+          g['avatar_url']?.toString(),
+          g['banner_url']?.toString(),
+        ],
+      ]);
       await _loadGroupMutes();
       return list;
     } catch (e) {
@@ -332,7 +372,8 @@ class _CommsScreenState extends State<CommsScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text(
-                    'Community banner visibility',
+                    'Banner visibility (Groups & Communities)',
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: 16,
@@ -767,7 +808,10 @@ class _CommsScreenState extends State<CommsScreen> {
       case 0:
         return _chatList();
       case 1:
-        return _groupList();
+        return ValueListenableBuilder<double>(
+          valueListenable: commBannerOpacity,
+          builder: (context, bannerOpacity, _) => _groupList(bannerOpacity),
+        );
       case 2:
         return const CommunityTab();
       default:
@@ -791,7 +835,7 @@ class _CommsScreenState extends State<CommsScreen> {
     }
   }
 
-  Widget _groupList() {
+  Widget _groupList(double bannerOpacity) {
     return RefreshIndicator(
       color: Colors.black,
       backgroundColor: Colors.white,
@@ -808,7 +852,7 @@ class _CommsScreenState extends State<CommsScreen> {
           if (snap.hasError) {
             final cached = _cachedGroups;
             if (cached != null && cached.isNotEmpty) {
-              return _groupRows(cached);
+              return _groupRows(cached, bannerOpacity);
             }
             final off = vIsNetworkError(snap.error);
             return ListView(children: [
@@ -847,13 +891,14 @@ class _CommsScreenState extends State<CommsScreen> {
               ),
             ]);
           }
-          return _groupRows(groups);
+          return _groupRows(groups, bannerOpacity);
         },
       ),
     );
   }
 
-  Widget _groupRows(List<Map<String, dynamic>> groups) {
+  Widget _groupRows(
+      List<Map<String, dynamic>> groups, double bannerOpacity) {
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 76),
       itemCount: groups.length + (_groupsOffline ? 1 : 0),
@@ -869,7 +914,7 @@ class _CommsScreenState extends State<CommsScreen> {
             ]),
           );
         }
-        return _groupCard(groups[_groupsOffline ? i - 1 : i]);
+        return _groupCard(groups[_groupsOffline ? i - 1 : i], bannerOpacity);
       },
     );
   }
@@ -900,12 +945,13 @@ class _CommsScreenState extends State<CommsScreen> {
     );
   }
 
-  Widget _groupCard(Map<String, dynamic> g) {
+  Widget _groupCard(Map<String, dynamic> g, double bannerOpacity) {
     final name = (g['name'] ?? 'Group').toString();
     final members = int.tryParse('${g['member_count']}') ?? 0;
-    final online = int.tryParse(
-            '${g['online_count'] ?? g['online'] ?? g['active_count'] ?? 0}') ??
-        0;
+    final rawOnline = int.tryParse(
+            '${g['online_count'] ?? g['online'] ?? g['active_count'] ?? 1}') ??
+        1;
+    final online = math.max(1, rawOnline);
     final unread = int.tryParse('${g['unread']}') ?? 0;
     final locked = g['locked'] == true;
     final cid = g['conversation_id'].toString();
@@ -913,6 +959,12 @@ class _CommsScreenState extends State<CommsScreen> {
     final at = g['last_at'] == null
         ? null
         : DateTime.tryParse(g['last_at'].toString())?.toLocal();
+    final banner = (g['banner_url'] ??
+            g['group_banner_url'] ??
+            g['cover_url'] ??
+            '')
+        .toString();
+    final showBanner = banner.isNotEmpty && bannerOpacity > 0.01;
 
     String preview;
     if (g['last_at'] == null) {
@@ -929,138 +981,181 @@ class _CommsScreenState extends State<CommsScreen> {
       behavior: HitTestBehavior.opaque,
       onTap: () => _openGroup(cid, name),
       onLongPress: () => _groupLongPress(g),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-        decoration: BoxDecoration(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: ClipRRect(
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: _line),
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF151720), Color(0xFF0D0E13)],
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: _line),
+              color: const Color(0xFF101218),
+            ),
+            child: Stack(
               children: [
-                _groupAvatar(g['avatar_url']?.toString(), 48),
-                const SizedBox(width: 12),
-                Expanded(
+                if (showBanner)
+                  Positioned.fill(
+                    child: Opacity(
+                      opacity: bannerOpacity,
+                      child: VMediaImage(
+                        banner,
+                        fit: BoxFit.cover,
+                        backgroundColor: const Color(0xFF101218),
+                      ),
+                    ),
+                  ),
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: showBanner
+                            ? [
+                                Color.fromRGBO(11, 13, 18,
+                                    bannerOpacity > 0.75 ? 0.15 : 0.45),
+                                Color.fromRGBO(11, 13, 18,
+                                    bannerOpacity > 0.75 ? 0.55 : 0.82),
+                                const Color.fromRGBO(11, 13, 18, 0.96),
+                              ]
+                            : const [
+                                Color(0xFF151720),
+                                Color(0xFF0D0E13),
+                              ],
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
-                          Flexible(
+                          _groupAvatar(g['avatar_url']?.toString(), 48),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    if (locked) ...[
+                                      const SizedBox(width: 6),
+                                      const Icon(Icons.lock_outline_rounded,
+                                          size: 13, color: _grey),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      TextSpan(
+                                        text:
+                                            '$members ${members == 1 ? 'Member' : 'Members'}',
+                                      ),
+                                      const TextSpan(text: ' • '),
+                                      TextSpan(
+                                        text: '$online Online',
+                                        style: TextStyle(
+                                          color: online > 0
+                                              ? const Color(0xFF4ADE80)
+                                              : _grey,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  style: const TextStyle(
+                                      color: _grey, fontSize: 12),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                at == null ? '' : chatAgo(at),
+                                style: const TextStyle(
+                                    color: _grey, fontSize: 11.5),
+                              ),
+                              const SizedBox(height: 6),
+                              if (unread > 0)
+                                Container(
+                                  constraints:
+                                      const BoxConstraints(minWidth: 19),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 5.5, vertical: 2.5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(11),
+                                  ),
+                                  child: Text(
+                                    unread > 99 ? '99+' : '$unread',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      color: Colors.black,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                )
+                              else
+                                const SizedBox(height: 18),
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
                             child: Text(
-                              name,
+                              preview,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.w600,
+                              style: TextStyle(
+                                color: unread > 0 ? Colors.white : _grey,
+                                fontSize: 12.5,
                               ),
                             ),
                           ),
-                          if (locked) ...[
-                            const SizedBox(width: 6),
-                            const Icon(Icons.lock_outline_rounded,
-                                size: 13, color: _grey),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text:
-                                  '$members ${members == 1 ? 'Member' : 'Members'}',
-                            ),
-                            const TextSpan(text: ' • '),
-                            TextSpan(
-                              text: '$online Online',
-                              style: TextStyle(
-                                color: online > 0
-                                    ? const Color(0xFF4ADE80)
-                                    : _grey,
+                          GestureDetector(
+                            onTap: () => _toggleGroupMute(cid),
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: Icon(
+                                muted
+                                    ? Icons.notifications_off_outlined
+                                    : Icons.notifications_none,
+                                color: _grey,
+                                size: 18,
                               ),
                             ),
-                          ],
-                        ),
-                        style: const TextStyle(color: _grey, fontSize: 12),
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      at == null ? '' : chatAgo(at),
-                      style: const TextStyle(color: _grey, fontSize: 11.5),
-                    ),
-                    const SizedBox(height: 6),
-                    if (unread > 0)
-                      Container(
-                        constraints: const BoxConstraints(minWidth: 19),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 5.5, vertical: 2.5),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(11),
-                        ),
-                        child: Text(
-                          unread > 99 ? '99+' : '$unread',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.black,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      )
-                    else
-                      const SizedBox(height: 18),
-                  ],
-                ),
               ],
             ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    preview,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: unread > 0 ? Colors.white : _grey,
-                      fontSize: 12.5,
-                    ),
-                  ),
-                ),
-                GestureDetector(
-                  onTap: () => _toggleGroupMute(cid),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      muted
-                          ? Icons.notifications_off_outlined
-                          : Icons.notifications_none,
-                      color: _grey,
-                      size: 18,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
+          ),
         ),
       ),
     );
