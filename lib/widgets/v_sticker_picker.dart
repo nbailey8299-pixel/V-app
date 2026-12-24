@@ -677,7 +677,6 @@ class _StickerVideoEditorScreen extends StatefulWidget {
 class _StickerVideoEditorScreenState
     extends State<_StickerVideoEditorScreen> {
   VideoPlayerController? _ctrl;
-  StreamSubscription<Duration>? _posSub;
 
   bool _ready = false;
   bool _playing = false;
@@ -705,19 +704,7 @@ class _StickerVideoEditorScreenState
       await c.setVolume(_soundOn ? 1.0 : 0.0);
       await c.setLooping(false);
       await c.seekTo(Duration.zero);
-      _posSub = c.positionStream.listen((pos) {
-        if (!mounted) return;
-        final ms = pos.inMilliseconds.toDouble();
-        setState(() => _posMs = ms);
-        if (_trimEndMs > _trimStartMs && ms >= _trimEndMs) {
-          c.seekTo(Duration(milliseconds: _trimStartMs.round()));
-          if (!c.value.isPlaying) {
-            c.play();
-          }
-        } else if (ms < _trimStartMs - 120) {
-          c.seekTo(Duration(milliseconds: _trimStartMs.round()));
-        }
-      });
+      c.addListener(_onTick);
       await c.play();
       if (mounted) {
         setState(() {
@@ -730,9 +717,25 @@ class _StickerVideoEditorScreenState
     }
   }
 
+  void _onTick() {
+    if (!mounted) return;
+    final c = _ctrl;
+    if (c == null) return;
+    final ms = c.value.position.inMilliseconds.toDouble();
+    setState(() => _posMs = ms);
+    if (_trimEndMs > _trimStartMs && ms >= _trimEndMs) {
+      c.seekTo(Duration(milliseconds: _trimStartMs.round()));
+      if (!c.value.isPlaying) {
+        c.play();
+      }
+    } else if (ms < _trimStartMs - 120) {
+      c.seekTo(Duration(milliseconds: _trimStartMs.round()));
+    }
+  }
+
   @override
   void dispose() {
-    _posSub?.cancel();
+    _ctrl?.removeListener(_onTick);
     _ctrl?.dispose();
     super.dispose();
   }
@@ -1331,7 +1334,6 @@ class _StickerVideo extends StatefulWidget {
 
 class _StickerVideoState extends State<_StickerVideo> {
   VideoPlayerController? _ctrl;
-  StreamSubscription<Duration>? _posSub;
   bool _ready = false;
 
   @override
@@ -1355,15 +1357,7 @@ class _StickerVideoState extends State<_StickerVideo> {
       if (widget.endMs > widget.startMs) {
         await c.setLooping(false);
         await c.seekTo(Duration(milliseconds: widget.startMs));
-        _posSub = c.positionStream.listen((pos) {
-          if (!mounted) return;
-          final ms = pos.inMilliseconds;
-          if (ms >= widget.endMs) {
-            c.seekTo(Duration(milliseconds: widget.startMs));
-          } else if (ms < widget.startMs - 100) {
-            c.seekTo(Duration(milliseconds: widget.startMs));
-          }
-        });
+        c.addListener(_onTick);
       } else {
         await c.setLooping(true);
       }
@@ -1375,9 +1369,22 @@ class _StickerVideoState extends State<_StickerVideo> {
     }
   }
 
+  void _onTick() {
+    if (!mounted) return;
+    final c = _ctrl;
+    if (c == null) return;
+    if (widget.endMs <= widget.startMs) return;
+    final ms = c.value.position.inMilliseconds;
+    if (ms >= widget.endMs) {
+      c.seekTo(Duration(milliseconds: widget.startMs));
+    } else if (ms < widget.startMs - 100) {
+      c.seekTo(Duration(milliseconds: widget.startMs));
+    }
+  }
+
   @override
   void dispose() {
-    _posSub?.cancel();
+    _ctrl?.removeListener(_onTick);
     _ctrl?.dispose();
     super.dispose();
   }
