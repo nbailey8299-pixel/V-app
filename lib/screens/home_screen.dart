@@ -12,7 +12,7 @@ import '../v_media_fast.dart';
 import '../widgets/auth_kit.dart' show VMark;
 import '../widgets/v_icons.dart';
 import '../widgets/v_skeleton.dart';
-import 'comms_screen.dart';
+import 'comms_screen.dart';          // <-- required for CommsScreen
 import 'create_post_screen.dart';
 import 'home_widgets.dart';
 import 'notifications_page.dart';
@@ -271,7 +271,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             hasUnread: _hasUnread,
           ),
-          CommsScreen(),
+          CommsScreen(),                 // <-- no `const` needed
           const SearchScreen(),
         ],
       ),
