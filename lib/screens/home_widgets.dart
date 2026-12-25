@@ -1054,10 +1054,12 @@ class PostCard extends StatelessWidget {
             'V user')
         .toString();
     final community = post['communities'] as Map?;
+    // Non-null copy: Dart cannot promote `community` through isCommunity.
+    final Map cm = community ?? const {};
     final isCommunity = community != null;
-    final shownName = isCommunity ? community['name'].toString() : name;
+    final shownName = isCommunity ? cm['name'].toString() : name;
     final Widget? badge = isCommunity
-        ? (community['is_verified'] == true
+        ? (cm['is_verified'] == true
             ? const VerifiedBadge(size: 15)
             : null)
         : verifiedBadgeFor(profile, size: 15);
@@ -1089,7 +1091,7 @@ class PostCard extends StatelessWidget {
     }
 
     final avatarUrl = isCommunity
-        ? community['avatar_url']?.toString()
+        ? cm['avatar_url']?.toString()
         : profile?['avatar_url']?.toString();
 
     final Widget? profileOverlayHeader = hideHeader
@@ -1123,11 +1125,11 @@ class PostCard extends StatelessWidget {
         : null;
 
     Widget communityHeader() {
-      final memberCount = (community['member_count'] as num?)?.toInt() ?? 0;
-      final isPrivate = community['is_private'] == true;
+      final memberCount = (cm['member_count'] as num?)?.toInt() ?? 0;
+      final isPrivate = cm['is_private'] == true;
       return Row(
         children: [
-          CommunityAvatar(url: community['avatar_url']?.toString(), size: 40),
+          CommunityAvatar(url: cm['avatar_url']?.toString(), size: 40),
           const SizedBox(width: 11),
           Expanded(
             child: Column(
@@ -1146,7 +1148,7 @@ class PostCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (community['is_verified'] == true) ...[
+                    if (cm['is_verified'] == true) ...[
                       const SizedBox(width: 4),
                       const VerifiedBadge(size: 15),
                     ],
