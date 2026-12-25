@@ -6,8 +6,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/auth_kit.dart';
 import 'email_entry_screen.dart';
+import 'home_screen.dart';
 import 'login_screen.dart';
-import 'splash_screen.dart';
 
 class AuthLandingScreen extends StatefulWidget {
   const AuthLandingScreen({super.key, this.isSignup = false});
@@ -30,7 +30,7 @@ class _AuthLandingScreenState extends State<AuthLandingScreen> {
       if (data.event == AuthChangeEvent.signedIn &&
           Supabase.instance.client.auth.currentSession != null) {
         Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const SplashScreen(signedIn: true)),
+          MaterialPageRoute(builder: (_) => const HomeScreen()),
           (_) => false,
         );
       }

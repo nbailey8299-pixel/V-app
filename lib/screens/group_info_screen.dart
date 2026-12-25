@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../v_links.dart';
 import 'chat_screen.dart' show ChatAvatar;
 import 'group_edit_screen.dart';
 import 'group_settings_screen.dart';
@@ -9,10 +10,11 @@ import 'tournament_screen.dart';
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
+const _soft = Color(0xFFD5DAE3);
 const _line = Color(0xFF1E1E1E);
-const _blue = Color(0xFF4F8FE8);
-const _redSoft = Color(0xFFFF6B6B);
-const _amber = Color(0xFFE0A24A);
+const _blue = _soft;
+const _redSoft = _soft;
+const _amber = _soft;
 
 String _fmtMins(int m) {
   if (m < 60) return '$m min';
@@ -180,6 +182,44 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     return false;
   }
 
+  Future<void> _shareLink() async {
+    final link = vGroupLink(widget.conversationId);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF14151A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            ListTile(
+              leading: const Icon(Icons.copy_rounded, color: Colors.white),
+              title: const Text('Copy group link',
+                  style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.pop(sheet);
+                vCopyLink(context, link);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.ios_share_rounded, color: Colors.white),
+              title: const Text('Share group link',
+                  style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.pop(sheet);
+                vShareLink(context, link, subject: 'Join this group on V');
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _addMembers() async {
     try {
       final rows = await _sb
@@ -321,9 +361,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             ),
           ),
         );
-        break;
-      case 'posts':
-        _toast('Group posts are coming soon');
         break;
     }
   }
@@ -491,6 +528,10 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         style: TextStyle(color: Colors.white, fontSize: 17),
       ),
       actions: [
+        IconButton(
+          onPressed: _shareLink,
+          icon: const Icon(Icons.link_rounded, color: Colors.white, size: 22),
+        ),
         PopupMenuButton<String>(
           color: const Color(0xFF1A1A1A),
           shape: RoundedRectangleBorder(
@@ -504,7 +545,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
               _menuItem('edit', Icons.edit_outlined, 'Edit group'),
             _menuItem('tournament', Icons.emoji_events_outlined, 'Tournament'),
             _menuItem('settings', Icons.settings_outlined, 'Settings'),
-            _menuItem('posts', Icons.dynamic_feed_rounded, 'Posts'),
           ],
         ),
       ],
@@ -530,7 +570,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF0E1A33), Color(0xFF1B1238), Color(0xFF2B1238)],
+          colors: [Color(0xFF1A1D24), Color(0xFF0F1115)],
         ),
       ),
     );
@@ -541,6 +581,8 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     final avatar = _state?['avatar_url']?.toString();
     final hasAvatar = avatar != null && avatar.isNotEmpty;
     final hasBanner = banner != null && banner.isNotEmpty;
+    final bio =
+        (_settings['bio'] ?? _state?['bio'] ?? '').toString().trim();
 
     return Column(
       children: [
@@ -608,6 +650,19 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           '$count ${count == 1 ? 'member' : 'members'}',
           style: const TextStyle(color: _grey, fontSize: 13),
         ),
+        if (bio.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 6, 24, 0),
+            child: Text(
+              bio,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: _soft,
+                fontSize: 13,
+                height: 1.3,
+              ),
+            ),
+          ),
         const SizedBox(height: 14),
         if (_canAddMembers)
           Padding(
@@ -615,14 +670,14 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             child: SizedBox(
               width: double.infinity,
               height: 42,
-              child: ElevatedButton.icon(
+              child: OutlinedButton.icon(
                 onPressed: _addMembers,
                 icon: const Icon(Icons.person_add_alt_1_rounded, size: 19),
                 label: const Text('Add members'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF12332A),
-                  foregroundColor: const Color(0xFF3DDC84),
-                  elevation: 0,
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: const Color(0xFF15171D),
+                  foregroundColor: Colors.white,
+                  side: const BorderSide(color: Color(0xFF2E3440)),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -656,7 +711,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       subtitle = Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
         decoration: BoxDecoration(
-          color: const Color(0x224F8FE8),
+          color: const Color(0xFF1B1F27),
           borderRadius: BorderRadius.circular(7),
         ),
         child: const Text(

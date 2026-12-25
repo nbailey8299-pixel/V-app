@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/v_rich_text.dart';
@@ -6,6 +9,7 @@ import '../widgets/v_skeleton.dart';
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
+const _soft = Color(0xFFD5DAE3);
 const _bg = Color(0xFF0B0B0B);
 const _fill = Color(0xFF161616);
 const _red = Color(0xFFFF3B4F);
@@ -73,6 +77,7 @@ class _CommentsBody extends StatefulWidget {
 class _CommentsBodyState extends State<_CommentsBody> {
   final _sb = Supabase.instance.client;
   final _input = TextEditingController();
+  final _picker = ImagePicker();
   List<Map<String, dynamic>> _all = [];
   Set<String> _myLikes = {};
   Map<String, int> _likeCounts = {};
@@ -81,6 +86,9 @@ class _CommentsBodyState extends State<_CommentsBody> {
   bool _sending = false;
   String? _error;
   Map<String, dynamic>? _replyTo;
+  String? _postAuthorId;
+  XFile? _pendingImage;
+  bool _uploading = false;
 
   @override
   void initState() {
@@ -105,10 +113,19 @@ class _CommentsBodyState extends State<_CommentsBody> {
 
   Future<void> _load() async {
     try {
+      try {
+        final p = await _sb
+            .from('posts')
+            .select('author_id')
+            .eq('id', widget.postId)
+            .maybeSingle();
+        _postAuthorId = p?['author_id']?.toString();
+      } catch (_) {}
+
       final rows = await _sb
           .from('comments')
           .select(
-              'id, parent_id, author_id, body, created_at, profiles!author_id(username, display_name, avatar_url, is_verified, account_type, paid_verified_until)')
+              'id, parent_id, author_id, body, image_url, image_ratio, created_at, profiles!author_id(username, display_name, avatar_url, is_verified, account_type, paid_verified_until)')
           .eq('post_id', widget.postId)
           .order('created_at', ascending: true)
           .limit(300);
@@ -151,24 +168,73 @@ class _CommentsBodyState extends State<_CommentsBody> {
     return (p?['username'] ?? p?['display_name'] ?? 'user').toString();
   }
 
+  Future<void> _pickImage() async {
+    try {
+      final f = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1080,
+        imageQuality: 75,
+      );
+      if (f == null) return;
+      setState(() => _pendingImage = f);
+    } catch (_) {
+      _toast('Could not open photos.');
+    }
+  }
+
+  Future<String?> _uploadPending() async {
+    final f = _pendingImage;
+    if (f == null) return null;
+    setState(() => _uploading = true);
+    try {
+      final me = _sb.auth.currentUser!.id;
+      final bytes = await f.readAsBytes();
+      final path =
+          'comments/$me/${DateTime.now().millisecondsSinceEpoch}.jpg';
+      await _sb.storage.from('post-images').uploadBinary(
+            path,
+            bytes,
+            fileOptions: const FileOptions(contentType: 'image/jpeg'),
+          );
+      return _sb.storage.from('post-images').getPublicUrl(path);
+    } catch (_) {
+      _toast('Could not upload image.');
+      return null;
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
   Future<void> _send() async {
     var text = _input.text.trim();
-    if (text.isEmpty || _sending) return;
+    if ((text.isEmpty && _pendingImage == null) || _sending) return;
+
     String? parentId;
     final r = _replyTo;
     if (r != null) {
       parentId = (r['parent_id'] ?? r['id']).toString();
       if (r['parent_id'] != null) text = '@${_nameOf(r)} $text';
     }
+
     setState(() => _sending = true);
     try {
+      String? imageUrl;
+      if (_pendingImage != null) {
+        imageUrl = await _uploadPending();
+        if (imageUrl == null) {
+          setState(() => _sending = false);
+          return;
+        }
+      }
       await _sb.from('comments').insert({
         'post_id': widget.postId,
         'body': text,
         'parent_id': parentId,
+        if (imageUrl != null) 'image_url': imageUrl,
       });
       _input.clear();
       _replyTo = null;
+      if (mounted) setState(() => _pendingImage = null);
       await _load();
     } on PostgrestException catch (e) {
       _toast(e.message);
@@ -252,6 +318,42 @@ class _CommentsBodyState extends State<_CommentsBody> {
     }
   }
 
+  Widget _imageComment(String url) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: GestureDetector(
+        onTap: () {
+          Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => Scaffold(
+              backgroundColor: Colors.black,
+              appBar: AppBar(backgroundColor: Colors.black),
+              body: Center(
+                child: InteractiveViewer(
+                  child: Image.network(url, fit: BoxFit.contain),
+                ),
+              ),
+            ),
+          ));
+        },
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Image.network(
+            url,
+            width: 190,
+            height: 190,
+            fit: BoxFit.cover,
+            errorBuilder: (c, e, s) => Container(
+              width: 190,
+              height: 190,
+              color: const Color(0xFF1C1C1C),
+              child: const Icon(Icons.broken_image_outlined, color: _grey),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _tile(Map<String, dynamic> c, {required bool reply}) {
     final p = c['profiles'] as Map?;
     final name = (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
@@ -260,6 +362,9 @@ class _CommentsBodyState extends State<_CommentsBody> {
     final likes = _likeCounts[id] ?? 0;
     final mine = c['author_id'] == _sb.auth.currentUser?.id;
     final badge = verifiedBadgeFor(p, size: 14);
+    final isCreator = _postAuthorId != null &&
+        c['author_id']?.toString() == _postAuthorId;
+    final imgUrl = (c['image_url'] ?? '').toString();
 
     return GestureDetector(
       onLongPress: mine ? () => _delete(c) : null,
@@ -277,11 +382,31 @@ class _CommentsBodyState extends State<_CommentsBody> {
                   Flexible(
                     child: Text(name,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            color: Colors.white,
+                        style: TextStyle(
+                            color: isCreator ? _soft : Colors.white,
                             fontSize: 14,
                             fontWeight: FontWeight.w600)),
                   ),
+                  if (isCreator)
+                    Container(
+                      margin: const EdgeInsets.only(left: 6),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1B1F27),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFF2E3440)),
+                      ),
+                      child: const Text(
+                        'CREATOR',
+                        style: TextStyle(
+                          color: _soft,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ),
                   if (badge != null) ...[
                     const SizedBox(width: 4),
                     badge,
@@ -296,6 +421,7 @@ class _CommentsBodyState extends State<_CommentsBody> {
                   style: const TextStyle(
                       color: Colors.white, fontSize: 15, height: 1.3),
                 ),
+                if (imgUrl.isNotEmpty) _imageComment(imgUrl),
                 GestureDetector(
                   onTap: () => setState(() => _replyTo = c),
                   behavior: HitTestBehavior.opaque,
@@ -451,7 +577,8 @@ class _CommentsBodyState extends State<_CommentsBody> {
 
   @override
   Widget build(BuildContext context) {
-    final canSend = _input.text.trim().isNotEmpty && !_sending;
+    final canSend = (_input.text.trim().isNotEmpty || _pendingImage != null) &&
+        !_sending;
     return Column(children: [
       const SizedBox(height: 10),
       Container(
@@ -488,11 +615,53 @@ class _CommentsBodyState extends State<_CommentsBody> {
             ),
           ]),
         ),
+      if (_pendingImage != null)
+        Container(
+          width: double.infinity,
+          color: _fill,
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          child: Row(children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: FutureBuilder<dynamic>(
+                future: _pendingImage!.readAsBytes(),
+                builder: (context, snap) {
+                  if (snap.data == null) {
+                    return Container(
+                      width: 42,
+                      height: 42,
+                      color: const Color(0xFF1C1C1C),
+                    );
+                  }
+                  return Image.memory(
+                    snap.data as dynamic,
+                    width: 42,
+                    height: 42,
+                    fit: BoxFit.cover,
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text('Image attached',
+                  style: TextStyle(color: Colors.white70, fontSize: 13)),
+            ),
+            IconButton(
+              onPressed: () => setState(() => _pendingImage = null),
+              icon: const Icon(Icons.close, color: _grey, size: 18),
+            ),
+          ]),
+        ),
       SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          padding: const EdgeInsets.fromLTRB(8, 8, 12, 10),
           child: Row(children: [
+            IconButton(
+              onPressed: _sending || _uploading ? null : _pickImage,
+              icon: const Icon(Icons.image_outlined, color: Colors.white70),
+            ),
             Expanded(
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 16),

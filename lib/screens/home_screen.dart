@@ -94,22 +94,42 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<bool> _isVerified() async {
-    final sb = Supabase.instance.client;
-    final uid = sb.auth.currentUser?.id;
-    if (uid == null) return false;
+  Future<bool> _refreshVerified(String uid) async {
     try {
+      final sb = Supabase.instance.client;
       final me = await sb
           .from('profiles')
           .select('account_type, is_verified, paid_verified_until')
           .eq('id', uid)
           .maybeSingle();
-      return verifiedBadgeFor(me) != null;
-    } catch (_) {
-      final cached = await OfflineCache.load('home_me');
-      if (cached is Map) return verifiedBadgeFor(cached) != null;
-      return false;
-    }
+      if (me != null) {
+        await OfflineCache.save('verify_$uid', me);
+        return verifiedBadgeFor(me) != null;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  Future<bool> _isVerified() async {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid == null) return false;
+    try {
+      final prof = await OfflineCache.load('profile_$uid');
+      if (prof is Map) {
+        final v = verifiedBadgeFor(Map<String, dynamic>.from(prof)) != null;
+        unawaited(_refreshVerified(uid));
+        return v;
+      }
+    } catch (_) {}
+    try {
+      final cached = await OfflineCache.load('verify_$uid');
+      if (cached is Map) {
+        final v = verifiedBadgeFor(Map<String, dynamic>.from(cached)) != null;
+        unawaited(_refreshVerified(uid));
+        return v;
+      }
+    } catch (_) {}
+    return _refreshVerified(uid);
   }
 
   Future<void> _onPlus() async {
@@ -888,7 +908,8 @@ class _HomeFeedState extends State<_HomeFeed>
           .from('posts')
           .select(
             'id, author_id, community_id, body, image_urls, image_ratios, '
-            'video_url, video_trim_start_ms, video_trim_end_ms, created_at, game_tags',
+            'video_url, video_trim_start_ms, video_trim_end_ms, created_at, game_tags, '
+            'post_type, poll_options, poll_ends_at, challenge_target_community_id, tournament_id',
           )
           .order('created_at', ascending: false)
           .range(offset, offset + 29);
@@ -899,6 +920,31 @@ class _HomeFeedState extends State<_HomeFeed>
     if (posts.isEmpty) return posts;
 
     final ids = [for (final p in posts) p['id'].toString()];
+
+    try {
+      final metaRows = await _sb
+          .from('posts')
+          .select(
+            'id, community_id, post_type, poll_options, poll_ends_at, '
+            'challenge_target_community_id, tournament_id',
+          )
+          .inFilter('id', ids);
+      final metaMap = {
+        for (final m in metaRows) m['id'].toString(): m,
+      };
+      for (final p in posts) {
+        final meta = metaMap[p['id'].toString()];
+        if (meta == null) continue;
+        p['community_id'] ??= meta['community_id'];
+        p['post_type'] ??= meta['post_type'] ?? 'normal';
+        p['poll_options'] ??= meta['poll_options'];
+        p['poll_ends_at'] ??= meta['poll_ends_at'];
+        p['challenge_target_community_id'] ??=
+            meta['challenge_target_community_id'];
+        p['tournament_id'] ??= meta['tournament_id'];
+      }
+    } catch (_) {}
+
     final authorIds = {
       for (final p in posts)
         if (p['author_id'] != null) p['author_id'].toString()
@@ -926,18 +972,158 @@ class _HomeFeedState extends State<_HomeFeed>
       for (final p in posts)
         if (p['community_id'] != null) p['community_id'].toString()
     }.toList();
+
     if (commIds.isNotEmpty) {
+      Map<String, Map<String, dynamic>> commMap = {};
       try {
         final comms = await _sb
             .from('communities')
-            .select('id, name, avatar_url, is_verified')
+            .select('id, name, avatar_url, is_verified, is_private')
             .inFilter('id', commIds);
-        final map = {
-          for (final c in comms) c['id'].toString(): c,
+        commMap = {
+          for (final c in comms)
+            c['id'].toString(): Map<String, dynamic>.from(c as Map),
         };
-        for (final post in posts) {
-          if (post['community_id'] != null) {
-            post['communities'] = map[post['community_id'].toString()];
+      } catch (_) {}
+
+      try {
+        final ov = await _sb
+            .from('community_overview')
+            .select('id, member_count')
+            .inFilter('id', commIds);
+        for (final o in ov) {
+          final id = o['id'].toString();
+          if (commMap.containsKey(id)) {
+            commMap[id]!['member_count'] = o['member_count'];
+          } else {
+            commMap[id] = {
+              'id': id,
+              'name': 'Community',
+              'member_count': o['member_count'],
+            };
+          }
+        }
+      } catch (_) {}
+
+      final me = _sb.auth.currentUser?.id;
+      Set<String> memberSet = {};
+      Set<String> pendingSet = {};
+      if (me != null) {
+        try {
+          final mem = await _sb
+              .from('community_members')
+              .select('community_id')
+              .eq('user_id', me)
+              .eq('status', 'active')
+              .inFilter('community_id', commIds);
+          memberSet = {for (final r in mem) r['community_id'].toString()};
+        } catch (_) {}
+        try {
+          final req = await _sb
+              .from('community_join_requests')
+              .select('community_id')
+              .eq('user_id', me)
+              .eq('status', 'pending')
+              .inFilter('community_id', commIds);
+          pendingSet = {for (final r in req) r['community_id'].toString()};
+        } catch (_) {}
+      }
+
+      for (final post in posts) {
+        final cid = post['community_id']?.toString();
+        if (cid == null) continue;
+        post['communities'] = commMap[cid];
+        post['community_is_member'] = memberSet.contains(cid);
+        post['community_request_pending'] = pendingSet.contains(cid);
+      }
+    }
+
+    final pollIds = [
+      for (final p in posts)
+        if ((p['post_type'] ?? 'normal') == 'poll') p['id'].toString()
+    ];
+    if (pollIds.isNotEmpty) {
+      try {
+        final votes = await _sb
+            .from('post_poll_votes')
+            .select('post_id, user_id, option_id')
+            .inFilter('post_id', pollIds);
+        final countsByPost = <String, Map<String, int>>{};
+        final myVotes = <String, String>{};
+        final me = _sb.auth.currentUser?.id;
+        for (final v in votes) {
+          final pid = v['post_id'].toString();
+          final oid = v['option_id'].toString();
+          countsByPost.putIfAbsent(pid, () => {});
+          countsByPost[pid]![oid] = (countsByPost[pid]![oid] ?? 0) + 1;
+          if (me != null && v['user_id'].toString() == me) {
+            myVotes[pid] = oid;
+          }
+        }
+        for (final p in posts) {
+          final pid = p['id'].toString();
+          if (countsByPost.containsKey(pid)) {
+            p['poll_counts'] = countsByPost[pid];
+          }
+          if (myVotes.containsKey(pid)) {
+            p['my_poll_vote'] = myVotes[pid];
+          }
+        }
+      } catch (_) {}
+    }
+
+    final challengeIds = [
+      for (final p in posts)
+        if ((p['post_type'] ?? 'normal') == 'challenge') p['id'].toString()
+    ];
+    if (challengeIds.isNotEmpty) {
+      try {
+        final rows = await _sb
+            .from('community_challenges')
+            .select('post_id, from_community_id, to_community_id, status')
+            .inFilter('post_id', challengeIds);
+        final map = {
+          for (final r in rows) r['post_id'].toString(): r,
+        };
+        final toIds = {
+          for (final r in rows) r['to_community_id'].toString()
+        }.toList();
+        Map<String, Map<String, dynamic>> toMap = {};
+        if (toIds.isNotEmpty) {
+          try {
+            final cs = await _sb
+                .from('communities')
+                .select('id, name, avatar_url, is_verified')
+                .inFilter('id', toIds);
+            toMap = {
+              for (final c in cs)
+                c['id'].toString(): Map<String, dynamic>.from(c as Map),
+            };
+          } catch (_) {}
+        }
+        Set<String> adminTo = {};
+        final me = _sb.auth.currentUser?.id;
+        if (me != null && toIds.isNotEmpty) {
+          try {
+            final cm = await _sb
+                .from('community_members')
+                .select('community_id')
+                .eq('user_id', me)
+                .eq('status', 'active')
+                .inFilter('community_id', toIds)
+                .or('role.eq.owner,role.eq.admin');
+            adminTo = {for (final r in cm) r['community_id'].toString()};
+          } catch (_) {}
+        }
+        for (final p in posts) {
+          final pid = p['id'].toString();
+          final ch = map[pid];
+          if (ch == null) continue;
+          p['challenge_status'] = ch['status'] ?? 'pending';
+          final toId = ch['to_community_id']?.toString();
+          if (toId != null) {
+            p['challenge_target_community'] = toMap[toId];
+            p['can_respond_challenge'] = adminTo.contains(toId);
           }
         }
       } catch (_) {}

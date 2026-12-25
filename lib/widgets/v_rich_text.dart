@@ -1,15 +1,16 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../screens/profile_screen.dart';
 import '../screens/search_screen.dart';
+import '../v_links.dart';
 
-const _mentionColor = Color(0xFF4DA3FF);
-const _hashtagColor = Color(0xFF3DDC84);
+const _linkColor = Color(0xFFD5DAE3);
+const _hashtagColor = Color(0xFF9BA3B0);
 
 class VRichText extends StatefulWidget {
-  // Positional `text` so VRichText('...') works everywhere
   const VRichText(
     this.text, {
     super.key,
@@ -71,6 +72,24 @@ class _VRichTextState extends State<VRichText> {
     ));
   }
 
+  Future<void> _openUrl(String token) async {
+    if (token.startsWith('v://')) {
+      await openVLink(context, token);
+      return;
+    }
+    try {
+      await Clipboard.setData(ClipboardData(text: token));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+          content: Text('Link copied'),
+          backgroundColor: Color(0xFF1A1A1A),
+          duration: Duration(seconds: 2),
+        ));
+    } catch (_) {}
+  }
+
   List<InlineSpan> _spans() {
     for (final r in _recognizers) {
       r.dispose();
@@ -80,13 +99,24 @@ class _VRichTextState extends State<VRichText> {
     final text = widget.text;
     final base =
         widget.style ?? const TextStyle(color: Colors.white, fontSize: 15);
-    final linkStyle = widget.linkStyle ??
-        base.copyWith(
-          color: _mentionColor,
-          fontWeight: FontWeight.w600,
-        );
+    final linkStyle = (widget.linkStyle ??
+            base.copyWith(
+              color: _linkColor,
+              fontWeight: FontWeight.w600,
+              decoration: TextDecoration.underline,
+              decorationColor: _linkColor,
+            ))
+        .copyWith(
+      color: _linkColor,
+      decoration: TextDecoration.underline,
+      decorationColor: _linkColor,
+    );
 
-    final pattern = RegExp(r'(@[A-Za-z0-9_.]+|#[A-Za-z0-9_]+)');
+    final pattern = RegExp(
+      r'(v://[A-Za-z0-9_\-/?#=&.%]+|https?://[^\s]+|@[A-Za-z0-9_.]+|#[A-Za-z0-9_]+)',
+      caseSensitive: false,
+    );
+
     final spans = <InlineSpan>[];
     var start = 0;
 
@@ -95,19 +125,25 @@ class _VRichTextState extends State<VRichText> {
         spans.add(TextSpan(text: text.substring(start, m.start)));
       }
       final token = m.group(0)!;
+      final lower = token.toLowerCase();
+      final isVLink = lower.startsWith('v://');
+      final isHttp = lower.startsWith('http://') || lower.startsWith('https://');
       final isMention = token.startsWith('@');
-      final rec = TapGestureRecognizer()
-        ..onTap = () {
-          if (isMention) {
-            _openMention(token.substring(1));
-          } else {
-            _openHashtag(token.substring(1));
-          }
-        };
+      final isHashtag = token.startsWith('#');
+
+      final rec = TapGestureRecognizer();
+      if (isVLink || isHttp) {
+        rec.onTap = () => _openUrl(token);
+      } else if (isMention) {
+        rec.onTap = () => _openMention(token.substring(1));
+      } else if (isHashtag) {
+        rec.onTap = () => _openHashtag(token.substring(1));
+      }
       _recognizers.add(rec);
+
       spans.add(TextSpan(
         text: token,
-        style: isMention
+        style: (isVLink || isHttp || isMention)
             ? linkStyle
             : base.copyWith(
                 color: _hashtagColor,

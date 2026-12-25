@@ -25,6 +25,7 @@ const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
 const _bubble = Color(0xFF1A1A1A);
 const _line = Color(0xFF252525);
+const _soft = Color(0xFFD5DAE3);
 
 String chatAgo(DateTime t) {
   final d = DateTime.now().difference(t);
@@ -104,6 +105,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   bool _loading = true;
   bool _sending = false;
+  bool _flushingPending = false;
   bool _loadingOlder = false;
   bool _hasMore = true;
   String? _editingId;
@@ -116,6 +118,9 @@ class _ChatScreenState extends State<ChatScreen> {
   Map<String, dynamic>? _receipt;
   Timer? _tick;
   RealtimeChannel? _typingChannel;
+
+  String? _lastSentKey;
+  DateTime? _lastSentAt;
 
   Color? _bubbleColor;
   Color? _bgColor;
@@ -165,6 +170,34 @@ class _ChatScreenState extends State<ChatScreen> {
       _setActive(true);
       _flushPending();
     });
+  }
+
+  String? _statusReplyAuthor(String raw) {
+    final m = RegExp(r'^\[\[status_reply:([^\]]+)\]\]\s*').firstMatch(raw);
+    if (m != null) return m.group(1)!.split('|').first;
+    if (raw.startsWith('Replied to your status: ')) return 'legacy';
+    return null;
+  }
+
+  String _stripStatusReply(String raw) {
+    var s = raw.replaceFirst(RegExp(r'^\[\[status_reply:[^\]]+\]\]\s*'), '');
+    s = s.replaceFirst(RegExp(r'^Replied to your status:\s*'), '');
+    return s;
+  }
+
+  String _statusReplyLabel(String author, bool mine) {
+    if (author == 'legacy') {
+      return mine
+          ? "You replied to ${widget.name}'s status"
+          : "${widget.name} replied to your status";
+    }
+    if (mine) {
+      if (author == _me) return 'You replied to your status';
+      return "You replied to ${widget.name}'s status";
+    }
+    if (author == _me) return "${widget.name} replied to your status";
+    if (author == widget.otherId) return "${widget.name} replied to their status";
+    return "${widget.name} replied to a status";
   }
 
   Future<void> _loadChatPrefs() async {
@@ -335,27 +368,61 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _flushPending() async {
-    final list = await OfflineCache.pending();
-    final mine = list
-        .where((m) => m['conversation_id'].toString() == widget.conversationId)
-        .toList();
-    for (final p in mine) {
-      try {
-        await _sb.from('messages').insert({
-          'conversation_id': widget.conversationId,
-          'sender_id': _me,
-          'body': p['body'],
-          if (p['reply_to'] != null) 'reply_to': p['reply_to'],
-          if (p['audio_url'] != null) 'audio_url': p['audio_url'],
-          if (p['audio_ms'] != null) 'audio_ms': p['audio_ms'],
-          if (p['attachment_url'] != null) 'attachment_url': p['attachment_url'],
-          if (p['attachment_type'] != null)
-            'attachment_type': p['attachment_type'],
-          if (p['attachment_name'] != null)
-            'attachment_name': p['attachment_name'],
-        });
+    if (_flushingPending) return;
+    _flushingPending = true;
+    try {
+      final list = await OfflineCache.pending();
+      final mine = list
+          .where((m) => m['conversation_id'].toString() == widget.conversationId)
+          .toList();
+      for (final p in mine) {
+        final body = (p['body'] ?? '').toString();
+        final replyTo = p['reply_to']?.toString();
+        bool already = false;
+        try {
+          final q = _sb
+              .from('messages')
+              .select('id')
+              .eq('conversation_id', widget.conversationId)
+              .eq('sender_id', _me)
+              .eq('body', body);
+          final recent = await (replyTo != null && replyTo.isNotEmpty
+                  ? q.eq('reply_to', replyTo)
+                  : q)
+              .gte(
+                  'created_at',
+                  DateTime.now()
+                      .toUtc()
+                      .subtract(const Duration(seconds: 90))
+                      .toIso8601String())
+              .limit(1);
+          already = (recent as List).isNotEmpty;
+        } catch (_) {}
+
+        if (!already) {
+          try {
+            await _sb.from('messages').insert({
+              'conversation_id': widget.conversationId,
+              'sender_id': _me,
+              'body': body,
+              if (p['reply_to'] != null) 'reply_to': p['reply_to'],
+              if (p['audio_url'] != null) 'audio_url': p['audio_url'],
+              if (p['audio_ms'] != null) 'audio_ms': p['audio_ms'],
+              if (p['attachment_url'] != null)
+                'attachment_url': p['attachment_url'],
+              if (p['attachment_type'] != null)
+                'attachment_type': p['attachment_type'],
+              if (p['attachment_name'] != null)
+                'attachment_name': p['attachment_name'],
+            });
+          } catch (_) {
+            continue;
+          }
+        }
         await OfflineCache.removePending(p['_local_id'].toString());
-      } catch (_) {}
+      }
+    } finally {
+      _flushingPending = false;
     }
     unawaited(VMediaOutbox.flush());
     await _loadPending();
@@ -585,34 +652,77 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final text = _input.text.trim();
     if (text.isEmpty || _sending) return;
-    _sendTyping(false);
-    setState(() => _sending = true);
+
+    final editing = _editingId;
     final replyId = _replyTo?['id'];
+    final key = '${editing ?? ''}|$text|${replyId ?? ''}';
+    final now = DateTime.now();
+    if (editing == null &&
+        _lastSentKey == key &&
+        _lastSentAt != null &&
+        now.difference(_lastSentAt!).inMilliseconds < 1200) {
+      return;
+    }
+    _lastSentKey = key;
+    _lastSentAt = now;
+
+    _sendTyping(false);
+    _input.clear();
+    setState(() {
+      _sending = true;
+      if (editing == null) _replyTo = null;
+    });
+
     final payload = {
       'conversation_id': widget.conversationId,
       'sender_id': _me,
       'body': text,
       if (replyId != null) 'reply_to': replyId,
     };
+
     try {
-      if (_editingId != null) {
-        await _sb.rpc('edit_message',
-            params: {'mid': _editingId, 'new_body': text});
+      if (editing != null) {
+        await _sb
+            .rpc('edit_message', params: {'mid': editing, 'new_body': text});
         _editingId = null;
       } else {
         await _sb.from('messages').insert(payload);
-        _replyTo = null;
       }
-      _input.clear();
       await _load(initial: false);
     } on PostgrestException catch (e) {
       _toast(e.message);
     } catch (_) {
-      await OfflineCache.queueMessage(payload);
-      _input.clear();
-      if (mounted) setState(() => _replyTo = null);
-      await _loadPending();
-      _toast('No connection. Message queued & will send automatically.');
+      bool already = false;
+      try {
+        final q = _sb
+            .from('messages')
+            .select('id')
+            .eq('conversation_id', widget.conversationId)
+            .eq('sender_id', _me)
+            .eq('body', text);
+        final recent = await (replyId != null
+                ? q.eq('reply_to', replyId)
+                : q)
+            .gte(
+                'created_at',
+                DateTime.now()
+                    .toUtc()
+                    .subtract(const Duration(seconds: 90))
+                    .toIso8601String())
+            .limit(1);
+        already = (recent as List).isNotEmpty;
+      } catch (_) {}
+
+      if (!already) {
+        await OfflineCache.queueMessage({
+          ...payload,
+          '_client_id': 'c_${DateTime.now().microsecondsSinceEpoch}',
+        });
+        await _loadPending();
+        _toast('No connection. Message queued & will send automatically.');
+      } else {
+        await _load(initial: false);
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -807,7 +917,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (deleted) return;
 
     final canEdit = _canEdit(m);
-    final body = (m['body'] ?? '').toString();
+    final body = _stripStatusReply((m['body'] ?? '').toString());
 
     await showModalBottomSheet<void>(
       context: context,
@@ -883,7 +993,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _showPlusMenu() async {
     final picked = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: const Color(0xFF14171F),
+      backgroundColor: const Color(0xFF14151A),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -914,43 +1024,38 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              GridView.count(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisCount: 3,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 0.95,
+              Row(
                 children: [
-                  _attachTile(
-                    icon: Icons.photo_outlined,
-                    label: 'Photos',
-                    color: const Color(0xFF7FA6F0),
-                    onTap: () => Navigator.pop(sheet, 'photos'),
+                  Expanded(
+                    child: _attachTile(
+                      icon: Icons.photo_outlined,
+                      label: 'Photos',
+                      onTap: () => Navigator.pop(sheet, 'photos'),
+                    ),
                   ),
-                  _attachTile(
-                    icon: Icons.camera_alt_outlined,
-                    label: 'Camera',
-                    color: const Color(0xFF4ADE80),
-                    onTap: () => Navigator.pop(sheet, 'camera'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _attachTile(
+                      icon: Icons.camera_alt_outlined,
+                      label: 'Camera',
+                      onTap: () => Navigator.pop(sheet, 'camera'),
+                    ),
                   ),
-                  _attachTile(
-                    icon: Icons.videocam_outlined,
-                    label: 'Video',
-                    color: const Color(0xFFB58CFF),
-                    onTap: () => Navigator.pop(sheet, 'video'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _attachTile(
+                      icon: Icons.videocam_outlined,
+                      label: 'Video',
+                      onTap: () => Navigator.pop(sheet, 'video'),
+                    ),
                   ),
-                  _attachTile(
-                    icon: Icons.attach_file_rounded,
-                    label: 'Files',
-                    color: const Color(0xFFF5B942),
-                    onTap: () => Navigator.pop(sheet, 'files'),
-                  ),
-                  _attachTile(
-                    icon: Icons.emoji_emotions_outlined,
-                    label: 'Sticker',
-                    color: const Color(0xFF5CE1E6),
-                    onTap: () => Navigator.pop(sheet, 'sticker'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _attachTile(
+                      icon: Icons.attach_file_rounded,
+                      label: 'Files',
+                      onTap: () => Navigator.pop(sheet, 'files'),
+                    ),
                   ),
                 ],
               ),
@@ -963,41 +1068,41 @@ class _ChatScreenState extends State<ChatScreen> {
     if (picked == 'camera') _pickPhoto(true);
     if (picked == 'video') _pickVideo(false);
     if (picked == 'files') _pickFile();
-    if (picked == 'sticker') _pickSticker();
   }
 
   Widget _attachTile({
     required IconData icon,
     required String label,
-    required Color color,
     required VoidCallback onTap,
   }) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
+        height: 86,
         decoration: BoxDecoration(
-          color: const Color(0xFF1B1F2C),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFF2B3145)),
+          color: const Color(0xFF14151A),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFF262A33)),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              width: 42,
-              height: 42,
+              width: 38,
+              height: 38,
               decoration: BoxDecoration(
-                color: color.withAlpha(34),
+                color: const Color(0xFF1E2128),
                 shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFF2F343E)),
               ),
-              child: Icon(icon, color: color, size: 21),
+              child: Icon(icon, color: Colors.white, size: 19),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Text(
               label,
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 12.5,
+                fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -1064,9 +1169,9 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           ListTile(
             leading: const Icon(Icons.delete_outline,
-                color: Color(0xFFFF5A67), size: 21),
+                color: Colors.white70, size: 21),
             title: const Text('Clear chat',
-                style: TextStyle(color: Color(0xFFFF5A67))),
+                style: TextStyle(color: Colors.white70)),
             onTap: () async {
               Navigator.pop(sheet);
               try {
@@ -1283,7 +1388,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           width: 11,
                           height: 11,
                           decoration: BoxDecoration(
-                            color: const Color(0xFF3DDC84),
+                            color: _soft,
                             shape: BoxShape.circle,
                             border: Border.all(color: Colors.black, width: 1.6),
                           ),
@@ -1322,9 +1427,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 ? 'Active now • In game 🎮'
                                 : 'Tap for profile'),
                         style: TextStyle(
-                          color: _otherTyping
-                              ? const Color(0xFF3DDC84)
-                              : _grey,
+                          color: _otherTyping ? _soft : _grey,
                           fontSize: 11.5,
                           fontStyle:
                               _otherTyping ? FontStyle.italic : FontStyle.normal,
@@ -1442,7 +1545,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       width: maxW,
                       height: maxW * 1.05,
                       fit: BoxFit.cover,
-                      backgroundColor: const Color(0xFF141722),
+                      backgroundColor: const Color(0xFF14171B),
                     ),
               Positioned(
                 right: 8,
@@ -1495,7 +1598,7 @@ class _ChatScreenState extends State<ChatScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       decoration: BoxDecoration(
-        color: const Color(0xFF181B26),
+        color: const Color(0xFF181B22),
         borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
@@ -1509,6 +1612,37 @@ class _ChatScreenState extends State<ChatScreen> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Colors.white, fontSize: 13)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statusReplyBox(String author, bool mine) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 5),
+      padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101114),
+        borderRadius: BorderRadius.circular(10),
+        border: const Border(
+          left: BorderSide(color: _soft, width: 3),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.circle_outlined, size: 13, color: _soft),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              _statusReplyLabel(author, mine),
+              style: const TextStyle(
+                color: _soft,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
         ],
       ),
@@ -1540,15 +1674,23 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final hasBadge = counts.isNotEmpty && !pending;
     final rawBody = (m['body'] ?? '').toString();
-    final wholeLink = !deleted ? VLink.parse(vClean(rawBody)) : null;
+    final statusAuthor = !deleted ? _statusReplyAuthor(rawBody) : null;
+    final isStatusReply = statusAuthor != null;
+    final displayBody =
+        isStatusReply ? _stripStatusReply(rawBody) : rawBody;
+    final wholeLink =
+        !deleted && !isStatusReply ? VLink.parse(vClean(displayBody)) : null;
+    final partialLink = !deleted && !isStatusReply && wholeLink == null
+        ? VLink.fromText(displayBody)
+        : null;
 
-    final isVoiceBody = _isVoiceBody(rawBody);
-    final showCaption = rawBody.trim().isNotEmpty &&
+    final isVoiceBody = _isVoiceBody(displayBody);
+    final showCaption = displayBody.trim().isNotEmpty &&
         !isVoiceBody &&
-        rawBody.trim() != '📷 Photo' &&
-        rawBody.trim() != '🖥️ Image' &&
-        rawBody.trim() != '🖼️ Image' &&
-        rawBody.trim() != '🎥 Video';
+        displayBody.trim() != '📷 Photo' &&
+        displayBody.trim() != '🖥️ Image' &&
+        displayBody.trim() != '🖼️ Image' &&
+        displayBody.trim() != '🎥 Video';
 
     if (isSticker) {
       final url = (m['attachment_url'] ?? '').toString();
@@ -1658,7 +1800,9 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     final sharedId =
-        (!deleted && !hasVoice && !hasMedia) ? sharedPostId(rawBody) : null;
+        (!deleted && !hasVoice && !hasMedia && !isStatusReply)
+            ? sharedPostId(displayBody)
+            : null;
     if (sharedId != null && quoted.isEmpty) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
@@ -1725,6 +1869,8 @@ class _ChatScreenState extends State<ChatScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (isStatusReply)
+                        _statusReplyBox(statusAuthor, mine),
                       if (!deleted && quoted.isNotEmpty)
                         vQuoteBox(
                           name: quoted.first['sender_id'].toString() == _me
@@ -1752,18 +1898,28 @@ class _ChatScreenState extends State<ChatScreen> {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Flexible(
-                              child: Text(
-                                deleted
-                                    ? 'This message was deleted'
-                                    : rawBody,
-                                style: TextStyle(
-                                  color: deleted ? _grey : Colors.white,
-                                  fontSize: 15,
-                                  height: 1.3,
-                                  fontStyle: deleted
-                                      ? FontStyle.italic
-                                      : FontStyle.normal,
-                                ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    deleted
+                                        ? 'This message was deleted'
+                                        : displayBody,
+                                    style: TextStyle(
+                                      color: deleted ? _grey : Colors.white,
+                                      fontSize: 15,
+                                      height: 1.3,
+                                      fontStyle: deleted
+                                          ? FontStyle.italic
+                                          : FontStyle.normal,
+                                    ),
+                                  ),
+                                  if (partialLink != null) ...[
+                                    const SizedBox(height: 6),
+                                    VLinkCard(link: partialLink),
+                                  ],
+                                ],
                               ),
                             ),
                             const SizedBox(width: 6),
@@ -1901,22 +2057,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       height: 42,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFF262E4A), Color(0xFF121522)],
-                        ),
+                        color: const Color(0xFF15171D),
                         border: Border.all(
-                          color: const Color(0xFF404A70),
+                          color: const Color(0xFF3A4150),
                           width: 1.2,
                         ),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x223F51FF),
-                            blurRadius: 8,
-                            offset: Offset(0, 2),
-                          ),
-                        ],
                       ),
                       child: const Icon(Icons.add_rounded,
                           color: Colors.white, size: 24),
@@ -1926,9 +2071,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   Expanded(
                     child: Container(
                       decoration: BoxDecoration(
-                        color: const Color(0xFF12141D),
+                        color: const Color(0xFF121215),
                         borderRadius: BorderRadius.circular(24),
-                        border: Border.all(color: const Color(0xFF222738)),
+                        border: Border.all(color: const Color(0xFF26262B)),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
@@ -1980,19 +2125,19 @@ class _ChatScreenState extends State<ChatScreen> {
                       height: 44,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: has ? kAccentPurple : const Color(0xFF1A1D28),
+                        color: has ? Colors.white : const Color(0xFF1A1D28),
                       ),
                       child: _sending
                           ? const Padding(
                               padding: EdgeInsets.all(12),
                               child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white),
+                                  strokeWidth: 2, color: Colors.black),
                             )
                           : Icon(
                               _editingId != null
                                   ? Icons.check
                                   : Icons.arrow_upward_rounded,
-                              color: has ? Colors.white : Colors.white54,
+                              color: has ? Colors.black : Colors.white54,
                             ),
                     ),
                   ),
@@ -2014,7 +2159,8 @@ class _ChatScreenState extends State<ChatScreen> {
           .where((m) => (m['body'] ?? '').toString().toLowerCase().contains(q))
           .toList();
     }
-    final total = pendingAll.length + visibleMsgs.length + (_loadingOlder ? 1 : 0);
+    final total =
+        pendingAll.length + visibleMsgs.length + (_loadingOlder ? 1 : 0);
 
     return Scaffold(
       backgroundColor: _bgColor ?? Colors.black,
@@ -2044,7 +2190,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       hintText: 'Search messages',
                       hintStyle: const TextStyle(color: _grey),
                       filled: true,
-                      fillColor: const Color(0xFF12141D),
+                      fillColor: const Color(0xFF121215),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(14),
                         borderSide: BorderSide.none,

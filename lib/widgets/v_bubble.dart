@@ -59,7 +59,7 @@ class _VHoldState extends State<VHold> {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+      behavior: HitTestBehavior.translucent,
       onLongPress: widget.onHold,
       onHorizontalDragUpdate: (d) {
         if (widget.onSwipe == null) return;
@@ -196,10 +196,10 @@ Widget vQuoteBox({required String name, required String text}) {
     margin: const EdgeInsets.only(bottom: 5),
     padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
     decoration: BoxDecoration(
-      color: const Color(0xFF10131D),
+      color: const Color(0xFF101114),
       borderRadius: BorderRadius.circular(10),
       border: const Border(
-        left: BorderSide(color: Color(0xFF5B8DEF), width: 3),
+        left: BorderSide(color: Color(0xFFD5DAE3), width: 3),
       ),
     ),
     child: Column(
@@ -209,7 +209,7 @@ Widget vQuoteBox({required String name, required String text}) {
         Text(
           name,
           style: const TextStyle(
-            color: Color(0xFF7FA6F0),
+            color: Color(0xFFD5DAE3),
             fontSize: 11.5,
             fontWeight: FontWeight.w600,
           ),
@@ -219,7 +219,7 @@ Widget vQuoteBox({required String name, required String text}) {
           text.replaceAll('\n', ' '),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: Color(0xFFB7BDD0), fontSize: 12.5),
+          style: const TextStyle(color: Color(0xFFB7BDC8), fontSize: 12.5),
         ),
       ],
     ),
@@ -261,7 +261,7 @@ Future<void> vShowAttachMenu(
   const items = ['Photos', 'Camera', 'Video', 'Files', 'Voice note'];
   await showModalBottomSheet<void>(
     context: context,
-    backgroundColor: const Color(0xFF14171F),
+    backgroundColor: const Color(0xFF14151A),
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
     ),

@@ -810,7 +810,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
             right: 4,
             child: IconButton(
               onPressed: () => _menu(p),
-              icon: const Icon(Icons.more_horiz, color: Colors.white),
+              icon: const Icon(Icons.more_vert, color: Colors.white),
             ),
           ),
           Positioned(
@@ -889,7 +889,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
         ]),
       ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(19, 4, 19, 0),
+        padding: const EdgeInsets.fromLTRB(19, 16, 19, 0),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (tags.isNotEmpty)

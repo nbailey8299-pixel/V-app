@@ -20,8 +20,8 @@ import 'verified_badge.dart';
 import 'video_post_player.dart';
 
 const _grey = Color(0xFF8A8A8A);
+const _soft = Color(0xFFD5DAE3);
 const _line = Color(0xFF1E1E1E);
-const _nameBlue = Color(0xFF7FA6F0);
 
 class GroupChatScreen extends StatefulWidget {
   const GroupChatScreen({
@@ -53,6 +53,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   List<Map<String, dynamic>> _reactions = [];
   Map<String, dynamic>? _replyTo;
   Map<String, dynamic> _settings = {};
+  Map<String, dynamic> _conv = {};
   Map<String, Map<String, dynamic>> _people = {};
   Map<String, dynamic>? _state;
   List<Map<String, dynamic>> _rooms = [];
@@ -423,9 +424,22 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       }
       if (!mounted) return;
       final s = Map<String, dynamic>.from(list.first as Map);
+
+      Map<String, dynamic> conv = _conv;
+      try {
+        final c = await _sb
+            .from('conversations')
+            .select('description, is_private')
+            .eq('id', _cid)
+            .maybeSingle();
+        if (c != null) conv = Map<String, dynamic>.from(c);
+      } catch (_) {}
+
       await OfflineCache.save(_k('state'), s);
+      if (!mounted) return;
       setState(() {
         _state = s;
+        _conv = conv;
         _title = (s['name'] ?? _title).toString();
         _offline = false;
       });
@@ -819,12 +833,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(d).pop(false),
-            child: const Text('Cancel'),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
           ),
           TextButton(
             onPressed: () => Navigator.of(d).pop(true),
             child: Text(delete ? 'Delete' : 'Leave',
-                style: const TextStyle(color: Color(0xFFFF5A67))),
+                style: const TextStyle(color: Colors.white70)),
           ),
         ],
       ),
@@ -879,15 +893,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF141A1F),
+                  color: const Color(0xFF14171B),
                   borderRadius: BorderRadius.circular(22),
-                  border: Border.all(color: const Color(0xFF284252)),
+                  border: Border.all(color: const Color(0xFF2E3440)),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.bolt_rounded,
-                        color: Color(0xFF3DDC84), size: 17),
+                    const Icon(Icons.bolt_rounded, color: _soft, size: 17),
                     const SizedBox(width: 7),
                     Flexible(
                       child: Text(
@@ -976,10 +989,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             ),
             if (_canUnsend(m))
               ListTile(
-                leading:
-                    const Icon(Icons.delete_outline, color: Color(0xFFF43F5E)),
+                leading: const Icon(Icons.delete_outline, color: _soft),
                 title: const Text('Delete for everyone',
-                    style: TextStyle(color: Color(0xFFF43F5E))),
+                    style: TextStyle(color: _soft)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _delete(id);
@@ -1078,7 +1090,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               width: maxW,
               height: maxW * 1.05,
               fit: BoxFit.cover,
-              backgroundColor: const Color(0xFF141722),
+              backgroundColor: const Color(0xFF14171B),
             ),
             if (overlayTime)
               Positioned(right: 8, bottom: 8, child: _timePill(m)),
@@ -1157,7 +1169,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               child: Text(
                 name,
                 style: const TextStyle(
-                  color: _nameBlue,
+                  color: _soft,
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                 ),
@@ -1356,10 +1368,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                         : vBubbleDecoration(mine).copyWith(
                             border: Border.all(
                               color: highlight
-                                  ? Colors.amber
+                                  ? Colors.white
                                   : (mine
-                                      ? const Color(0xFF323862)
-                                      : const Color(0xFF232738)),
+                                      ? const Color(0xFF323642)
+                                      : const Color(0xFF23262E)),
                               width: highlight ? 2 : 0.9,
                             ),
                           ),
@@ -1478,7 +1490,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           border: Border(bottom: BorderSide(color: _line)),
         ),
         child: Row(children: [
-          const Icon(Icons.push_pin, color: _nameBlue, size: 15),
+          const Icon(Icons.push_pin, color: _soft, size: 15),
           const SizedBox(width: 9),
           Expanded(
             child: Text(
@@ -1580,7 +1592,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   Future<void> _showPlusMenu() async {
     final picked = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: const Color(0xFF14171F),
+      backgroundColor: const Color(0xFF14151A),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -1611,43 +1623,38 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              GridView.count(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisCount: 3,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 0.95,
+              Row(
                 children: [
-                  _attachTile(
-                    icon: Icons.photo_outlined,
-                    label: 'Photos',
-                    color: const Color(0xFF7FA6F0),
-                    onTap: () => Navigator.pop(sheet, 'photos'),
+                  Expanded(
+                    child: _attachTile(
+                      icon: Icons.photo_outlined,
+                      label: 'Photos',
+                      onTap: () => Navigator.pop(sheet, 'photos'),
+                    ),
                   ),
-                  _attachTile(
-                    icon: Icons.camera_alt_outlined,
-                    label: 'Camera',
-                    color: const Color(0xFF4ADE80),
-                    onTap: () => Navigator.pop(sheet, 'camera'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _attachTile(
+                      icon: Icons.camera_alt_outlined,
+                      label: 'Camera',
+                      onTap: () => Navigator.pop(sheet, 'camera'),
+                    ),
                   ),
-                  _attachTile(
-                    icon: Icons.videocam_outlined,
-                    label: 'Video',
-                    color: const Color(0xFFB58CFF),
-                    onTap: () => Navigator.pop(sheet, 'video'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _attachTile(
+                      icon: Icons.videocam_outlined,
+                      label: 'Video',
+                      onTap: () => Navigator.pop(sheet, 'video'),
+                    ),
                   ),
-                  _attachTile(
-                    icon: Icons.attach_file_rounded,
-                    label: 'Files',
-                    color: const Color(0xFFF5B942),
-                    onTap: () => Navigator.pop(sheet, 'files'),
-                  ),
-                  _attachTile(
-                    icon: Icons.emoji_emotions_outlined,
-                    label: 'Sticker',
-                    color: const Color(0xFF5CE1E6),
-                    onTap: () => Navigator.pop(sheet, 'sticker'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _attachTile(
+                      icon: Icons.attach_file_rounded,
+                      label: 'Files',
+                      onTap: () => Navigator.pop(sheet, 'files'),
+                    ),
                   ),
                 ],
               ),
@@ -1660,41 +1667,41 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     if (picked == 'camera') _pickPhoto(true);
     if (picked == 'video') _pickVideo(false);
     if (picked == 'files') _pickFile();
-    if (picked == 'sticker') _pickSticker();
   }
 
   Widget _attachTile({
     required IconData icon,
     required String label,
-    required Color color,
     required VoidCallback onTap,
   }) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
+        height: 86,
         decoration: BoxDecoration(
-          color: const Color(0xFF1B1F2C),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFF2B3145)),
+          color: const Color(0xFF14151A),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFF262A33)),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              width: 42,
-              height: 42,
+              width: 38,
+              height: 38,
               decoration: BoxDecoration(
-                color: color.withAlpha(34),
+                color: const Color(0xFF1E2128),
                 shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFF2F343E)),
               ),
-              child: Icon(icon, color: color, size: 21),
+              child: Icon(icon, color: Colors.white, size: 19),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Text(
               label,
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 12.5,
+                fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -1734,22 +1741,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                             height: 42,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              gradient: const LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [Color(0xFF262E4A), Color(0xFF121522)],
-                              ),
+                              color: const Color(0xFF15171D),
                               border: Border.all(
-                                color: const Color(0xFF404A70),
+                                color: const Color(0xFF3A4150),
                                 width: 1.2,
                               ),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Color(0x223F51FF),
-                                  blurRadius: 8,
-                                  offset: Offset(0, 2),
-                                ),
-                              ],
                             ),
                             child: const Icon(Icons.add_rounded,
                                 color: Colors.white, size: 24),
@@ -1759,10 +1755,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                         Expanded(
                           child: Container(
                             decoration: BoxDecoration(
-                              color: const Color(0xFF12141D),
+                              color: const Color(0xFF121215),
                               borderRadius: BorderRadius.circular(24),
                               border: Border.all(
-                                  color: const Color(0xFF222738)),
+                                  color: const Color(0xFF26262B)),
                             ),
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.end,
@@ -1816,11 +1812,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                             height: 44,
                             decoration: const BoxDecoration(
                               shape: BoxShape.circle,
-                              color: kAccentPurple,
+                              color: Colors.white,
                             ),
                             child: const Icon(
                                 Icons.arrow_upward_rounded,
-                                color: Colors.white,
+                                color: Colors.black,
                                 size: 21),
                           ),
                         ),
@@ -1831,6 +1827,24 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         ),
       ),
     );
+  }
+
+  String _headerSubtitle() {
+    final desc = (_settings['bio'] ??
+            _conv['description'] ??
+            _state?['bio'] ??
+            _state?['description'] ??
+            '')
+        .toString()
+        .trim();
+    final count = int.tryParse('${_state?['member_count']}') ??
+        (_people.isEmpty ? null : _people.length);
+    final parts = <String>[];
+    if (desc.isNotEmpty) parts.add(desc);
+    if (count != null && count > 0) {
+      parts.add('$count ${count == 1 ? 'member' : 'members'}');
+    }
+    return parts.join(' • ');
   }
 
   Widget _titleAvatar() {
@@ -1857,6 +1871,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final subtitle = _headerSubtitle();
+
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -1873,15 +1889,31 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               _titleAvatar(),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(
-                  _title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (subtitle.isNotEmpty)
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: _grey,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ],
@@ -1954,7 +1986,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 const PopupMenuItem(
                   value: 'delete',
                   child: Text('Delete group',
-                      style: TextStyle(color: Color(0xFFFF5A67))),
+                      style: TextStyle(color: Colors.white70)),
                 ),
             ],
           ),

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 
 import '../v_image_crop.dart';
+import '../v_media_fast.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
@@ -29,10 +31,10 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   Uint8List? _origBytes;
   Uint8List? _bytes;
   double? _ratio;
-  double? _cropTarget;
   bool _isVideo = false;
   VideoPlayerController? _video;
   bool _posting = false;
+  bool _editing = false;
 
   @override
   void dispose() {
@@ -56,89 +58,124 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
   }
 
-  Future<void> _pickPhoto() async {
-    final f = await _picker.pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 1080,
-      imageQuality: 82,
+  Future<void> _openEditor(Uint8List sourceBytes) async {
+    final tmp = await VMediaCache.saveBytes(sourceBytes, ext: 'png');
+    if (!mounted) return;
+    setState(() => _editing = true);
+    final edited = await openVMediaEditor(
+      context,
+      file: File(tmp),
+      isVideo: false,
     );
-    if (f == null) return;
-    final orig = await f.readAsBytes();
-    final origRatio = await vImageRatio(orig);
-    var bytes = orig;
-    var ratio = origRatio;
-    if (_cropTarget != null) {
-      bytes = await vCropCenter(orig, _cropTarget!);
-      ratio = _cropTarget!;
-    }
-    final old = _video;
+    if (!mounted) return;
+    setState(() => _editing = false);
+    if (edited == null || edited.bytes == null) return;
+    final bytes = edited.bytes!;
+    final ratio = await vImageRatio(bytes);
+    if (!mounted) return;
     setState(() {
-      _file = f;
-      _origBytes = orig;
       _bytes = bytes;
       _ratio = ratio;
-      _isVideo = false;
-      _video = null;
     });
-    _dropOld(old);
   }
 
-  Future<void> _setCrop(double? target) async {
-    if (_isVideo || _origBytes == null) return;
-    setState(() => _cropTarget = target);
-    if (target == null) {
-      final r = await vImageRatio(_origBytes!);
+  Future<void> _pickPhoto() async {
+    try {
+      final f = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1440,
+        imageQuality: 85,
+      );
+      if (f == null) return;
+      final orig = await f.readAsBytes();
+      if (orig.length > _maxBytes) {
+        _snack('That photo is too big.');
+        return;
+      }
+      final old = _video;
       if (!mounted) return;
       setState(() {
-        _bytes = _origBytes;
-        _ratio = r;
+        _file = f;
+        _origBytes = orig;
+        _bytes = orig;
+        _ratio = null;
+        _isVideo = false;
+        _video = null;
       });
-    } else {
-      final b = await vCropCenter(_origBytes!, target);
-      if (!mounted) return;
-      setState(() {
-        _bytes = b;
-        _ratio = target;
-      });
+      _dropOld(old);
+      await _openEditor(orig);
+    } catch (_) {
+      _snack('Could not open that photo.');
     }
+  }
+
+  Future<void> _reEditPhoto() async {
+    if (_isVideo || _origBytes == null) return;
+    await _openEditor(_origBytes!);
   }
 
   Future<void> _pickVideo() async {
-    final f = await _picker.pickVideo(
-      source: ImageSource.gallery,
-      maxDuration: const Duration(seconds: _maxVideoSeconds),
-    );
-    if (f == null) return;
-    if (await f.length() > _maxBytes) {
-      _snack('That video is too big. Keep it under 25 MB.');
-      return;
-    }
-    final c = VideoPlayerController.networkUrl(Uri.parse(f.path));
     try {
-      await c.initialize();
+      final f = await _picker.pickVideo(
+        source: ImageSource.gallery,
+        maxDuration: const Duration(seconds: _maxVideoSeconds),
+      );
+      if (f == null) return;
+      if (await f.length() > _maxBytes) {
+        _snack('That video is too big. Keep it under 25 MB.');
+        return;
+      }
+
+      File useFile = File(f.path);
+      try {
+        setState(() => _editing = true);
+        final edited = await openVMediaEditor(
+          context,
+          file: File(f.path),
+          isVideo: true,
+        );
+        if (edited != null && edited.bytes != null && edited.bytes!.isNotEmpty) {
+          final tmp = await VMediaCache.saveBytes(edited.bytes!, ext: 'mp4');
+          useFile = File(tmp);
+        }
+      } catch (_) {
+        useFile = File(f.path);
+      } finally {
+        if (mounted) setState(() => _editing = false);
+      }
+
+      final c = VideoPlayerController.file(useFile);
+      try {
+        await c.initialize();
+      } catch (_) {
+        await c.dispose();
+        _snack('Could not open that video.');
+        return;
+      }
+      if (c.value.duration.inSeconds > _maxVideoSeconds) {
+        await c.dispose();
+        _snack('Videos can be up to $_maxVideoSeconds seconds.');
+        return;
+      }
+      c.setLooping(true);
+      c.play();
+      final old = _video;
+      if (!mounted) {
+        await c.dispose();
+        return;
+      }
+      setState(() {
+        _file = XFile(useFile.path);
+        _origBytes = null;
+        _bytes = null;
+        _ratio = c.value.aspectRatio;
+        _isVideo = true;
+        _video = c;
+      });
+      _dropOld(old);
     } catch (_) {
-      await c.dispose();
       _snack('Could not open that video.');
-      return;
     }
-    if (c.value.duration.inSeconds > _maxVideoSeconds) {
-      await c.dispose();
-      _snack('Videos can be up to $_maxVideoSeconds seconds.');
-      return;
-    }
-    c.setLooping(true);
-    c.play();
-    final old = _video;
-    setState(() {
-      _file = f;
-      _origBytes = null;
-      _bytes = null;
-      _ratio = c.value.aspectRatio;
-      _cropTarget = null;
-      _isVideo = true;
-      _video = c;
-    });
-    _dropOld(old);
   }
 
   static const _allowed = {
@@ -156,22 +193,43 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     setState(() => _posting = true);
     try {
       final me = _sb.auth.currentUser!.id;
-      final bytes = _isVideo ? await f.readAsBytes() : _bytes!;
-      if (bytes.length > _maxBytes) {
-        _snack('That file is too big. Keep it under 25 MB.');
-        return;
-      }
       var mime = f.mimeType ?? '';
       if (!_allowed.containsKey(mime)) {
-        mime = _isVideo ? 'video/mp4' : 'image/png';
+        if (_isVideo) {
+          final ext = VMediaCache.extFromName(f.name);
+          mime = 'video/${ext == 'mov' ? 'quicktime' : 'mp4'}';
+        } else {
+          mime = 'image/png';
+        }
       }
+      final ext = _allowed[mime] ?? (_isVideo ? 'mp4' : 'png');
       final path =
-          '$me/${DateTime.now().millisecondsSinceEpoch}.${_allowed[mime]}';
-      await _sb.storage.from('status-media').uploadBinary(
-            path,
-            bytes,
-            fileOptions: FileOptions(contentType: mime),
-          );
+          '$me/${DateTime.now().millisecondsSinceEpoch}.$ext';
+
+      if (_isVideo) {
+        final len = await File(f.path).length();
+        if (len > _maxBytes) {
+          _snack('That file is too big. Keep it under 25 MB.');
+          return;
+        }
+        await _sb.storage.from('status-media').upload(
+              path,
+              File(f.path),
+              fileOptions: FileOptions(contentType: mime),
+            );
+      } else {
+        final bytes = _bytes!;
+        if (bytes.length > _maxBytes) {
+          _snack('That file is too big. Keep it under 25 MB.');
+          return;
+        }
+        await _sb.storage.from('status-media').uploadBinary(
+              path,
+              bytes,
+              fileOptions: FileOptions(contentType: mime),
+            );
+      }
+
       final url = _sb.storage.from('status-media').getPublicUrl(path);
       final cap = _caption.text.trim();
       await _sb.from('statuses').insert({
@@ -207,27 +265,10 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             Icon(icon, color: Colors.white, size: 34),
             const SizedBox(height: 10),
-            Text(label, style: const TextStyle(color: Colors.white, fontSize: 15)),
+            Text(label,
+                style: const TextStyle(color: Colors.white, fontSize: 15)),
           ]),
         ),
-      ),
-    );
-  }
-
-  Widget _ratioChip(String label, double? value) {
-    final on = _cropTarget == value;
-    return GestureDetector(
-      onTap: () => _setCrop(value),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: on ? Colors.white : _dark,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: on ? Colors.white : _line),
-        ),
-        child: Text(label,
-            style: TextStyle(
-                color: on ? Colors.black : _grey, fontSize: 12)),
       ),
     );
   }
@@ -253,24 +294,32 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     final v = _video;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          color: _dark,
-          width: double.infinity,
-          child: _isVideo && v != null
-              ? GestureDetector(
-                  onTap: () => setState(() {
-                    v.value.isPlaying ? v.pause() : v.play();
-                  }),
-                  child: Center(
-                    child: AspectRatio(
-                      aspectRatio: v.value.aspectRatio,
-                      child: VideoPlayer(v),
+      child: GestureDetector(
+        onTap: _isVideo
+            ? null
+            : () {
+                if (_editing) return;
+                _reEditPhoto();
+              },
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            color: _dark,
+            width: double.infinity,
+            child: _isVideo && v != null
+                ? GestureDetector(
+                    onTap: () => setState(() {
+                      v.value.isPlaying ? v.pause() : v.play();
+                    }),
+                    child: Center(
+                      child: AspectRatio(
+                        aspectRatio: v.value.aspectRatio,
+                        child: VideoPlayer(v),
+                      ),
                     ),
-                  ),
-                )
-              : Image.memory(_bytes!, fit: BoxFit.contain),
+                  )
+                : Image.memory(_bytes!, fit: BoxFit.contain),
+          ),
         ),
       ),
     );
@@ -306,28 +355,35 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
           if (hasFile && !_isVideo)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Wrap(spacing: 8, children: [
-                _ratioChip('Original', null),
-                _ratioChip('9:16', 9 / 16),
-                _ratioChip('1:1', 1.0),
-                _ratioChip('16:9', 16 / 9),
-              ]),
+              child: Row(
+                children: [
+                  TextButton.icon(
+                    onPressed: _editing ? null : _reEditPhoto,
+                    icon: const Icon(Icons.tune_rounded,
+                        color: Colors.white, size: 18),
+                    label: const Text('Edit photo',
+                        style: TextStyle(color: Colors.white)),
+                  ),
+                ],
+              ),
             ),
           if (hasFile)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
               child: Row(children: [
                 TextButton.icon(
                   onPressed: _posting ? null : _pickPhoto,
                   icon: const Icon(Icons.photo_outlined,
                       color: Colors.white, size: 20),
-                  label: const Text('Photo', style: TextStyle(color: Colors.white)),
+                  label:
+                      const Text('Photo', style: TextStyle(color: Colors.white)),
                 ),
                 TextButton.icon(
                   onPressed: _posting ? null : _pickVideo,
                   icon: const Icon(Icons.videocam_outlined,
                       color: Colors.white, size: 20),
-                  label: const Text('Video', style: TextStyle(color: Colors.white)),
+                  label:
+                      const Text('Video', style: TextStyle(color: Colors.white)),
                 ),
               ]),
             ),
@@ -347,8 +403,8 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
                       counterText: '',
                       filled: true,
                       fillColor: _dark,
-                      contentPadding:
-                          const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 12),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(24),
                         borderSide: const BorderSide(color: _line),
@@ -366,7 +422,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
                 ),
                 const SizedBox(width: 10),
                 GestureDetector(
-                  onTap: _posting ? null : _post,
+                  onTap: (_posting || _editing) ? null : _post,
                   child: Container(
                     height: 48,
                     padding: const EdgeInsets.symmetric(horizontal: 22),

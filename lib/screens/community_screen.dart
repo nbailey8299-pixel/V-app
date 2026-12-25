@@ -13,6 +13,7 @@ import '../widgets/v_emoji_picker.dart';
 import '../widgets/v_skeleton.dart';
 import '../widgets/v_sticker_picker.dart';
 import '../widgets/v_voice.dart';
+import 'community_create_post_screen.dart';
 import 'community_info_screen.dart';
 import 'community_widgets.dart' hide VerifiedBadge;
 import 'home_widgets.dart' show VAvatar;
@@ -23,6 +24,7 @@ import 'verified_badge.dart';
 import 'video_post_player.dart';
 
 const _grey = Color(0xFF8A8A8A);
+const _soft = Color(0xFFD5DAE3);
 const _emojis = ['❤️', '🔥', '😂', '👍', '🎮'];
 
 class CommunityScreen extends StatefulWidget {
@@ -407,6 +409,21 @@ class _CommunityScreenState extends State<CommunityScreen> {
     return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
   }
 
+  Future<void> _clearChat() async {
+    final ids = <String>{
+      ..._messages.map((m) => m['id'].toString()),
+      ..._optimistic.map((m) => m['id'].toString()),
+    };
+    setState(() {
+      _hidden.addAll(ids);
+      _messages = [];
+      _optimistic = [];
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('hidden_community', _hidden.toList());
+    _toast('Chat cleared');
+  }
+
   Future<void> _flushOutbox() async {
     if (_flushing || _offline) return;
     _flushing = true;
@@ -650,7 +667,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           TextButton(
             onPressed: () => Navigator.of(d).pop(true),
             child: const Text('Delete',
-                style: TextStyle(color: Color(0xFFFF5A67))),
+                style: TextStyle(color: _soft)),
           ),
         ],
       ),
@@ -671,6 +688,16 @@ class _CommunityScreenState extends State<CommunityScreen> {
     } catch (_) {
       _toast('Could not delete community.');
     }
+  }
+
+  Future<void> _openCreatePost() async {
+    await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => CommunityCreatePostScreen(
+        communityId: _cid,
+        communityName: _community?['name']?.toString(),
+        communityVerified: _community?['is_verified'] == true,
+      ),
+    ));
   }
 
   Future<void> _openInfo() async {
@@ -771,10 +798,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
               ),
             if (_canUnsend(m))
               ListTile(
-                leading:
-                    const Icon(Icons.delete_outline, color: Color(0xFFF43F5E)),
+                leading: const Icon(Icons.delete_outline, color: _soft),
                 title: const Text('Delete for everyone',
-                    style: TextStyle(color: Color(0xFFF43F5E))),
+                    style: TextStyle(color: _soft)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _sb.from('community_messages').delete().eq('id', id);
@@ -849,7 +875,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           border: Border(bottom: BorderSide(color: Color(0xFF1C2127))),
         ),
         child: Row(children: [
-          const Icon(Icons.push_pin, color: kCommAccent, size: 15),
+          const Icon(Icons.push_pin, color: _soft, size: 15),
           const SizedBox(width: 9),
           Expanded(
             child: Text(_snip(p),
@@ -959,7 +985,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               width: maxW,
               height: maxW * 1.05,
               fit: BoxFit.cover,
-              backgroundColor: const Color(0xFF141722),
+              backgroundColor: const Color(0xFF14171B),
             ),
             if (overlayTime)
               Positioned(right: 8, bottom: 8, child: _timePill(m)),
@@ -1026,7 +1052,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 _nameOf(sid),
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  color: kCommAccent,
+                  color: _soft,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -1208,10 +1234,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
                     decoration: vBubbleDecoration(mine).copyWith(
                       border: Border.all(
                         color: highlight
-                            ? Colors.amber
+                            ? Colors.white
                             : (mine
-                                ? const Color(0xFF323862)
-                                : const Color(0xFF232738)),
+                                ? const Color(0xFF323642)
+                                : const Color(0xFF23262E)),
                         width: highlight ? 2 : 0.9,
                       ),
                     ),
@@ -1279,7 +1305,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
   Future<void> _showAttachMenu() async {
     final picked = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: const Color(0xFF14171F),
+      backgroundColor: const Color(0xFF14151A),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -1310,37 +1336,38 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              GridView.count(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisCount: 3,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 0.95,
+              Row(
                 children: [
-                  _attachTile(
-                    icon: Icons.photo_outlined,
-                    label: 'Photos',
-                    color: const Color(0xFF7FA6F0),
-                    onTap: () => Navigator.pop(sheet, 'photos'),
+                  Expanded(
+                    child: _attachTile(
+                      icon: Icons.photo_outlined,
+                      label: 'Photos',
+                      onTap: () => Navigator.pop(sheet, 'photos'),
+                    ),
                   ),
-                  _attachTile(
-                    icon: Icons.videocam_outlined,
-                    label: 'Video',
-                    color: const Color(0xFFB58CFF),
-                    onTap: () => Navigator.pop(sheet, 'video'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _attachTile(
+                      icon: Icons.camera_alt_outlined,
+                      label: 'Camera',
+                      onTap: () => Navigator.pop(sheet, 'camera'),
+                    ),
                   ),
-                  _attachTile(
-                    icon: Icons.attach_file_rounded,
-                    label: 'Files',
-                    color: const Color(0xFFF5B942),
-                    onTap: () => Navigator.pop(sheet, 'files'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _attachTile(
+                      icon: Icons.videocam_outlined,
+                      label: 'Video',
+                      onTap: () => Navigator.pop(sheet, 'video'),
+                    ),
                   ),
-                  _attachTile(
-                    icon: Icons.emoji_emotions_outlined,
-                    label: 'Sticker',
-                    color: const Color(0xFF5CE1E6),
-                    onTap: () => Navigator.pop(sheet, 'sticker'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _attachTile(
+                      icon: Icons.attach_file_rounded,
+                      label: 'Files',
+                      onTap: () => Navigator.pop(sheet, 'files'),
+                    ),
                   ),
                 ],
               ),
@@ -1349,9 +1376,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
         ),
       ),
     );
-    if (picked == 'sticker') {
-      _sendSticker();
-    } else if (picked != null) {
+    if (picked != null) {
       _toast('$picked is coming soon.');
     }
   }
@@ -1359,35 +1384,36 @@ class _CommunityScreenState extends State<CommunityScreen> {
   Widget _attachTile({
     required IconData icon,
     required String label,
-    required Color color,
     required VoidCallback onTap,
   }) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
+        height: 86,
         decoration: BoxDecoration(
-          color: const Color(0xFF1B1F2C),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFF2B3145)),
+          color: const Color(0xFF14151A),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFF262A33)),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              width: 42,
-              height: 42,
+              width: 38,
+              height: 38,
               decoration: BoxDecoration(
-                color: color.withAlpha(34),
+                color: const Color(0xFF1E2128),
                 shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFF2F343E)),
               ),
-              child: Icon(icon, color: color, size: 21),
+              child: Icon(icon, color: Colors.white, size: 19),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Text(
               label,
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 12.5,
+                fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -1426,22 +1452,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       height: 42,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFF262E4A), Color(0xFF121522)],
-                        ),
+                        color: const Color(0xFF15171D),
                         border: Border.all(
-                          color: const Color(0xFF404A70),
+                          color: const Color(0xFF3A4150),
                           width: 1.2,
                         ),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x223F51FF),
-                            blurRadius: 8,
-                            offset: Offset(0, 2),
-                          ),
-                        ],
                       ),
                       child: const Icon(Icons.add_rounded,
                           color: Colors.white, size: 24),
@@ -1451,9 +1466,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   Expanded(
                     child: Container(
                       decoration: BoxDecoration(
-                        color: const Color(0xFF12141D),
+                        color: const Color(0xFF121215),
                         borderRadius: BorderRadius.circular(24),
-                        border: Border.all(color: const Color(0xFF222738)),
+                        border: Border.all(color: const Color(0xFF26262B)),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
@@ -1498,7 +1513,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                 setState(() => _announce = !_announce),
                             icon: Icon(Icons.campaign,
                                 color:
-                                    _announce ? kCommAccent : Colors.white70,
+                                    _announce ? Colors.white : Colors.white70,
                                 size: 21),
                           ),
                         ],
@@ -1512,7 +1527,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       width: 44,
                       height: 44,
                       decoration: const BoxDecoration(
-                        color: kCommAccent,
+                        color: Colors.white,
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(Icons.arrow_upward_rounded,
@@ -1544,7 +1559,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
         children: [
           const Center(
             child: Icon(Icons.emoji_events_rounded,
-                color: Color(0xFF8AB4F8), size: 22),
+                color: _soft, size: 22),
           ),
           Positioned(
             top: 8,
@@ -1553,9 +1568,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               width: 7,
               height: 7,
               decoration: BoxDecoration(
-                color: locked
-                    ? const Color(0xFFE0A24A)
-                    : const Color(0xFF3DDC84),
+                color: locked ? _soft : Colors.white,
                 shape: BoxShape.circle,
               ),
             ),
@@ -1567,7 +1580,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF8AB4F8),
+                  color: _soft,
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
@@ -1643,6 +1656,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
             onSelected: (v) async {
               if (v == 'info') _openInfo();
               if (v == 'mute') _toggleMute();
+              if (v == 'clear') _clearChat();
+              if (v == 'post') _openCreatePost();
               if (v == 'tournament') _openTournament(tab: 0);
               if (v == 'spin_board') _openSpinBoard();
               if (v == 'leave') {
@@ -1665,6 +1680,17 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ),
               ),
               const PopupMenuItem(
+                value: 'clear',
+                child: Text('Clear chat',
+                    style: TextStyle(color: Colors.white)),
+              ),
+              if (_isAdmin)
+                const PopupMenuItem(
+                  value: 'post',
+                  child: Text('New post',
+                      style: TextStyle(color: Colors.white)),
+                ),
+              const PopupMenuItem(
                 value: 'tournament',
                 child:
                     Text('Tournament', style: TextStyle(color: Colors.white)),
@@ -1678,13 +1704,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 const PopupMenuItem(
                   value: 'leave',
                   child: Text('Exit community',
-                      style: TextStyle(color: Color(0xFFFF5A67))),
+                      style: TextStyle(color: _soft)),
                 ),
               if (_isOwner)
                 const PopupMenuItem(
                   value: 'delete',
                   child: Text('Delete community',
-                      style: TextStyle(color: Color(0xFFFF5A67))),
+                      style: TextStyle(color: _soft)),
                 ),
             ],
           ),

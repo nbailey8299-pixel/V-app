@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 
@@ -18,10 +21,52 @@ class VMediaCache {
       StreamController<String>.broadcast();
   static bool _warmed = false;
 
+  static Directory? _cacheRoot;
+  static Directory? _userRoot;
+
   static Stream<String> get changes => _changes.stream;
 
-  static Directory _cacheDir() =>
-      Directory('${Directory.systemTemp.path}/v_media_cache');
+  static Future<void> _ensureRoots() async {
+    if (_cacheRoot != null && _userRoot != null) return;
+    try {
+      final tmp = await getTemporaryDirectory();
+      _cacheRoot = Directory('${tmp.path}/v_media_cache');
+      if (!_cacheRoot!.existsSync()) _cacheRoot!.createSync(recursive: true);
+    } catch (_) {
+      _cacheRoot = Directory('${Directory.systemTemp.path}/v_media_cache');
+      if (!_cacheRoot!.existsSync()) _cacheRoot!.createSync(recursive: true);
+    }
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      _userRoot = Directory('${docs.path}/v_user_media');
+      if (!_userRoot!.existsSync()) _userRoot!.createSync(recursive: true);
+    } catch (_) {
+      _userRoot = Directory('${Directory.systemTemp.path}/v_user_media');
+      if (!_userRoot!.existsSync()) _userRoot!.createSync(recursive: true);
+    }
+  }
+
+  static Directory _cacheDir() {
+    final d = _cacheRoot ??
+        Directory('${Directory.systemTemp.path}/v_media_cache');
+    if (!d.existsSync()) d.createSync(recursive: true);
+    return d;
+  }
+
+  static Directory _userDir() {
+    final d =
+        _userRoot ?? Directory('${Directory.systemTemp.path}/v_user_media');
+    if (!d.existsSync()) d.createSync(recursive: true);
+    return d;
+  }
+
+  static Directory userMediaDir() => _userDir();
+
+  static Directory stickersDir() {
+    final d = Directory('${_userDir().path}/stickers');
+    if (!d.existsSync()) d.createSync(recursive: true);
+    return d;
+  }
 
   static String _hashUrl(String url) {
     var h1 = 0x811c9dc5;
@@ -38,6 +83,7 @@ class VMediaCache {
   static Future<void> warm() async {
     if (_warmed) return;
     _warmed = true;
+    await _ensureRoots();
     try {
       final raw = await OfflineCache.load('media_local_paths');
       if (raw is Map) {
@@ -83,7 +129,7 @@ class VMediaCache {
     return null;
   }
 
-  static Future<void> downloadAndCache(String? url) async {
+  static Future<void> downloadAndCache(String? url, {bool persistent = false}) async {
     if (url == null || url.isEmpty) return;
     if (!url.startsWith('http://') && !url.startsWith('https://')) return;
     if (kIsWeb) return;
@@ -102,15 +148,15 @@ class VMediaCache {
       var total = 0;
       await for (final chunk in res) {
         total += chunk.length;
-        if (total > 12 * 1024 * 1024) return;
+        if (total > 20 * 1024 * 1024) return;
         bytes.add(chunk);
       }
       final data = bytes.takeBytes();
       if (data.isEmpty) return;
 
-      final dir = _cacheDir();
-      if (!dir.existsSync()) dir.createSync(recursive: true);
-      final file = File('${dir.path}/${_hashUrl(url)}.vimg');
+      final dir = persistent ? _userDir() : _cacheDir();
+      final file = File(
+          '${dir.path}/${_hashUrl(url)}.${persistent ? 'media' : 'vimg'}');
       await file.writeAsBytes(data, flush: false);
       _mem[url] = file.path;
       if (!_changes.isClosed) _changes.add(url);
@@ -122,6 +168,31 @@ class VMediaCache {
     }
   }
 
+  /// Saves a remote sent/received sticker or media to this user's device storage.
+  static Future<String?> saveRemoteToDevice(
+    String url, {
+    bool sticker = false,
+    bool video = false,
+  }) async {
+    if (url.isEmpty) return localPath(url);
+    final existing = localPath(url);
+    if (existing != null) {
+      try {
+        final src = File(existing);
+        final dir = sticker ? stickersDir() : _userDir();
+        final dest = File('${dir.path}/${src.uri.pathSegments.last}');
+        if (!dest.existsSync()) await src.copy(dest.path);
+        _mem[url] = dest.path;
+        await OfflineCache.registerMediaLocalPath(url, dest.path);
+        return dest.path;
+      } catch (_) {
+        return existing;
+      }
+    }
+    await downloadAndCache(url, persistent: true);
+    return localPath(url);
+  }
+
   static void prefetch(Iterable<String?> urls) {
     for (final u in urls) {
       if (u != null && u.isNotEmpty) {
@@ -131,8 +202,8 @@ class VMediaCache {
   }
 
   static Future<String> saveBytes(Uint8List bytes, {String ext = 'jpg'}) async {
-    final dir = Directory('${Directory.systemTemp.path}/v_media');
-    if (!dir.existsSync()) dir.createSync(recursive: true);
+    await _ensureRoots();
+    final dir = _userDir();
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final safeExt = ext.isEmpty ? 'bin' : ext;
     final file = File('${dir.path}/v_${stamp}_${bytes.length}.$safeExt');
@@ -142,20 +213,35 @@ class VMediaCache {
 
   static Future<String> saveFile(File src, {String ext = 'bin'}) async {
     if (!src.existsSync()) return src.path;
-    if (src.parent.path.contains('${Platform.pathSeparator}v_media')) {
-      return src.path;
-    }
-    final dir = Directory('${Directory.systemTemp.path}/v_media');
-    if (!dir.existsSync()) dir.createSync(recursive: true);
+    await _ensureRoots();
+    final userPath = _userDir().path;
+    if (src.parent.path.startsWith(userPath)) return src.path;
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final safeExt = ext.isEmpty ? 'bin' : ext;
-    final dest = File('${dir.path}/v_${stamp}_${src.lengthSync()}.$safeExt');
+    final dest = File('${_userDir().path}/v_${stamp}_${src.lengthSync()}.$safeExt');
     try {
       await src.copy(dest.path);
       return dest.path;
     } catch (_) {
       return src.path;
     }
+  }
+
+  /// Pure-Dart resize/compress using dart:ui (no native plugin needed).
+  static Future<Uint8List> resizeImageBytes(
+    Uint8List bytes, {
+    int maxDim = 1080,
+  }) async {
+    try {
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: maxDim);
+      final frame = await codec.getNextFrame();
+      final img = frame.image;
+      final data = await img.toByteData(format: ui.ImageByteFormat.png);
+      img.dispose();
+      codec.dispose();
+      if (data != null) return data.buffer.asUint8List();
+    } catch (_) {}
+    return bytes;
   }
 
   static Future<Uint8List> readBytes(String path) {
@@ -170,6 +256,18 @@ class VMediaCache {
     try {
       await OfflineCache.registerMediaLocalPath(remoteUrl, localPath);
     } catch (_) {}
+  }
+
+  /// Recovers a photo/video if Android killed the activity while camera was open.
+  static Future<XFile?> recoverLostCameraData() async {
+    try {
+      final resp = await ImagePicker().retrieveLostData();
+      if (resp.isEmpty) return null;
+      if (resp.file != null) return resp.file;
+      final files = resp.files;
+      if (files != null && files.isNotEmpty) return files.first;
+    } catch (_) {}
+    return null;
   }
 
   static String detectMime(Uint8List b) {
@@ -539,13 +637,21 @@ class VMediaOutbox {
     _flushing = true;
     try {
       final actions = await OfflineCache.outbox();
+      if (actions.isEmpty) return;
 
-      final chatMedia = <Map<String, dynamic>>[
-        for (final a in actions)
-          if (a['type'] == 'chat_media') a
-      ];
-      for (var i = 0; i < chatMedia.length; i += 3) {
-        final end = (i + 3).clamp(0, chatMedia.length);
+      final chatMedia = <Map<String, dynamic>>[];
+      final chatVoice = <Map<String, dynamic>>[];
+      final postMedia = <Map<String, dynamic>>[];
+      for (final a in actions) {
+        final t = a['type']?.toString() ?? '';
+        if (t == 'chat_media') chatMedia.add(a);
+        if (t == 'chat_voice') chatVoice.add(a);
+        if (t == 'post_media') postMedia.add(a);
+      }
+
+      // Fast parallel upload: chat media all at once (cap 6 concurrent)
+      for (var i = 0; i < chatMedia.length; i += 6) {
+        final end = (i + 6).clamp(0, chatMedia.length);
         final chunk = chatMedia.sublist(i, end);
         await Future.wait([
           for (final a in chunk)
@@ -560,29 +666,31 @@ class VMediaOutbox {
         ]);
       }
 
-      final remaining = await OfflineCache.outbox();
-      for (final a in remaining) {
-        final type = a['type']?.toString() ?? '';
-        if (type != 'chat_voice' && type != 'post_media') continue;
-        try {
-          final ok = await _handle(a);
-          if (ok) {
-            await OfflineCache.removeAction(a['_local_id'].toString());
-          }
-        } catch (_) {}
-      }
+      // Voice + posts in parallel
+      await Future.wait([
+        for (final a in chatVoice)
+          () async {
+            try {
+              final ok = await _uploadChatVoice(a);
+              if (ok) {
+                await OfflineCache.removeAction(a['_local_id'].toString());
+              }
+            } catch (_) {}
+          }(),
+        for (final a in postMedia)
+          () async {
+            try {
+              final ok = await _uploadPostMedia(a);
+              if (ok) {
+                await OfflineCache.removeAction(a['_local_id'].toString());
+              }
+            } catch (_) {}
+          }(),
+      ]);
     } catch (_) {
     } finally {
       _flushing = false;
     }
-  }
-
-  static Future<bool> _handle(Map<String, dynamic> action) async {
-    final type = action['type']?.toString() ?? '';
-    if (type == 'chat_media') return _uploadChatMedia(action);
-    if (type == 'chat_voice') return _uploadChatVoice(action);
-    if (type == 'post_media') return _uploadPostMedia(action);
-    return false;
   }
 
   static Future<bool> _uploadChatMedia(Map<String, dynamic> action) async {
@@ -598,17 +706,28 @@ class VMediaOutbox {
     final senderId = payload['sender_id']?.toString() ?? '';
     if (cid.isEmpty || senderId.isEmpty) return true;
 
+    var uploadPath = localPath;
     var mime = payload['mime']?.toString() ?? '';
     if (mime.isEmpty || mime == 'application/octet-stream') {
-      mime = VMediaCache.mimeFromName(localPath);
+      mime = VMediaCache.mimeFromName(uploadPath);
     }
-    var ext = VMediaCache.extFromName(localPath);
+    var ext = VMediaCache.extFromName(uploadPath);
     if (ext == 'bin') {
       ext = VMediaCache.extForMime(mime, fallback: 'jpg');
     }
 
-    final stamp = DateTime.now().millisecondsSinceEpoch;
+    // Fast compression for large images before upload
+    if (mime.startsWith('image/') && File(uploadPath).lengthSync() > 1200 * 1024) {
+      try {
+        final raw = await File(uploadPath).readAsBytes();
+        final small = await VMediaCache.resizeImageBytes(raw, maxDim: 1080);
+        uploadPath = await VMediaCache.saveBytes(small, ext: 'png');
+        mime = 'image/png';
+        ext = 'png';
+      } catch (_) {}
+    }
 
+    final stamp = DateTime.now().millisecondsSinceEpoch;
     String stickerTag = '';
     if (payload['attachment_type'] == 'sticker') {
       final rawName = payload['attachment_name']?.toString() ?? '';
@@ -621,11 +740,11 @@ class VMediaOutbox {
     final path = '$senderId/$cid/$stamp$stickerTag.$ext';
     await sb.storage.from('chat-media').upload(
           path,
-          File(localPath),
+          File(uploadPath),
           fileOptions: FileOptions(contentType: mime),
         );
     final url = sb.storage.from('chat-media').getPublicUrl(path);
-    await VMediaCache.register(url, localPath);
+    await VMediaCache.register(url, uploadPath);
 
     await sb.from('messages').insert({
       'conversation_id': cid,
@@ -710,7 +829,7 @@ class VMediaOutbox {
     final urls = List<String?>.filled(localPaths.length, null);
 
     Future<void> uploadPhoto(int i) async {
-      final lp = localPaths[i];
+      var lp = localPaths[i];
       if (!File(lp).existsSync()) return;
       var mime = VMediaCache.mimeFromName(lp);
       var ext = VMediaCache.extFromName(lp);
@@ -718,6 +837,15 @@ class VMediaOutbox {
         final bytes = await VMediaCache.readBytes(lp);
         mime = VMediaCache.detectMime(bytes);
         ext = VMediaCache.extForMime(mime, fallback: 'jpg');
+      }
+      if (File(lp).lengthSync() > 1200 * 1024) {
+        try {
+          final raw = await File(lp).readAsBytes();
+          final small = await VMediaCache.resizeImageBytes(raw, maxDim: 1080);
+          lp = await VMediaCache.saveBytes(small, ext: 'png');
+          mime = 'image/png';
+          ext = 'png';
+        } catch (_) {}
       }
       final remotePath = '$authorId/${stamp}_$i.$ext';
       await sb.storage.from(bucket).upload(

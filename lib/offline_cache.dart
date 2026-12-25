@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -30,6 +32,11 @@ class OfflineCache {
   static const _mediaMapKey = 'media_local_paths';
 
   static String? _lastUid;
+  static Directory? _baseDir;
+
+  // In-memory entries: key => {'t': millis, 'd': data}
+  static final Map<String, Map<String, dynamic>> _mem = {};
+  static final Map<String, Future<void>> _writes = {};
 
   static final StreamController<int> _changes =
       StreamController<int>.broadcast();
@@ -64,43 +71,105 @@ class OfflineCache {
     return 'guest';
   }
 
+  static Future<Directory> _dir() async {
+    if (_baseDir != null && _baseDir!.existsSync()) return _baseDir!;
+    try {
+      final support = await getApplicationSupportDirectory();
+      final d = Directory('${support.path}/v_cache');
+      if (!d.existsSync()) d.createSync(recursive: true);
+      _baseDir = d;
+      return d;
+    } catch (_) {
+      final d = Directory('${Directory.systemTemp.path}/v_cache');
+      if (!d.existsSync()) d.createSync(recursive: true);
+      _baseDir = d;
+      return d;
+    }
+  }
+
   static Future<String> _key(String name) async {
     final uid = await _resolveUid();
-    return '$_prefix:$uid:$name';
+    return '$uid:$name';
+  }
+
+  static String _safeName(String s) => s.replaceAll(RegExp(r'[^a-zA-Z0-9_\-\.]'), '_');
+
+  static Future<File> _fileFor(String uid, String name) async {
+    final d = await _dir();
+    return File('${d.path}/${_safeName(uid)}__${_safeName(name)}.json');
+  }
+
+  static Future<void> _writeFile(File f, String jsonStr) {
+    final k = f.path;
+    final prev = _writes[k] ?? Future<void>.value();
+    final next = prev.then((_) async {
+      try {
+        if (!f.parent.existsSync()) f.parent.createSync(recursive: true);
+        await f.writeAsString(jsonStr, flush: false);
+      } catch (_) {}
+    });
+    _writes[k] = next;
+    return next;
   }
 
   // ---------------- Core cache ----------------
 
   static Future<void> save(String name, Object data) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = await _key(name);
-      await prefs.setString(
-        key,
-        jsonEncode({
-          't': DateTime.now().millisecondsSinceEpoch,
-          'd': data,
-        }),
-      );
+      final uid = await _resolveUid();
+      final key = '$uid:$name';
+      final entry = <String, dynamic>{
+        't': DateTime.now().millisecondsSinceEpoch,
+        'd': data,
+      };
+      _mem[key] = entry;
+      final f = await _fileFor(uid, name);
+      await _writeFile(f, jsonEncode(entry));
       _notify();
     } catch (_) {}
   }
 
-  /// Returns the raw cached data.
   static Future<dynamic> load(String name) async {
     final entry = await loadEntry(name);
     return entry?['d'];
   }
 
-  /// Returns {'t': millis, 'd': data} or null.
   static Future<Map<String, dynamic>?> loadEntry(String name) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = await _key(name);
-      final raw = prefs.getString(key);
-      if (raw == null) return null;
-      final decoded = jsonDecode(raw);
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      final uid = await _resolveUid();
+      final key = '$uid:$name';
+      final cached = _mem[key];
+      if (cached != null) return cached;
+
+      final f = await _fileFor(uid, name);
+      if (f.existsSync()) {
+        try {
+          final raw = await f.readAsString();
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            final entry = Map<String, dynamic>.from(decoded);
+            _mem[key] = entry;
+            return entry;
+          }
+        } catch (_) {}
+      }
+
+      // One-time migration from old SharedPreferences cache
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final oldKey = '$_prefix:$uid:$name';
+        final oldRaw = prefs.getString(oldKey);
+        if (oldRaw != null) {
+          final decoded = jsonDecode(oldRaw);
+          if (decoded is Map) {
+            final entry = Map<String, dynamic>.from(decoded);
+            _mem[key] = entry;
+            await _writeFile(f, jsonEncode(entry));
+            return entry;
+          }
+        }
+      } catch (_) {}
+
       return null;
     } catch (_) {
       return null;
@@ -136,6 +205,19 @@ class OfflineCache {
 
   static Future<void> clearAll() async {
     try {
+      final uid = await _resolveUid();
+      final prefix = '$uid:';
+      _mem.removeWhere((k, _) => k.startsWith(prefix));
+      final d = await _dir();
+      if (d.existsSync()) {
+        for (final f in d.listSync()) {
+          if (f is File && f.path.contains('${_safeName(uid)}__')) {
+            try {
+              f.deleteSync();
+            } catch (_) {}
+          }
+        }
+      }
       final prefs = await SharedPreferences.getInstance();
       for (final k in prefs.getKeys().toList()) {
         if (k.startsWith('$_prefix:')) await prefs.remove(k);
@@ -308,14 +390,11 @@ class OfflineCache {
     final remaining = <Map<String, dynamic>>[];
 
     for (final action in list) {
-      final localId = action['_local_id']?.toString() ?? '';
       final attempts = (action['attempts'] as int?) ?? 0;
-
       if (attempts >= maxAttempts) {
         remaining.add(action);
         continue;
       }
-
       try {
         final ok = await handler(action);
         if (ok) {
@@ -338,7 +417,7 @@ class OfflineCache {
     return a + m;
   }
 
-  // ---------------- Media local-path registry (metadata only) ----------------
+  // ---------------- Media local-path registry ----------------
 
   static Future<Map<String, String>> _mediaMap() async {
     final raw = await load(_mediaMapKey);

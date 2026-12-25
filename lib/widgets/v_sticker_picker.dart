@@ -11,6 +11,11 @@ import 'package:video_player/video_player.dart';
 
 import '../v_media_fast.dart';
 
+const _kBlack = Color(0xFF000000);
+const _kPanel = Color(0xFF121215);
+const _kBorder = Color(0xFF26262B);
+const _kGrey = Color(0xFF8A8A8A);
+
 class VStickerResult {
   const VStickerResult({
     required this.localPath,
@@ -72,11 +77,35 @@ Path _stickerClipPath(String shape, Size size) {
   return p;
 }
 
+Future<String> _saveStickerBytes(Uint8List bytes, {String ext = 'png'}) async {
+  final dir = VMediaCache.stickersDir();
+  final stamp = DateTime.now().microsecondsSinceEpoch;
+  final file = File('${dir.path}/vsticker_${stamp}_${bytes.length}.$ext');
+  await file.writeAsBytes(bytes, flush: false);
+  return file.path;
+}
+
+Future<String> _saveStickerFile(File src, {String name = ''}) async {
+  final dir = VMediaCache.stickersDir();
+  final stamp = DateTime.now().microsecondsSinceEpoch;
+  final safe = name.isNotEmpty
+      ? name
+      : 'vsticker_${stamp}_${src.lengthSync()}.mp4';
+  final dest = File('${dir.path}/$safe');
+  if (src.path == dest.path) return dest.path;
+  try {
+    await src.copy(dest.path);
+    return dest.path;
+  } catch (_) {
+    return src.path;
+  }
+}
+
 Future<VStickerResult?> showStickerPicker(BuildContext context) {
   return showModalBottomSheet<VStickerResult>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: const Color(0xFF14171F),
+    backgroundColor: _kPanel,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
@@ -139,7 +168,7 @@ class _StickerSheetState extends State<_StickerSheet> {
       );
       if (editedBytes == null) return;
 
-      final local = await VMediaCache.saveBytes(editedBytes, ext: 'png');
+      final local = await _saveStickerBytes(editedBytes, ext: 'png');
       final result = VStickerResult(
         localPath: local,
         mime: 'image/png',
@@ -148,8 +177,8 @@ class _StickerSheetState extends State<_StickerSheet> {
       );
       await _saveRecent(result);
       if (mounted) Navigator.of(context).pop(result);
-    } catch (e) {
-      _toast('Could not make sticker: $e');
+    } catch (_) {
+      _toast('Could not make sticker.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -201,8 +230,8 @@ class _StickerSheetState extends State<_StickerSheet> {
 
       await _saveRecent(res);
       if (mounted) Navigator.of(context).pop(res);
-    } catch (e) {
-      _toast('Could not make video sticker: $e');
+    } catch (_) {
+      _toast('Could not make video sticker.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -214,7 +243,7 @@ class _StickerSheetState extends State<_StickerSheet> {
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
         content: Text(msg),
-        backgroundColor: const Color(0xFF1A1A1A),
+        backgroundColor: _kPanel,
         duration: const Duration(seconds: 2),
       ));
   }
@@ -254,7 +283,7 @@ class _StickerSheetState extends State<_StickerSheet> {
               width: 40,
               height: 4,
               decoration: BoxDecoration(
-                color: const Color(0xFF3B4254),
+                color: _kBorder,
                 borderRadius: BorderRadius.circular(4),
               ),
             ),
@@ -269,11 +298,9 @@ class _StickerSheetState extends State<_StickerSheet> {
             ),
             const SizedBox(height: 4),
             const Text(
-              'Video stickers: drag handles to pick any 3–5s · muted when sent',
-              style: TextStyle(
-                color: Color(0xFF8A8A8A),
-                fontSize: 11.5,
-              ),
+              'Only you see your sticker pack · sent stickers can be saved by receiver',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: _kGrey, fontSize: 11),
             ),
             const SizedBox(height: 14),
             Padding(
@@ -284,12 +311,7 @@ class _StickerSheetState extends State<_StickerSheet> {
                     child: _createCard(
                       icon: Icons.add_photo_alternate_outlined,
                       title: 'Photo sticker',
-                      subtitle: 'Crop, shape & cutout',
-                      gradient: const [
-                        Color(0xFF232A44),
-                        Color(0xFF151928),
-                      ],
-                      accent: const Color(0xFF7FA6F0),
+                      subtitle: 'Crop · Draw · Text',
                       onTap: _busy ? null : _photoSticker,
                     ),
                   ),
@@ -298,12 +320,7 @@ class _StickerSheetState extends State<_StickerSheet> {
                     child: _createCard(
                       icon: Icons.videocam_outlined,
                       title: 'Video sticker',
-                      subtitle: 'Manual trim 3–5s',
-                      gradient: const [
-                        Color(0xFF2B233D),
-                        Color(0xFF191524),
-                      ],
-                      accent: const Color(0xFFB58CFF),
+                      subtitle: 'Trim 1–5s · Muted',
                       onTap: _busy ? null : _videoSticker,
                     ),
                   ),
@@ -316,9 +333,9 @@ class _StickerSheetState extends State<_StickerSheet> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  'RECENT',
+                  'MY STICKERS',
                   style: TextStyle(
-                    color: const Color(0xFF8A8A8A),
+                    color: _kGrey,
                     fontSize: 11.5,
                     letterSpacing: 0.9,
                     fontWeight: FontWeight.w600,
@@ -334,7 +351,7 @@ class _StickerSheetState extends State<_StickerSheet> {
                         'No stickers yet.\nCreate one from a photo or video clip.',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          color: Color(0xFF8A8A8A),
+                          color: _kGrey,
                           fontSize: 13,
                           height: 1.45,
                         ),
@@ -362,8 +379,6 @@ class _StickerSheetState extends State<_StickerSheet> {
     required IconData icon,
     required String title,
     required String subtitle,
-    required List<Color> gradient,
-    required Color accent,
     VoidCallback? onTap,
   }) {
     return GestureDetector(
@@ -371,13 +386,9 @@ class _StickerSheetState extends State<_StickerSheet> {
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: gradient,
-          ),
+          color: const Color(0xFF17171B),
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: accent.withAlpha(70), width: 1),
+          border: Border.all(color: _kBorder),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -386,10 +397,10 @@ class _StickerSheetState extends State<_StickerSheet> {
               width: 38,
               height: 38,
               decoration: BoxDecoration(
-                color: accent.withAlpha(38),
+                color: const Color(0xFF222227),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(icon, color: accent, size: 20),
+              child: Icon(icon, color: Colors.white, size: 20),
             ),
             const SizedBox(height: 12),
             Text(
@@ -404,7 +415,7 @@ class _StickerSheetState extends State<_StickerSheet> {
             Text(
               subtitle,
               style: const TextStyle(
-                color: Color(0xFF9AA2B6),
+                color: _kGrey,
                 fontSize: 11,
               ),
             ),
@@ -416,7 +427,7 @@ class _StickerSheetState extends State<_StickerSheet> {
 }
 
 // =========================================================================
-// PHOTO STICKER EDITOR
+// PHOTO STICKER EDITOR (Monochrome · Crop/Zoom · Draw · Text · Shape)
 // =========================================================================
 
 class _StickerPhotoEditorScreen extends StatefulWidget {
@@ -432,12 +443,19 @@ class _StickerPhotoEditorScreenState
     extends State<_StickerPhotoEditorScreen> {
   final _previewKey = GlobalKey();
   final _transform = TransformationController();
+  final _textCtrl = TextEditingController();
+
   _StickerShape _shape = _StickerShape.rounded;
+  String _tool = 'crop'; // crop | draw | text
+  final List<List<Offset>> _strokes = [];
+  List<Offset> _current = [];
+  Alignment _textAlign = Alignment.bottomCenter;
   bool _saving = false;
 
   @override
   void dispose() {
     _transform.dispose();
+    _textCtrl.dispose();
     super.dispose();
   }
 
@@ -452,7 +470,7 @@ class _StickerPhotoEditorScreenState
         setState(() => _saving = false);
         return;
       }
-      final image = await boundary.toImage(pixelRatio: 2.6);
+      final image = await boundary.toImage(pixelRatio: 2.5);
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       image.dispose();
       final bytes = data?.buffer.asUint8List();
@@ -471,19 +489,52 @@ class _StickerPhotoEditorScreenState
     }
   }
 
+  Widget _toolChip(String id, IconData icon, String label) {
+    final on = _tool == id;
+    return GestureDetector(
+      onTap: () => setState(() {
+        _tool = id;
+        if (id == 'text') FocusScope.of(context).requestFocus();
+      }),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        decoration: BoxDecoration(
+          color: on ? Colors.white : _kPanel,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: on ? Colors.white : _kBorder),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: on ? Colors.black : Colors.white70),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: on ? Colors.black : Colors.white70,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size.width - 44;
     final shapeStr = _shapeName(_shape);
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: _kBlack,
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: _kBlack,
         elevation: 0,
         iconTheme: const IconThemeData(color: Colors.white),
         title: const Text(
-          'Crop sticker',
+          'Make sticker',
           style: TextStyle(color: Colors.white, fontSize: 17),
         ),
         actions: [
@@ -501,7 +552,7 @@ class _StickerPhotoEditorScreenState
                 : const Text(
                     'Make',
                     style: TextStyle(
-                      color: Color(0xFF7FA6F0),
+                      color: Colors.white,
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
                     ),
@@ -511,12 +562,16 @@ class _StickerPhotoEditorScreenState
       ),
       body: Column(
         children: [
-          const SizedBox(height: 10),
-          const Text(
-            'Pinch to zoom · Drag to position',
-            style: TextStyle(color: Color(0xFF8A8A8A), fontSize: 12.5),
+          const SizedBox(height: 8),
+          Text(
+            _tool == 'draw'
+                ? 'Draw on the sticker with your finger'
+                : (_tool == 'text'
+                    ? 'Type text below'
+                    : 'Pinch to zoom · Drag to position'),
+            style: const TextStyle(color: _kGrey, fontSize: 12),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           Center(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(26),
@@ -532,19 +587,65 @@ class _StickerPhotoEditorScreenState
                       key: _previewKey,
                       child: ClipPath(
                         clipper: _StickerShapeClipper(shapeStr),
-                        child: InteractiveViewer(
-                          transformationController: _transform,
-                          minScale: 0.6,
-                          maxScale: 6.0,
-                          boundaryMargin: const EdgeInsets.all(120),
-                          clipBehavior: Clip.none,
-                          child: SizedBox.expand(
-                            child: Image.memory(
-                              widget.bytes,
-                              fit: BoxFit.cover,
-                              filterQuality: FilterQuality.high,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            InteractiveViewer(
+                              transformationController: _transform,
+                              panEnabled: _tool != 'draw',
+                              scaleEnabled: _tool != 'draw',
+                              minScale: 0.6,
+                              maxScale: 6.0,
+                              boundaryMargin: const EdgeInsets.all(120),
+                              clipBehavior: Clip.none,
+                              child: SizedBox.expand(
+                                child: Image.memory(
+                                  widget.bytes,
+                                  fit: BoxFit.cover,
+                                  filterQuality: FilterQuality.high,
+                                ),
+                              ),
                             ),
-                          ),
+                            if (_tool == 'draw')
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onPanStart: (d) {
+                                  setState(() {
+                                    _current = [d.localPosition];
+                                    _strokes.add(_current);
+                                  });
+                                },
+                                onPanUpdate: (d) {
+                                  setState(() {
+                                    _current.add(d.localPosition);
+                                  });
+                                },
+                                child: CustomPaint(
+                                  painter: _StrokePainter(strokes: _strokes),
+                                ),
+                              ),
+                            if (_textCtrl.text.trim().isNotEmpty)
+                              Align(
+                                alignment: _textAlign,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(14),
+                                  child: Text(
+                                    _textCtrl.text.trim(),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w800,
+                                      shadows: [
+                                        Shadow(
+                                            blurRadius: 8,
+                                            color: Colors.black),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ),
@@ -558,17 +659,28 @@ class _StickerPhotoEditorScreenState
               ),
             ),
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _toolChip('crop', Icons.crop_rounded, 'Crop'),
+              const SizedBox(width: 8),
+              _toolChip('draw', Icons.brush_outlined, 'Draw'),
+              const SizedBox(width: 8),
+              _toolChip('text', Icons.text_fields_rounded, 'Text'),
+            ],
+          ),
+          const SizedBox(height: 16),
           const Text(
             'SHAPE',
             style: TextStyle(
-              color: Color(0xFF8A8A8A),
+              color: _kGrey,
               fontSize: 11.5,
               letterSpacing: 0.9,
               fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -591,6 +703,45 @@ class _StickerPhotoEditorScreenState
               ),
             ],
           ),
+          if (_tool == 'text' || _textCtrl.text.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+              decoration: const BoxDecoration(
+                color: _kPanel,
+                border: Border(top: BorderSide(color: _kBorder)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _textCtrl,
+                      onChanged: (_) => setState(() {}),
+                      style: const TextStyle(
+                          color: Colors.white, fontSize: 14.5),
+                      decoration: const InputDecoration(
+                        hintText: 'Type sticker text...',
+                        hintStyle: TextStyle(color: _kGrey),
+                        border: InputBorder.none,
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () {
+                      setState(() {
+                        _textAlign = _textAlign == Alignment.topCenter
+                            ? Alignment.center
+                            : (_textAlign == Alignment.center
+                                ? Alignment.bottomCenter
+                                : Alignment.topCenter);
+                      });
+                    },
+                    icon: const Icon(Icons.format_align_center_rounded,
+                        color: Colors.white70, size: 19),
+                  ),
+                ],
+              ),
+            ),
           const Spacer(),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
@@ -599,15 +750,15 @@ class _StickerPhotoEditorScreenState
               height: 48,
               child: FilledButton(
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF6D5DF6),
-                  foregroundColor: Colors.white,
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.black,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
                   ),
                 ),
                 onPressed: _saving ? null : _save,
                 child: const Text(
-                  'Create sticker',
+                  'Save sticker',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                 ),
               ),
@@ -625,11 +776,11 @@ class _StickerPhotoEditorScreenState
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         decoration: BoxDecoration(
-          color: on ? const Color(0xFF232B45) : const Color(0xFF151823),
+          color: on ? const Color(0xFF222227) : _kPanel,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: on ? const Color(0xFF7FA6F0) : const Color(0xFF272C3B),
-            width: on ? 1.4 : 1,
+            color: on ? Colors.white : _kBorder,
+            width: on ? 1.2 : 1,
           ),
         ),
         child: Row(
@@ -638,13 +789,13 @@ class _StickerPhotoEditorScreenState
             Icon(
               icon,
               size: 16,
-              color: on ? Colors.white : const Color(0xFF8A8A8A),
+              color: on ? Colors.white : _kGrey,
             ),
             const SizedBox(width: 6),
             Text(
               label,
               style: TextStyle(
-                color: on ? Colors.white : const Color(0xFF8A8A8A),
+                color: on ? Colors.white : _kGrey,
                 fontSize: 12.5,
                 fontWeight: on ? FontWeight.w700 : FontWeight.w500,
               ),
@@ -657,7 +808,7 @@ class _StickerPhotoEditorScreenState
 }
 
 // =========================================================================
-// VIDEO STICKER EDITOR (Manual RangeSlider trim + Audio toggle + Shape)
+// VIDEO STICKER EDITOR (Monochrome · Manual Trim 1–5s · Muted when sent)
 // =========================================================================
 
 class _StickerVideoEditorScreen extends StatefulWidget {
@@ -725,9 +876,7 @@ class _StickerVideoEditorScreenState
     setState(() => _posMs = ms);
     if (_trimEndMs > _trimStartMs && ms >= _trimEndMs) {
       c.seekTo(Duration(milliseconds: _trimStartMs.round()));
-      if (!c.value.isPlaying) {
-        c.play();
-      }
+      if (!c.value.isPlaying) c.play();
     } else if (ms < _trimStartMs - 120) {
       c.seekTo(Duration(milliseconds: _trimStartMs.round()));
     }
@@ -809,14 +958,9 @@ class _StickerVideoEditorScreenState
       final startMs = _trimStartMs.round();
       final endMs = _trimEndMs.round();
       final shapeStr = _shapeName(_shape);
-
-      final dir = Directory('${Directory.systemTemp.path}/v_media');
-      if (!dir.existsSync()) dir.createSync(recursive: true);
       final stamp = DateTime.now().microsecondsSinceEpoch;
       final base = 'vsticker_t${startMs}_e${endMs}_${shapeStr}_$stamp.mp4';
-      final dest = '${dir.path}/$base';
-
-      await File(widget.path).copy(dest);
+      final dest = await _saveStickerFile(File(widget.path), name: base);
 
       final res = VStickerResult(
         localPath: dest,
@@ -828,11 +972,11 @@ class _StickerVideoEditorScreenState
         shape: shapeStr,
       );
       if (mounted) Navigator.of(context).pop(res);
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() => _saving = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not save video sticker: $e')),
+          const SnackBar(content: Text('Could not save video sticker.')),
         );
       }
     }
@@ -854,9 +998,9 @@ class _StickerVideoEditorScreenState
     final selectedSec = (selectedMs / 1000).toStringAsFixed(1);
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: _kBlack,
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: _kBlack,
         elevation: 0,
         iconTheme: const IconThemeData(color: Colors.white),
         title: const Text(
@@ -867,10 +1011,8 @@ class _StickerVideoEditorScreenState
           IconButton(
             onPressed: _toggleSound,
             icon: Icon(
-              _soundOn
-                  ? Icons.volume_up_rounded
-                  : Icons.volume_off_rounded,
-              color: _soundOn ? const Color(0xFFB58CFF) : Colors.white70,
+              _soundOn ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+              color: Colors.white70,
               size: 22,
             ),
           ),
@@ -888,7 +1030,7 @@ class _StickerVideoEditorScreenState
                 : const Text(
                     'Use',
                     style: TextStyle(
-                      color: Color(0xFFB58CFF),
+                      color: Colors.white,
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
                     ),
@@ -901,7 +1043,7 @@ class _StickerVideoEditorScreenState
           const SizedBox(height: 10),
           Text(
             'Selected: ${selectedSec}s of 5s max · sticker will be muted when sent',
-            style: const TextStyle(color: Color(0xFF8A8A8A), fontSize: 12),
+            style: const TextStyle(color: _kGrey, fontSize: 12),
           ),
           const SizedBox(height: 14),
           Center(
@@ -1000,7 +1142,7 @@ class _StickerVideoEditorScreenState
                 const Text(
                   'Drag LEFT handle = start · RIGHT handle = end',
                   style: TextStyle(
-                    color: Color(0xFFB58CFF),
+                    color: Colors.white70,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1009,7 +1151,7 @@ class _StickerVideoEditorScreenState
                 const Text(
                   'Slide the window anywhere in the video',
                   style: TextStyle(
-                    color: Color(0xFF8A8A8A),
+                    color: _kGrey,
                     fontSize: 11,
                   ),
                 ),
@@ -1019,14 +1161,11 @@ class _StickerVideoEditorScreenState
                     rangeThumbShape: const RoundRangeSliderThumbShape(
                       enabledThumbRadius: 11,
                     ),
-                    trackHeight: 5,
-                    activeTrackColor: const Color(0xFFB58CFF),
-                    inactiveTrackColor: const Color(0xFF272C3B),
-                    overlayShape: const RoundSliderOverlayShape(
-                      overlayRadius: 18,
-                    ),
+                    trackHeight: 4,
+                    activeTrackColor: Colors.white,
+                    inactiveTrackColor: _kBorder,
                     thumbColor: Colors.white,
-                    overlayColor: const Color(0x33B58CFF),
+                    overlayColor: const Color(0x22FFFFFF),
                   ),
                   child: RangeSlider(
                     values: RangeValues(
@@ -1048,25 +1187,19 @@ class _StickerVideoEditorScreenState
                   children: [
                     Text(
                       _fmt(_trimStartMs),
-                      style: const TextStyle(
-                        color: Color(0xFF8A8A8A),
-                        fontSize: 11.5,
-                      ),
+                      style: const TextStyle(color: _kGrey, fontSize: 11.5),
                     ),
                     Text(
                       'Selected ${selectedSec}s',
                       style: const TextStyle(
-                        color: Color(0xFFB58CFF),
+                        color: Colors.white,
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                     Text(
                       _fmt(_trimEndMs),
-                      style: const TextStyle(
-                        color: Color(0xFF8A8A8A),
-                        fontSize: 11.5,
-                      ),
+                      style: const TextStyle(color: _kGrey, fontSize: 11.5),
                     ),
                   ],
                 ),
@@ -1077,7 +1210,7 @@ class _StickerVideoEditorScreenState
           const Text(
             'SHAPE',
             style: TextStyle(
-              color: Color(0xFF8A8A8A),
+              color: _kGrey,
               fontSize: 11.5,
               letterSpacing: 0.9,
               fontWeight: FontWeight.w600,
@@ -1114,15 +1247,15 @@ class _StickerVideoEditorScreenState
               height: 48,
               child: FilledButton(
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF6D5DF6),
-                  foregroundColor: Colors.white,
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.black,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
                   ),
                 ),
                 onPressed: _saving ? null : _confirm,
                 child: const Text(
-                  'Use this video sticker',
+                  'Save video sticker',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                 ),
               ),
@@ -1140,11 +1273,11 @@ class _StickerVideoEditorScreenState
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         decoration: BoxDecoration(
-          color: on ? const Color(0xFF2B2340) : const Color(0xFF151823),
+          color: on ? const Color(0xFF222227) : _kPanel,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: on ? const Color(0xFFB58CFF) : const Color(0xFF272C3B),
-            width: on ? 1.4 : 1,
+            color: on ? Colors.white : _kBorder,
+            width: on ? 1.2 : 1,
           ),
         ),
         child: Row(
@@ -1153,13 +1286,13 @@ class _StickerVideoEditorScreenState
             Icon(
               icon,
               size: 16,
-              color: on ? Colors.white : const Color(0xFF8A8A8A),
+              color: on ? Colors.white : _kGrey,
             ),
             const SizedBox(width: 6),
             Text(
               label,
               style: TextStyle(
-                color: on ? Colors.white : const Color(0xFF8A8A8A),
+                color: on ? Colors.white : _kGrey,
                 fontSize: 12.5,
                 fontWeight: on ? FontWeight.w700 : FontWeight.w500,
               ),
@@ -1225,6 +1358,32 @@ class _CheckerPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _StrokePainter extends CustomPainter {
+  _StrokePainter({required this.strokes});
+  final List<List<Offset>> strokes;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 4.0
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    for (final s in strokes) {
+      if (s.length < 2) continue;
+      final path = Path()..moveTo(s.first.dx, s.first.dy);
+      for (var i = 1; i < s.length; i++) {
+        path.lineTo(s[i].dx, s[i].dy);
+      }
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _StrokePainter old) => true;
 }
 
 // =========================================================================
@@ -1306,7 +1465,7 @@ class VStickerView extends StatelessWidget {
       height: size,
       child: const Icon(
         Icons.emoji_emotions_outlined,
-        color: Color(0xFF8A8A8A),
+        color: _kGrey,
         size: 34,
       ),
     );

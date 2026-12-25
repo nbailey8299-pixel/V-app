@@ -7,6 +7,8 @@ import 'profile_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
+const _soft = Color(0xFFD5DAE3);
+const _quickEmoji = ['❤️', '🔥', '😂', '👍', '🎮', '😮'];
 
 class StatusViewerScreen extends StatefulWidget {
   const StatusViewerScreen({
@@ -104,6 +106,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
   }
 
   Future<void> _showViewers(String statusId) async {
+    _hold(true);
     try {
       final rows = await _sb
           .from('status_views')
@@ -111,7 +114,19 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
           .eq('status_id', statusId)
           .order('viewed_at', ascending: false);
       final ids = [for (final r in rows) r['viewer_id'].toString()];
-      if (ids.isEmpty) return;
+      if (ids.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(const SnackBar(
+              content: Text('No views yet'),
+              backgroundColor: Color(0xFF1A1A1A),
+              duration: Duration(seconds: 2),
+            ));
+        }
+        _hold(false);
+        return;
+      }
       final profs = await _sb
           .from('profiles')
           .select('id, username, display_name, avatar_url')
@@ -128,9 +143,18 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
         ),
         builder: (_) => SafeArea(
           child: SizedBox(
-            height: 420,
+            height: MediaQuery.of(context).size.height * 0.4,
             child: Column(
               children: [
+                const SizedBox(height: 12),
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF3A4150),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
                 const SizedBox(height: 12),
                 Text('Viewed by ${ids.length}',
                     style: const TextStyle(
@@ -143,6 +167,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
                     children: [
                       for (final id in ids)
                         ListTile(
+                          dense: true,
                           leading: CircleAvatar(
                             backgroundColor: const Color(0xFF1C1C1C),
                             backgroundImage:
@@ -153,7 +178,8 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
                           ),
                           title: Text(
                             '${map[id]?['display_name'] ?? map[id]?['username'] ?? 'V user'}',
-                            style: const TextStyle(color: Colors.white),
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 14),
                           ),
                         ),
                     ],
@@ -164,7 +190,10 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
           ),
         ),
       );
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _hold(false);
+    }
   }
 
   Future<void> _start(int i) async {
@@ -265,17 +294,18 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       ..showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  Future<void> _send() async {
-    final text = _reply.text.trim();
+  Future<void> _sendReplyText(String text) async {
     if (text.isEmpty || _sending) return;
     setState(() => _sending = true);
     try {
       final cid =
           await _sb.rpc('start_chat', params: {'other': widget.authorId});
+      final statusId =
+          _items.isNotEmpty ? _items[_index]['id'].toString() : '';
       await _sb.from('messages').insert({
         'conversation_id': cid.toString(),
         'sender_id': _sb.auth.currentUser!.id,
-        'body': 'Replied to your status: $text',
+        'body': '[[status_reply:${widget.authorId}|$statusId]] $text',
       });
       _reply.clear();
       _focus.unfocus();
@@ -287,6 +317,14 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  Future<void> _send() async {
+    await _sendReplyText(_reply.text.trim());
+  }
+
+  Future<void> _sendEmoji(String emoji) async {
+    await _sendReplyText(emoji);
   }
 
   Future<void> _delete() async {
@@ -451,41 +489,68 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
         ),
       );
 
+  Widget _emojiRow() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          for (final e in _quickEmoji)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _sending ? null : () => _sendEmoji(e),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 8, vertical: 4),
+                child: Text(e, style: const TextStyle(fontSize: 24)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _replyBar() {
     final border = OutlineInputBorder(
       borderRadius: BorderRadius.circular(24),
       borderSide: const BorderSide(color: Colors.white38),
     );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-      child: Row(children: [
-        Expanded(
-          child: TextField(
-            controller: _reply,
-            focusNode: _focus,
-            maxLength: 500,
-            textInputAction: TextInputAction.send,
-            onSubmitted: (_) => _send(),
-            cursorColor: Colors.white,
-            style: const TextStyle(color: Colors.white),
-            decoration: InputDecoration(
-              hintText: 'Reply (swipe up)',
-              hintStyle: const TextStyle(color: Colors.white70),
-              counterText: '',
-              filled: true,
-              fillColor: Colors.black54,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              enabledBorder: border,
-              focusedBorder: border,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _emojiRow(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+          child: Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _reply,
+                focusNode: _focus,
+                maxLength: 500,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _send(),
+                cursorColor: Colors.white,
+                style: const TextStyle(color: Colors.white),
+                decoration: InputDecoration(
+                  hintText: 'Reply (swipe up)',
+                  hintStyle: const TextStyle(color: Colors.white70),
+                  counterText: '',
+                  filled: true,
+                  fillColor: Colors.black54,
+                  contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 12),
+                  enabledBorder: border,
+                  focusedBorder: border,
+                ),
+              ),
             ),
-          ),
+            IconButton(
+              onPressed: _sending ? null : _send,
+              icon: const Icon(Icons.send_outlined, color: Colors.white),
+            ),
+          ]),
         ),
-        IconButton(
-          onPressed: _sending ? null : _send,
-          icon: const Icon(Icons.send_outlined, color: Colors.white),
-        ),
-      ]),
+      ],
     );
   }
 

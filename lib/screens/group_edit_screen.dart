@@ -7,7 +7,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _line = Color(0xFF1E1E1E);
-const _blue = Color(0xFF4F8FE8);
 const _maxBioWords = 30;
 
 int _words(String t) {
@@ -15,7 +14,6 @@ int _words(String t) {
   return s.isEmpty ? 0 : s.split(RegExp(r'\s+')).length;
 }
 
-/// Stops typing or pasting once the text would pass [max] words.
 class _WordLimit extends TextInputFormatter {
   _WordLimit(this.max);
   final int max;
@@ -28,8 +26,6 @@ class _WordLimit extends TextInputFormatter {
       _words(newValue.text) > max ? oldValue : newValue;
 }
 
-/// Edit group (admins): picture, banner, name, bio (30 words max) and what
-/// members are allowed to do. Pops with true when something was saved.
 class GroupEditScreen extends StatefulWidget {
   const GroupEditScreen({
     super.key,
@@ -215,7 +211,7 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF0E1A33), Color(0xFF1B1238), Color(0xFF2B1238)],
+          colors: [Color(0xFF1A1D24), Color(0xFF0F1115)],
         ),
       ),
     );
@@ -428,35 +424,6 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
               style: TextStyle(color: _grey, fontSize: 12.5),
             ),
           ),
-          if (_settingsOk) ...[
-            const SizedBox(height: 18),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
-              child: Text(
-                'MEMBERS CAN',
-                style: TextStyle(
-                    color: _grey, fontSize: 12, letterSpacing: 0.7),
-              ),
-            ),
-            SwitchListTile(
-              activeColor: _blue,
-              title: const Text('Add other members',
-                  style: TextStyle(color: Colors.white, fontSize: 15)),
-              subtitle: const Text('Turn off so only admins can add people',
-                  style: TextStyle(color: _grey, fontSize: 12.5)),
-              value: _canAdd,
-              onChanged: (v) => setState(() => _canAdd = v),
-            ),
-            SwitchListTile(
-              activeColor: _blue,
-              title: const Text('Pin messages',
-                  style: TextStyle(color: Colors.white, fontSize: 15)),
-              subtitle: const Text('Turn off so only admins can pin',
-                  style: TextStyle(color: _grey, fontSize: 12.5)),
-              value: _canPin,
-              onChanged: (v) => setState(() => _canPin = v),
-            ),
-          ],
         ],
       ),
     );

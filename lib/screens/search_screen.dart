@@ -3,19 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'community_screen.dart';
+import 'community_widgets.dart' show CommunityAvatar, fmtCount;
+import 'post_view_screen.dart';
 import 'profile_screen.dart';
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
-
-const _showSuggestions = false;
-
-class _Game {
-  _Game(this.name, this.players);
-  final String name;
-  final int players;
-}
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key, this.initialQuery});
@@ -31,23 +26,19 @@ class _SearchScreenState extends State<SearchScreen> {
   final _q = TextEditingController();
   final _focus = FocusNode();
   Timer? _debounce;
+  int _reqId = 0;
 
   bool _homeLoading = true;
   List<Map<String, dynamic>> _suggested = [];
-  List<_Game> _popular = [];
-  List<String> _trending = [];
 
   bool _loading = false;
   List<Map<String, dynamic>> _people = [];
-  List<String> _gamesFound = [];
-  String? _exploring;
+  List<Map<String, dynamic>> _posts = [];
+  List<Map<String, dynamic>> _communities = [];
 
   @override
   void initState() {
     super.initState();
-    _focus.addListener(() {
-      if (mounted) setState(() {});
-    });
     _loadHome();
     final init = widget.initialQuery?.trim();
     if (init != null && init.isNotEmpty) {
@@ -81,49 +72,20 @@ class _SearchScreenState extends State<SearchScreen> {
   Future<void> _loadHome() async {
     try {
       final me = _sb.auth.currentUser?.id;
-      final people = await _sb
+      final rows = await _sb
           .from('profiles')
           .select(
               'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until, game_tags')
-          .limit(300);
-      final all = List<Map<String, dynamic>>.from(people)
+          .limit(120);
+      final all = List<Map<String, dynamic>>.from(rows)
           .where((p) =>
               p['id'] != me && (p['username'] ?? '').toString().isNotEmpty)
           .toList();
-
-      final counts = <String, int>{};
-      for (final p in all) {
-        for (final t in (p['game_tags'] as List? ?? const [])) {
-          counts[t.toString()] = (counts[t.toString()] ?? 0) + 1;
-        }
-      }
-
       final verified = all.where((p) => p['is_verified'] == true).toList();
       final suggested = (verified.isNotEmpty ? verified : all).take(5).toList();
-
-      final games = await _sb.from('games').select('name').order('name');
-      final names = {
-        for (final g in games) g['name'].toString(),
-        ...counts.keys,
-      };
-      final popular = [for (final n in names) _Game(n, counts[n] ?? 0)];
-      popular.sort((a, b) {
-        final byPlayers = b.players.compareTo(a.players);
-        return byPlayers != 0 ? byPlayers : a.name.compareTo(b.name);
-      });
-
-      final trending = counts.keys.toList()
-        ..sort((a, b) => counts[b]!.compareTo(counts[a]!));
-
       if (!mounted) return;
       setState(() {
         _suggested = suggested;
-        _popular = popular.take(6).toList();
-        _trending = (trending.isNotEmpty
-                ? trending
-                : [for (final g in popular) g.name])
-            .take(8)
-            .toList();
         _homeLoading = false;
       });
     } catch (_) {
@@ -133,79 +95,112 @@ class _SearchScreenState extends State<SearchScreen> {
 
   void _onChanged(String v) {
     _debounce?.cancel();
-    setState(() => _exploring = null);
     _debounce = Timer(const Duration(milliseconds: 300), () => _run(v));
   }
 
+  Future<List<Map<String, dynamic>>> _searchPeople(String q) async {
+    try {
+      final rows = await _sb
+          .from('profiles')
+          .select(
+              'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until')
+          .or('username.ilike.%$q%,display_name.ilike.%$q%')
+          .limit(20);
+      return [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _searchPosts(String q) async {
+    try {
+      final rows = await _sb
+          .from('posts')
+          .select(
+              'id, author_id, body, image_urls, created_at, profiles!author_id(username, display_name, avatar_url, is_verified, account_type, paid_verified_until)')
+          .ilike('body', '%$q%')
+          .order('created_at', ascending: false)
+          .limit(20);
+      return [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _searchCommunities(String q) async {
+    try {
+      final rows = await _sb
+          .from('communities')
+          .select('id, name, avatar_url, is_verified, is_private')
+          .eq('is_private', false)
+          .ilike('name', '%$q%')
+          .limit(20);
+      final list = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+      final ids = [for (final c in list) c['id'].toString()];
+      if (ids.isNotEmpty) {
+        try {
+          final ov = await _sb
+              .from('community_overview')
+              .select('id, member_count')
+              .inFilter('id', ids);
+          final map = {
+            for (final o in ov) o['id'].toString(): o['member_count']
+          };
+          for (final c in list) {
+            c['member_count'] = map[c['id'].toString()] ?? 0;
+          }
+        } catch (_) {}
+      }
+      return list;
+    } catch (_) {
+      return [];
+    }
+  }
+
   Future<void> _run(String raw) async {
-    final rawClean = _clean(raw);
-    final q = rawClean.startsWith('#')
-        ? rawClean.substring(1).trim()
-        : rawClean;
+    final q = _clean(raw);
+    final id = ++_reqId;
     if (q.isEmpty) {
       if (mounted) {
         setState(() {
           _people = [];
-          _gamesFound = [];
+          _posts = [];
+          _communities = [];
           _loading = false;
         });
       }
       return;
     }
     setState(() => _loading = true);
-    try {
-      final people = await _sb
-          .from('profiles')
-          .select(
-              'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until, game_tags')
-          .or('username.ilike.%$q%,display_name.ilike.%$q%,game_tags.cs.{${q.replaceAll('{', '').replaceAll('}', '')}}')
-          .limit(20);
-      final games =
-          await _sb.from('games').select('name').ilike('name', '%$q%').limit(6);
-      if (!mounted || q != _clean(_q.text).replaceAll('#', '')) return;
-      setState(() {
-        _people = List<Map<String, dynamic>>.from(people);
-        _gamesFound = [for (final g in games) g['name'].toString()];
-        _loading = false;
-      });
-    } catch (_) {
-      if (mounted) {
-        setState(() => _loading = false);
-        _toast('Search failed. Try again.');
-      }
-    }
-  }
-
-  Future<void> _explore(String game) async {
-    FocusScope.of(context).unfocus();
+    final results = await Future.wait([
+      _searchPeople(q),
+      _searchPosts(q),
+      _searchCommunities(q),
+    ]);
+    if (!mounted || id != _reqId) return;
     setState(() {
-      _exploring = game;
-      _loading = true;
-      _people = [];
+      _people = results[0];
+      _posts = results[1];
+      _communities = results[2];
+      _loading = false;
     });
-    try {
-      final people = await _sb
-          .from('profiles')
-          .select(
-              'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until')
-          .contains('game_tags', [game])
-          .limit(40);
-      if (!mounted) return;
-      setState(() {
-        _people = List<Map<String, dynamic>>.from(people);
-        _loading = false;
-      });
-    } catch (_) {
-      if (mounted) {
-        setState(() => _loading = false);
-        _toast('Could not load players.');
-      }
-    }
   }
 
   void _openProfile(String id) {
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => ProfileScreen(userId: id),
+    ));
+  }
+
+  void _openPost(String id) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => PostViewScreen(postId: id),
+    ));
+  }
+
+  void _openCommunity(String id) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => CommunityScreen(communityId: id),
     ));
   }
 
@@ -233,21 +228,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600)),
       );
 
-  Widget _pill(String label, VoidCallback onTap) => GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-          decoration: BoxDecoration(
-            color: const Color(0xFF1C1C1C),
-            borderRadius: BorderRadius.circular(22),
-          ),
-          child: Text(label,
-              style: const TextStyle(
-                  color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500)),
-        ),
-      );
-
-  Widget _personTile(Map<String, dynamic> p, {String? trailing}) {
+  Widget _personTile(Map<String, dynamic> p) {
     final name = (p['display_name'] ?? p['username'] ?? 'V user').toString();
     final username = (p['username'] ?? '').toString();
     final badge = verifiedBadgeFor(p, size: 16);
@@ -282,47 +263,113 @@ class _SearchScreenState extends State<SearchScreen> {
               ],
             ),
           ),
-          if (trailing != null)
-            _pill(trailing, () => _toast('Connect is coming soon')),
         ]),
       ),
     );
   }
 
-  Widget _gameTile(String name, int? players) {
+  Widget _postTile(Map<String, dynamic> p) {
+    final prof = p['profiles'] as Map?;
+    final name =
+        (prof?['display_name'] ?? prof?['username'] ?? 'V user').toString();
+    final body = (p['body'] ?? '').toString().trim();
+    final imgs = List<String>.from(p['image_urls'] ?? const []);
+    final badge = verifiedBadgeFor(prof, size: 15);
     return InkWell(
-      onTap: () => _explore(name),
+      onTap: () => _openPost(p['id'].toString()),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(children: [
-          Container(
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              color: _dark,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child:
-                const Icon(Icons.sports_esports, color: Colors.white, size: 28),
-          ),
-          const SizedBox(width: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _avatar(prof?['avatar_url']?.toString(), 42),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(name,
+                Row(children: [
+                  Flexible(
+                    child: Text(name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600)),
+                  ),
+                  if (badge != null) ...[
+                    const SizedBox(width: 4),
+                    badge,
+                  ],
+                ]),
+                if (body.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    body.replaceAll('\n', ' '),
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600)),
-                if (players != null)
-                  Text(players == 1 ? '1 player' : '$players players',
-                      style: const TextStyle(color: _grey, fontSize: 14)),
+                        color: Colors.white70, fontSize: 14, height: 1.3),
+                  ),
+                ],
               ],
             ),
           ),
-          _pill('Explore', () => _explore(name)),
+          if (imgs.isNotEmpty) ...[
+            const SizedBox(width: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.network(
+                imgs.first,
+                width: 52,
+                height: 52,
+                fit: BoxFit.cover,
+                errorBuilder: (c, e, s) => Container(
+                  width: 52,
+                  height: 52,
+                  color: const Color(0xFF1C1C1C),
+                  child: const Icon(Icons.image_outlined,
+                      color: _grey, size: 22),
+                ),
+              ),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Widget _communityTile(Map<String, dynamic> c) {
+    final members = (c['member_count'] as num?)?.toInt() ?? 0;
+    return InkWell(
+      onTap: () => _openCommunity(c['id'].toString()),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(children: [
+          CommunityAvatar(url: c['avatar_url']?.toString(), size: 48),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Flexible(
+                    child: Text(c['name'].toString(),
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w600)),
+                  ),
+                  if (c['is_verified'] == true) ...[
+                    const SizedBox(width: 4),
+                    const VerifiedBadge(size: 15),
+                  ],
+                ]),
+                const SizedBox(height: 2),
+                Text('• ${fmtCount(members)} members',
+                    style: const TextStyle(color: _grey, fontSize: 12.5)),
+              ],
+            ),
+          ),
         ]),
       ),
     );
@@ -345,85 +392,32 @@ class _SearchScreenState extends State<SearchScreen> {
       );
 
   List<Widget> _content() {
-    if (_exploring != null) {
+    if (_clean(_q.text).isEmpty) {
+      if (_homeLoading) return [_spinner()];
+      if (_suggested.isEmpty) {
+        return [
+          _empty('Search for people, posts, or public communities.')
+        ];
+      }
       return [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 12, 16, 0),
-          child: Row(children: [
-            IconButton(
-              onPressed: () => setState(() => _exploring = null),
-              icon: const Icon(Icons.arrow_back_ios_new,
-                  color: Colors.white, size: 20),
-            ),
-            Expanded(
-              child: Text('Players of $_exploring',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 19,
-                      fontWeight: FontWeight.w600)),
-            ),
-          ]),
-        ),
-        if (_loading)
-          _spinner()
-        else if (_people.isEmpty)
-          _empty('No one has picked this game yet.')
-        else
-          for (final p in _people) _personTile(p),
+        _title('Suggested accounts'),
+        for (final p in _suggested) _personTile(p),
       ];
     }
 
-    if (_clean(_q.text).isNotEmpty) {
-      if (_loading && _people.isEmpty && _gamesFound.isEmpty) {
-        return [_spinner()];
-      }
-      if (_people.isEmpty && _gamesFound.isEmpty) {
-        return [_empty('No results for "${_q.text.trim()}".')];
-      }
-      return [
-        if (_people.isNotEmpty) _title('People'),
-        for (final p in _people) _personTile(p),
-        if (_gamesFound.isNotEmpty) _title('Games'),
-        for (final g in _gamesFound) _gameTile(g, null),
-      ];
+    if (_loading && _people.isEmpty && _posts.isEmpty && _communities.isEmpty) {
+      return [_spinner()];
     }
-
-    if (!_showSuggestions || !_focus.hasFocus) return [];
-
-    if (_homeLoading) return [_spinner()];
+    if (_people.isEmpty && _posts.isEmpty && _communities.isEmpty) {
+      return [_empty('No results for "${_q.text.trim()}".')];
+    }
     return [
-      if (_suggested.isNotEmpty) _title('Suggested Accounts'),
-      for (final p in _suggested) _personTile(p, trailing: 'Connect'),
-      if (_popular.isNotEmpty) _title('Popular Games'),
-      for (final g in _popular) _gameTile(g.name, g.players),
-      if (_trending.isNotEmpty) _title('Trending Searches'),
-      if (_trending.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Wrap(spacing: 10, runSpacing: 10, children: [
-            for (final t in _trending)
-              GestureDetector(
-                onTap: () {
-                  _q.text = t;
-                  _q.selection = TextSelection.collapsed(offset: t.length);
-                  _onChanged(t);
-                },
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1C1C1C),
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: Text(t,
-                      style: const TextStyle(color: Colors.white, fontSize: 15)),
-                ),
-              ),
-          ]),
-        ),
-      if (_suggested.isEmpty && _popular.isEmpty && _trending.isEmpty)
-        _empty('Nothing to show yet.'),
+      if (_people.isNotEmpty) _title('People'),
+      for (final p in _people) _personTile(p),
+      if (_posts.isNotEmpty) _title('Posts'),
+      for (final p in _posts) _postTile(p),
+      if (_communities.isNotEmpty) _title('Public communities'),
+      for (final c in _communities) _communityTile(c),
     ];
   }
 

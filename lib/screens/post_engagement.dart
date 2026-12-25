@@ -224,12 +224,6 @@ class _PostEngagementState extends State<PostEngagement> {
               subject: 'Check this post on V',
             ),
           ),
-          _shareTile(
-            sheet,
-            Icons.link_rounded,
-            'Copy link',
-            () => vCopyLink(context, vPostLink(widget.postId)),
-          ),
         ]),
       ),
     );
@@ -575,8 +569,16 @@ class _HeartBurstState extends State<_HeartBurst>
   }
 }
 
-String? sharedPostId(String body) =>
-    RegExp(r'^Shared a post\nvpost:(\S+)$').firstMatch(body)?.group(1);
+String? sharedPostId(String body) {
+  final clean = vClean(body);
+  final direct = VLink.parse(clean);
+  if (direct != null && direct.kind == VLinkKind.post) return direct.id;
+  final fromText = VLink.fromText(clean);
+  if (fromText != null && fromText.kind == VLinkKind.post) return fromText.id;
+  final legacy = RegExp(r'vpost:([A-Za-z0-9_\-]+)').firstMatch(clean);
+  if (legacy != null) return legacy.group(1);
+  return RegExp(r'^Shared a post\nvpost:(\S+)$').firstMatch(body)?.group(1);
+}
 
 class SharedPost extends StatefulWidget {
   const SharedPost({super.key, required this.postId, required this.color});

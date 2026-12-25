@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'screens/community_screen.dart';
+import 'screens/group_chat_screen.dart';
 import 'screens/post_view_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/status_viewer_screen.dart';
@@ -38,7 +39,7 @@ class VLink {
   }
 
   static final _exact = RegExp(
-    r'^(?:v://|https?://[^/\s]+/)(post|profile|community|group|status)/([A-Za-z0-9_\-]+)/?$',
+    r'^(?:v://|https?://[^/\s]+/)(post|profile|community|group|status)/([A-Za-z0-9_\-]+)(?:[/?#].*)?$',
     caseSensitive: false,
   );
 
@@ -144,7 +145,26 @@ Future<void> openVLink(
       if (onGroup != null) {
         onGroup(context, link.id);
       } else {
-        vLinkToast(context, 'Group links open soon');
+        final sb = Supabase.instance.client;
+        try {
+          final conv = await sb
+              .from('conversations')
+              .select('id, name')
+              .eq('id', link.id)
+              .maybeSingle();
+          if (!context.mounted) return;
+          if (conv == null) {
+            vLinkToast(context, 'Group not found');
+            return;
+          }
+          final name = (conv['name'] ?? 'Group').toString();
+          Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) =>
+                GroupChatScreen(conversationId: link.id, name: name),
+          ));
+        } catch (_) {
+          if (context.mounted) vLinkToast(context, 'Could not open group');
+        }
       }
       break;
 
@@ -222,14 +242,14 @@ class VLinkCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         decoration: BoxDecoration(
-          color: const Color(0xFF141A17),
+          color: const Color(0xFF14151A),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFF22352D)),
+          border: Border.all(color: const Color(0xFF262A33)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(_icon, size: 18, color: const Color(0xFF20D58F)),
+            Icon(_icon, size: 18, color: const Color(0xFFD5DAE3)),
             const SizedBox(width: 8),
             Flexible(
               child: Text(
@@ -244,7 +264,7 @@ class VLinkCard extends StatelessWidget {
             ),
             const SizedBox(width: 6),
             const Icon(Icons.chevron_right_rounded,
-                size: 18, color: Color(0xFF8A8A8A)),
+                size: 18, color: Color(0xFF8E96A5)),
           ],
         ),
       ),

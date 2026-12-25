@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'community_create_post_screen.dart';
 import 'community_widgets.dart';
-import 'create_post_screen.dart';
 import 'home_widgets.dart' show VAvatar;
 import 'profile_screen.dart';
 import 'spin_board_screen.dart';
@@ -138,7 +138,9 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
             .eq('community_id', widget.communityId)
             .eq('status', 'pending')
             .order('created_at', ascending: false);
-        _joinRequests = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+        _joinRequests = [
+          for (final r in rows) Map<String, dynamic>.from(r as Map)
+        ];
       } catch (_) {}
     }
 
@@ -157,7 +159,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
             .inFilter('post_id', postIds)
             .order('created_at', ascending: false)
             .limit(20);
-        final userIds = [for (final l in likes) l['user_id'].toString()].toSet().toList();
+        final userIds =
+            [for (final l in likes) l['user_id'].toString()].toSet().toList();
         Map<String, Map<String, dynamic>> profMap = {};
         if (userIds.isNotEmpty) {
           final profs = await _sb
@@ -196,91 +199,97 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (sheet) => SafeArea(
-        child: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.75,
-          child: FutureBuilder<void>(
-            future: _loadNotifications(),
-            builder: (context, snap) {
-              if (snap.connectionState != ConnectionState.done) {
-                return const Center(
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2, color: Colors.white),
-                );
-              }
-              return Column(children: [
-                const SizedBox(height: 12),
-                const Text('Community notifications',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    children: [
-                      if (_isAdmin && _joinRequests.isNotEmpty) ...[
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * 0.75,
+            child: FutureBuilder<void>(
+              future: _loadNotifications(),
+              builder: (context, snap) {
+                if (snap.connectionState != ConnectionState.done) {
+                  return const Center(
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white),
+                  );
+                }
+                return Column(children: [
+                  const SizedBox(height: 12),
+                  const Text('Community notifications',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      children: [
+                        if (_isAdmin && _joinRequests.isNotEmpty) ...[
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 8),
+                            child: Text('JOIN REQUESTS',
+                                style: TextStyle(
+                                    color: _grey,
+                                    fontSize: 11.5,
+                                    letterSpacing: 0.8,
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                          for (final r in _joinRequests)
+                            _joinRequestRow(r, () async {
+                              await _load();
+                              await _loadNotifications();
+                              setSheet(() {});
+                            }),
+                        ],
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 8),
-                          child: Text('JOIN REQUESTS',
+                          child: Text('RECENT POST LIKES',
                               style: TextStyle(
                                   color: _grey,
                                   fontSize: 11.5,
                                   letterSpacing: 0.8,
                                   fontWeight: FontWeight.w600)),
                         ),
-                        for (final r in _joinRequests) _joinRequestRow(r),
+                        if (_postLikes.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.all(20),
+                            child: Center(
+                              child: Text('No likes yet.',
+                                  style: TextStyle(color: _grey)),
+                            ),
+                          ),
+                        for (final l in _postLikes)
+                          ListTile(
+                            leading: VAvatar(
+                                url: l['avatar_url']?.toString(), size: 36),
+                            title: Text('${l['name']} liked a post',
+                                style: const TextStyle(
+                                    color: Colors.white, fontSize: 13.5)),
+                            subtitle: Text(
+                              (l['post_body'] ?? '')
+                                  .toString()
+                                  .replaceAll('\n', ' '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style:
+                                  const TextStyle(color: _grey, fontSize: 12),
+                            ),
+                            dense: true,
+                          ),
                       ],
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: Text('RECENT POST LIKES',
-                            style: TextStyle(
-                                color: _grey,
-                                fontSize: 11.5,
-                                letterSpacing: 0.8,
-                                fontWeight: FontWeight.w600)),
-                      ),
-                      if (_postLikes.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(20),
-                          child: Center(
-                            child:
-                                Text('No likes yet.', style: TextStyle(color: _grey)),
-                          ),
-                        ),
-                      for (final l in _postLikes)
-                        ListTile(
-                          leading: VAvatar(
-                              url: l['avatar_url']?.toString(), size: 36),
-                          title: Text('${l['name']} liked a post',
-                              style: const TextStyle(
-                                  color: Colors.white, fontSize: 13.5)),
-                          subtitle: Text(
-                            (l['post_body'] ?? '')
-                                .toString()
-                                .replaceAll('\n', ' '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style:
-                                const TextStyle(color: _grey, fontSize: 12),
-                          ),
-                          dense: true,
-                        ),
-                    ],
+                    ),
                   ),
-                ),
-              ]);
-            },
+                ]);
+              },
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _joinRequestRow(Map<String, dynamic> r) {
+  Widget _joinRequestRow(Map<String, dynamic> r, VoidCallback onDone) {
     final p = r['profiles'] as Map?;
-    final uid = r['user_id'].toString();
     final name = (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
     return ListTile(
       leading: VAvatar(url: p?['avatar_url']?.toString(), size: 40),
@@ -293,26 +302,12 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            icon: const Icon(Icons.check_circle, color: Color(0xFF3DDC84)),
+            icon: const Icon(Icons.check_circle_outline, color: Colors.white),
             onPressed: () async {
               try {
-                await _sb
-                    .from('community_join_requests')
-                    .update({'status': 'approved'}).eq('id', r['id']);
-                try {
-                  await _sb.rpc('add_community_member', params: {
-                    'cid': widget.communityId,
-                    'target_user': uid,
-                  });
-                } catch (_) {
-                  await _sb.from('community_members').insert({
-                    'community_id': widget.communityId,
-                    'user_id': uid,
-                    'role': 'member',
-                    'status': 'active',
-                  });
-                }
-                _load();
+                await _sb.rpc('approve_community_request',
+                    params: {'p_req_id': r['id']});
+                onDone();
                 _toast('Approved');
               } catch (_) {
                 _toast('Could not approve.');
@@ -320,12 +315,12 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
             },
           ),
           IconButton(
-            icon: const Icon(Icons.cancel, color: Color(0xFFF43F5E)),
+            icon: const Icon(Icons.cancel_outlined, color: _grey),
             onPressed: () async {
               try {
-                await _sb
-                    .from('community_join_requests')
-                    .update({'status': 'rejected'}).eq('id', r['id']);
+                await _sb.rpc('reject_community_request',
+                    params: {'p_req_id': r['id']});
+                onDone();
                 _toast('Rejected');
               } catch (_) {
                 _toast('Could not reject.');
@@ -626,6 +621,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     var react = _c['allow_reactions'] != false;
     var priv = _c['is_private'] == true;
     var canAdd = _c['members_can_add'] != false;
+    var bannerOpacity =
+        ((_c['banner_opacity'] as num?)?.toDouble() ?? 0.6).clamp(0.0, 1.0);
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF14171B),
@@ -667,12 +664,62 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                 },
               ),
               if (_isAdmin)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        const Expanded(
+                          child: Text(
+                            'Banner opacity',
+                            style:
+                                TextStyle(color: Colors.white, fontSize: 15),
+                          ),
+                        ),
+                        Text(
+                          '${(bannerOpacity * 100).round()}%',
+                          style: const TextStyle(
+                              color: Color(0xFFD5DAE3), fontSize: 12.5),
+                        ),
+                      ]),
+                      const Text(
+                        'Controls how strongly the community banner shows in lists.',
+                        style: TextStyle(
+                            color: _grey, fontSize: 12, height: 1.3),
+                      ),
+                      Slider(
+                        value: bannerOpacity,
+                        min: 0,
+                        max: 1,
+                        divisions: 10,
+                        activeColor: Colors.white,
+                        inactiveColor: const Color(0xFF2A2F3A),
+                        onChanged: (v) {
+                          set(() => bannerOpacity = v);
+                          _c['banner_opacity'] = v;
+                        },
+                        onChangeEnd: (v) async {
+                          try {
+                            await _sb
+                                .from('communities')
+                                .update({'banner_opacity': v})
+                                .eq('id', widget.communityId);
+                          } catch (_) {
+                            _toast('Could not update banner opacity.');
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              if (_isAdmin)
                 SwitchListTile(
                   activeColor: kCommAccent,
                   title: const Text('Private community',
                       style: TextStyle(color: Colors.white)),
                   subtitle: const Text(
-                      'Hidden from discovery. People join only when added.',
+                      'Private. People must request and be approved to join.',
                       style: TextStyle(color: _grey)),
                   value: priv,
                   onChanged: (v) async {
@@ -737,12 +784,14 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
   }
 
   Future<void> _post() async {
-    await Navigator.of(context).push<bool>(MaterialPageRoute(
-      builder: (_) => CreatePostScreen(
+    final posted = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => CommunityCreatePostScreen(
         communityId: widget.communityId,
         communityName: _c['name']?.toString(),
+        communityVerified: _c['is_verified'] == true,
       ),
     ));
+    if (posted == true && mounted) _load();
   }
 
   PopupMenuItem<String> _item(String v, IconData icon, String label,
@@ -796,7 +845,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
           _item('spin_board', Icons.casino_outlined, 'Spin Board'),
           if (_role != 'owner')
             _item('leave', Icons.logout, 'Leave community', color: _red),
-          if (_isAdmin) _item('post', Icons.dynamic_feed_outlined, 'Post'),
+          if (_isAdmin) _item('post', Icons.dynamic_feed_outlined, 'New post'),
           _item('settings', Icons.settings_outlined, 'Settings'),
         ],
       );

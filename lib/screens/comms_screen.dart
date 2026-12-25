@@ -7,14 +7,18 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../offline_cache.dart';
 import '../v_media_fast.dart';
 import 'chat_screen.dart';
+import 'community_screen.dart';
 import 'community_tab.dart';
+import 'community_widgets.dart' show CommunityAvatar, fmtCount;
 import 'group_chat_screen.dart';
+import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
+const _soft = Color(0xFFD5DAE3);
 const _dark = Color(0xFF111111);
 const _line = Color(0xFF1E1E1E);
-const _ringCyan = Color(0xFF3FC1E8);
-const _ringViolet = Color(0xFF8E6BE8);
+const _ringA = Color(0xFF2E323C);
+const _ringB = Color(0xFF9BA3B0);
 
 class CommsScreen extends StatefulWidget {
   const CommsScreen({super.key});
@@ -209,7 +213,6 @@ class _CommsScreenState extends State<CommsScreen> {
         for (final r in (rows as List)) Map<String, dynamic>.from(r as Map),
       ];
 
-      // Enrich missing banner_url from conversations table (safe fallback)
       final missing = [
         for (final g in list)
           if ((g['banner_url'] ?? '').toString().isEmpty &&
@@ -227,16 +230,25 @@ class _CommsScreenState extends State<CommsScreen> {
           };
           for (final g in list) {
             final cid = g['conversation_id']?.toString();
-            if ((g['banner_url'] ?? '').toString().isEmpty &&
-                cid != null &&
-                map[cid] != null) {
-              final c = map[cid]!;
-              final b = (c['banner_url'] ??
-                      c['group_banner_url'] ??
-                      c['cover_url'] ??
-                      '')
-                  .toString();
-              if (b.isNotEmpty) g['banner_url'] = b;
+            final c = cid == null ? null : map[cid];
+            if (c == null) continue;
+            final b = (c['banner_url'] ??
+                    c['group_banner_url'] ??
+                    c['cover_url'] ??
+                    '')
+                .toString();
+            if ((g['banner_url'] ?? '').toString().isEmpty && b.isNotEmpty) {
+              g['banner_url'] = b;
+            }
+            if (g['banner_opacity'] == null && c['banner_opacity'] != null) {
+              g['banner_opacity'] = c['banner_opacity'];
+            }
+            if ((g['description'] ?? '').toString().isEmpty &&
+                (c['description'] ?? '').toString().isNotEmpty) {
+              g['description'] = c['description'];
+            }
+            if (g['is_private'] == null) {
+              g['is_private'] = c['is_private'] == true;
             }
           }
         } catch (_) {}
@@ -314,6 +326,28 @@ class _CommsScreenState extends State<CommsScreen> {
       ));
   }
 
+  Future<void> _openSearch() async {
+    try {
+      final c = await _chats;
+      _cachedChats = c;
+    } catch (_) {}
+    try {
+      final g = await _groups;
+      _cachedGroups = g;
+    } catch (_) {}
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => _CommsSearchPage(
+        chats: _cachedChats ?? const [],
+        groups: _cachedGroups ?? const [],
+        onChanged: () {
+          _reload();
+          _reloadGroups();
+        },
+      ),
+    ));
+  }
+
   Future<void> _showCommsMenu() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -337,7 +371,7 @@ class _CommsScreenState extends State<CommsScreen> {
             const SizedBox(height: 6),
             ListTile(
               leading: const Icon(Icons.image_outlined, color: Colors.white),
-              title: const Text('Banner visibility',
+              title: const Text('Default banner visibility',
                   style: TextStyle(color: Colors.white)),
               subtitle: Text(
                 '${(commBannerOpacity.value * 100).round()}% visible',
@@ -372,11 +406,11 @@ class _CommsScreenState extends State<CommsScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text(
-                    'Banner visibility (Groups & Communities)',
+                    'Default banner visibility\n(fallback for groups/communities without a custom value)',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 16,
+                      fontSize: 15.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -384,7 +418,7 @@ class _CommsScreenState extends State<CommsScreen> {
                   Text(
                     '${(cur * 100).round()}% visible',
                     style: const TextStyle(
-                      color: Color(0xFF4ADE80),
+                      color: _soft,
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                     ),
@@ -395,7 +429,7 @@ class _CommsScreenState extends State<CommsScreen> {
                     min: 0,
                     max: 1,
                     divisions: 10,
-                    activeColor: const Color(0xFF4ADE80),
+                    activeColor: Colors.white,
                     inactiveColor: const Color(0xFF272C3B),
                     label: '${(cur * 100).round()}%',
                     onChanged: (v) async {
@@ -420,7 +454,7 @@ class _CommsScreenState extends State<CommsScreen> {
                           set(() {});
                         },
                         child: const Text('100% Visible',
-                            style: TextStyle(color: Color(0xFF4ADE80))),
+                            style: TextStyle(color: _soft)),
                       ),
                     ],
                   ),
@@ -429,8 +463,8 @@ class _CommsScreenState extends State<CommsScreen> {
                     width: double.infinity,
                     child: FilledButton(
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF6D5DF6),
-                        foregroundColor: Colors.white,
+                        backgroundColor: Colors.white,
+                        foregroundColor: Colors.black,
                       ),
                       onPressed: () => Navigator.pop(ctx),
                       child: const Text('Done'),
@@ -472,10 +506,9 @@ class _CommsScreenState extends State<CommsScreen> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.delete_outline,
-                  color: Color(0xFFFF5A67)),
+              leading: const Icon(Icons.delete_outline, color: _soft),
               title: const Text('Delete chat',
-                  style: TextStyle(color: Color(0xFFFF5A67))),
+                  style: TextStyle(color: _soft)),
               onTap: () async {
                 Navigator.pop(sheet);
                 try {
@@ -519,9 +552,9 @@ class _CommsScreenState extends State<CommsScreen> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.exit_to_app, color: Color(0xFFFF5A67)),
+              leading: const Icon(Icons.exit_to_app, color: _soft),
               title: const Text('Leave group',
-                  style: TextStyle(color: Color(0xFFFF5A67))),
+                  style: TextStyle(color: _soft)),
               onTap: () async {
                 Navigator.pop(sheet);
                 try {
@@ -561,6 +594,7 @@ class _CommsScreenState extends State<CommsScreen> {
   }
 
   Future<void> _newChat() async {
+    final connFuture = _loadConnected();
     final picked = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       backgroundColor: _dark,
@@ -577,7 +611,7 @@ class _CommsScreenState extends State<CommsScreen> {
           const SizedBox(height: 8),
           Expanded(
             child: FutureBuilder<List<Map<String, dynamic>>>(
-              future: _loadConnected(),
+              future: connFuture,
               builder: (context, snap) {
                 if (snap.connectionState != ConnectionState.done) {
                   return const Center(
@@ -705,12 +739,8 @@ class _CommsScreenState extends State<CommsScreen> {
         height: 48,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF2A3252), Color(0xFF151928)],
-          ),
-          border: Border.all(color: const Color(0xFF48527A), width: 1.2),
+          color: const Color(0xFF15171D),
+          border: Border.all(color: const Color(0xFF3A4150), width: 1.2),
           boxShadow: const [
             BoxShadow(
               color: Color(0x55000000),
@@ -746,7 +776,7 @@ class _CommsScreenState extends State<CommsScreen> {
       padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
       child: Row(children: [
         IconButton(
-          onPressed: () => _toast('Search is coming soon'),
+          onPressed: _openSearch,
           icon: const Icon(Icons.search, color: Colors.white, size: 20),
         ),
         const Expanded(
@@ -938,15 +968,23 @@ class _CommsScreenState extends State<CommsScreen> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [_ringCyan, _ringViolet],
+          colors: [_ringA, _ringB],
         ),
       ),
       child: inner,
     );
   }
 
-  Widget _groupCard(Map<String, dynamic> g, double bannerOpacity) {
+  double _opacityForGroup(Map<String, dynamic> g, double fallback) {
+    final raw = g['banner_opacity'];
+    final parsed =
+        raw is num ? raw.toDouble() : double.tryParse('${raw ?? ''}');
+    return (parsed ?? fallback).clamp(0.0, 1.0);
+  }
+
+  Widget _groupCard(Map<String, dynamic> g, double fallbackOpacity) {
     final name = (g['name'] ?? 'Group').toString();
+    final desc = (g['description'] ?? '').toString().trim();
     final members = int.tryParse('${g['member_count']}') ?? 0;
     final rawOnline = int.tryParse(
             '${g['online_count'] ?? g['online'] ?? g['active_count'] ?? 1}') ??
@@ -954,6 +992,7 @@ class _CommsScreenState extends State<CommsScreen> {
     final online = math.max(1, rawOnline);
     final unread = int.tryParse('${g['unread']}') ?? 0;
     final locked = g['locked'] == true;
+    final isPrivate = g['is_private'] == true;
     final cid = g['conversation_id'].toString();
     final muted = _groupMuted.contains(cid);
     final at = g['last_at'] == null
@@ -964,6 +1003,7 @@ class _CommsScreenState extends State<CommsScreen> {
             g['cover_url'] ??
             '')
         .toString();
+    final bannerOpacity = _opacityForGroup(g, fallbackOpacity);
     final showBanner = banner.isNotEmpty && bannerOpacity > 0.01;
 
     String preview;
@@ -1053,13 +1093,25 @@ class _CommsScreenState extends State<CommsScreen> {
                                         ),
                                       ),
                                     ),
-                                    if (locked) ...[
+                                    if (locked || isPrivate) ...[
                                       const SizedBox(width: 6),
                                       const Icon(Icons.lock_outline_rounded,
                                           size: 13, color: _grey),
                                     ],
                                   ],
                                 ),
+                                if (desc.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    desc,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: _soft,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
                                 const SizedBox(height: 3),
                                 Text.rich(
                                   TextSpan(
@@ -1072,9 +1124,7 @@ class _CommsScreenState extends State<CommsScreen> {
                                       TextSpan(
                                         text: '$online Online',
                                         style: TextStyle(
-                                          color: online > 0
-                                              ? const Color(0xFF4ADE80)
-                                              : _grey,
+                                          color: online > 0 ? _soft : _grey,
                                         ),
                                       ),
                                     ],
@@ -1498,6 +1548,638 @@ class _NewGroupSheetState extends State<_NewGroupSheet> {
             ),
           ),
         ]),
+      ),
+    );
+  }
+}
+
+class _CommsSearchPage extends StatefulWidget {
+  const _CommsSearchPage({
+    required this.chats,
+    required this.groups,
+    this.onChanged,
+  });
+
+  final List<Map<String, dynamic>> chats;
+  final List<Map<String, dynamic>> groups;
+  final VoidCallback? onChanged;
+
+  @override
+  State<_CommsSearchPage> createState() => _CommsSearchPageState();
+}
+
+class _CommsSearchPageState extends State<_CommsSearchPage> {
+  final _sb = Supabase.instance.client;
+  final _q = TextEditingController();
+  Timer? _debounce;
+  int _tab = 0;
+  bool _loading = false;
+  List<Map<String, dynamic>> _communities = [];
+  List<Map<String, dynamic>> _users = [];
+  Set<String> _myCommunityIds = {};
+  final Set<String> _joining = {};
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _q.dispose();
+    super.dispose();
+  }
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
+  void _onChanged(String v) {
+    _debounce?.cancel();
+    _debounce =
+        Timer(const Duration(milliseconds: 280), () => _search(v));
+    setState(() {});
+  }
+
+  void _selectTab(int t) {
+    setState(() => _tab = t);
+    _search(_q.text);
+  }
+
+  Future<void> _search(String raw) async {
+    final q = raw.trim();
+    if (q.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _communities = [];
+          _users = [];
+          _loading = false;
+        });
+      }
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      if (_tab == 2) {
+        final rows = await _sb
+            .from('community_overview')
+            .select()
+            .ilike('name', '%$q%')
+            .order('is_verified', ascending: false)
+            .order('member_count', ascending: false)
+            .limit(40);
+        final list = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+        final ids = [for (final c in list) c['id'].toString()];
+        if (ids.isNotEmpty) {
+          try {
+            final extra = await _sb
+                .from('communities')
+                .select('id, banner_opacity, is_private')
+                .inFilter('id', ids);
+            final map = {
+              for (final e in extra) e['id'].toString(): e,
+            };
+            for (final c in list) {
+              final e = map[c['id'].toString()];
+              if (e != null) {
+                c['banner_opacity'] = e['banner_opacity'];
+                c['is_private'] = e['is_private'] == true;
+              }
+            }
+          } catch (_) {}
+        }
+        Set<String> mine = {};
+        final uid = _sb.auth.currentUser?.id;
+        if (uid != null && ids.isNotEmpty) {
+          try {
+            final mem = await _sb
+                .from('community_members')
+                .select('community_id')
+                .eq('user_id', uid)
+                .eq('status', 'active')
+                .inFilter('community_id', ids);
+            mine = {for (final r in mem) r['community_id'].toString()};
+          } catch (_) {}
+        }
+        if (!mounted) return;
+        setState(() {
+          _communities = list;
+          _myCommunityIds = mine;
+          _loading = false;
+        });
+      } else if (_tab == 3) {
+        final rows = await _sb
+            .from('profiles')
+            .select(
+                'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until')
+            .or('username.ilike.%$q%,display_name.ilike.%$q%')
+            .limit(40);
+        if (!mounted) return;
+        setState(() {
+          _users = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+          _loading = false;
+        });
+      } else {
+        if (mounted) setState(() => _loading = false);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  List<Map<String, dynamic>> get _filteredChats {
+    final q = _q.text.trim().toLowerCase();
+    if (q.isEmpty) return widget.chats;
+    return widget.chats.where((r) {
+      final s =
+          '${r['other_name'] ?? ''} ${r['other_username'] ?? ''} ${r['last_body'] ?? ''}'
+              .toLowerCase();
+      return s.contains(q);
+    }).toList();
+  }
+
+  List<Map<String, dynamic>> get _filteredGroups {
+    final q = _q.text.trim().toLowerCase();
+    if (q.isEmpty) return widget.groups;
+    return widget.groups.where((g) {
+      final s = '${g['name'] ?? ''} ${g['description'] ?? ''} ${g['last_body'] ?? ''}'
+          .toLowerCase();
+      return s.contains(q);
+    }).toList();
+  }
+
+  Future<void> _openChatRow(Map<String, dynamic> r) async {
+    final name =
+        (r['other_name'] ?? r['other_username'] ?? 'V user').toString();
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ChatScreen(
+        conversationId: r['conversation_id'].toString(),
+        otherId: r['other_id'].toString(),
+        name: name,
+        avatarUrl: r['other_avatar']?.toString(),
+      ),
+    ));
+    widget.onChanged?.call();
+  }
+
+  Future<void> _openGroupRow(Map<String, dynamic> g) async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => GroupChatScreen(
+        conversationId: g['conversation_id'].toString(),
+        name: (g['name'] ?? 'Group').toString(),
+      ),
+    ));
+    widget.onChanged?.call();
+  }
+
+  Future<void> _joinOrOpenCommunity(Map<String, dynamic> c) async {
+    final id = c['id'].toString();
+    if (_myCommunityIds.contains(id)) {
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => CommunityScreen(communityId: id),
+      ));
+      widget.onChanged?.call();
+      return;
+    }
+    if (_joining.contains(id)) return;
+    setState(() => _joining.add(id));
+    try {
+      final isPrivate = c['is_private'] == true;
+      if (isPrivate) {
+        final ok = await showModalBottomSheet<bool>(
+          context: context,
+          backgroundColor: const Color(0xFF14151A),
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+          ),
+          builder: (sheet) => SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    c['name'].toString(),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'This community is private. Send a request to join?',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: _grey, fontSize: 14),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(sheet, false),
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Color(0xFF2A2F3D)),
+                          ),
+                          child: const Text('Cancel',
+                              style: TextStyle(color: Colors.white)),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: () => Navigator.pop(sheet, true),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: Colors.black,
+                          ),
+                          child: const Text('Request'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        if (ok != true) {
+          if (mounted) setState(() => _joining.remove(id));
+          return;
+        }
+        await _sb.from('community_join_requests').upsert({
+          'community_id': id,
+          'user_id': _sb.auth.currentUser!.id,
+          'status': 'pending',
+        }, onConflict: 'community_id,user_id');
+        if (!mounted) return;
+        setState(() => _joining.remove(id));
+        _toast('Request sent.');
+      } else {
+        final res = await _sb.rpc('join_community', params: {'cid': id});
+        if (!mounted) return;
+        setState(() => _joining.remove(id));
+        if (res == 'pending') {
+          _toast('Request sent.');
+        } else {
+          setState(() => _myCommunityIds.add(id));
+          await Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => CommunityScreen(communityId: id),
+          ));
+          widget.onChanged?.call();
+        }
+      }
+    } catch (_) {
+      if (mounted) setState(() => _joining.remove(id));
+      _toast('Could not join.');
+    }
+  }
+
+  Future<void> _startWithUser(Map<String, dynamic> p) async {
+    try {
+      final cid = await _sb.rpc('start_chat', params: {'other': p['id']});
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          conversationId: cid.toString(),
+          otherId: p['id'].toString(),
+          name: (p['display_name'] ?? p['username'] ?? 'V user').toString(),
+          avatarUrl: p['avatar_url']?.toString(),
+        ),
+      ));
+      widget.onChanged?.call();
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Could not open chat.');
+    }
+  }
+
+  Widget _chips() {
+    const labels = ['Chats', 'Groups', 'Communities', 'Users'];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+      child: Wrap(
+        spacing: 8,
+        children: [
+          for (var i = 0; i < labels.length; i++)
+            GestureDetector(
+              onTap: () => _selectTab(i),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                decoration: BoxDecoration(
+                  color: _tab == i
+                      ? const Color(0xFF222226)
+                      : const Color(0xFF111114),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                      color: _tab == i ? Colors.white : const Color(0xFF26262B)),
+                ),
+                child: Text(
+                  labels[i],
+                  style: TextStyle(
+                    color: _tab == i ? Colors.white : _grey,
+                    fontSize: 12.5,
+                    fontWeight:
+                        _tab == i ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chatResults() {
+    final list = _filteredChats;
+    if (list.isEmpty) {
+      return const Center(
+        child: Text('No chats match your search.',
+            style: TextStyle(color: _grey)),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 30),
+      itemCount: list.length,
+      itemBuilder: (_, i) {
+        final r = list[i];
+        final name =
+            (r['other_name'] ?? r['other_username'] ?? 'V user').toString();
+        return ListTile(
+          leading: ChatAvatar(url: r['other_avatar']?.toString(), size: 44),
+          title: Text(name,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white, fontSize: 15)),
+          subtitle: Text(
+            (r['last_body'] ?? 'Say hi').toString().replaceAll('\n', ' '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: _grey, fontSize: 12.5),
+          ),
+          onTap: () => _openChatRow(r),
+        );
+      },
+    );
+  }
+
+  Widget _groupResults() {
+    final list = _filteredGroups;
+    if (list.isEmpty) {
+      return const Center(
+        child: Text('No groups match your search.',
+            style: TextStyle(color: _grey)),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 30),
+      itemCount: list.length,
+      itemBuilder: (_, i) {
+        final g = list[i];
+        final members = int.tryParse('${g['member_count']}') ?? 0;
+        final desc = (g['description'] ?? '').toString().trim();
+        return ListTile(
+          leading: ChatAvatar(url: g['avatar_url']?.toString(), size: 44),
+          title: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  (g['name'] ?? 'Group').toString(),
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 15),
+                ),
+              ),
+              if (g['is_private'] == true || g['locked'] == true) ...[
+                const SizedBox(width: 5),
+                const Icon(Icons.lock_outline_rounded,
+                    size: 13, color: _grey),
+              ],
+            ],
+          ),
+          subtitle: Text(
+            desc.isNotEmpty
+                ? '$desc • $members ${members == 1 ? 'member' : 'members'}'
+                : '$members ${members == 1 ? 'member' : 'members'}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: _grey, fontSize: 12.5),
+          ),
+          onTap: () => _openGroupRow(g),
+        );
+      },
+    );
+  }
+
+  Widget _communityResults() {
+    if (_loading) {
+      return const Center(
+        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+      );
+    }
+    if (_communities.isEmpty) {
+      return const Center(
+        child: Text('No communities match your search.',
+            style: TextStyle(color: _grey)),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 30),
+      itemCount: _communities.length,
+      itemBuilder: (_, i) {
+        final c = _communities[i];
+        final id = c['id'].toString();
+        final member = _myCommunityIds.contains(id);
+        final isPrivate = c['is_private'] == true;
+        final busy = _joining.contains(id);
+        final members = (c['member_count'] as num?)?.toInt() ?? 0;
+        final label =
+            busy ? '...' : (member ? 'Enter' : (isPrivate ? 'Request' : 'Join'));
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: busy ? null : () => _joinOrOpenCommunity(c),
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF111216),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFF262A33)),
+            ),
+            child: Row(
+              children: [
+                CommunityAvatar(url: c['avatar_url']?.toString(), size: 44),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              c['name'].toString(),
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          if (c['is_verified'] == true) ...[
+                            const SizedBox(width: 5),
+                            const VerifiedBadge(size: 14),
+                          ],
+                          if (isPrivate) ...[
+                            const SizedBox(width: 5),
+                            const Icon(Icons.lock_outline,
+                                size: 13, color: _grey),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '• ${fmtCount(members)} members',
+                        style: const TextStyle(color: _grey, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: member ? const Color(0xFF1B1F27) : Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                        color: member ? const Color(0xFF2E3440) : Colors.white),
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: member ? _soft : Colors.black,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _userResults() {
+    if (_loading) {
+      return const Center(
+        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+      );
+    }
+    if (_users.isEmpty) {
+      return const Center(
+        child: Text('No users match your search.',
+            style: TextStyle(color: _grey)),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 30),
+      itemCount: _users.length,
+      itemBuilder: (_, i) {
+        final p = _users[i];
+        final name =
+            (p['display_name'] ?? p['username'] ?? 'V user').toString();
+        return ListTile(
+          leading: ChatAvatar(url: p['avatar_url']?.toString(), size: 44),
+          title: Row(
+            children: [
+              Flexible(
+                child: Text(name,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 15)),
+              ),
+              if (verifiedBadgeFor(p, size: 14) != null) ...[
+                const SizedBox(width: 5),
+                verifiedBadgeFor(p, size: 14)!,
+              ],
+            ],
+          ),
+          subtitle: Text('@${p['username'] ?? ''}',
+              style: const TextStyle(color: _grey, fontSize: 12.5)),
+          trailing: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Text('Message',
+                style: TextStyle(
+                    color: Colors.black,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700)),
+          ),
+          onTap: () => _startWithUser(p),
+        );
+      },
+    );
+  }
+
+  Widget _body() {
+    switch (_tab) {
+      case 0:
+        return _chatResults();
+      case 1:
+        return _groupResults();
+      case 2:
+        return _communityResults();
+      default:
+        return _userResults();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        iconTheme: const IconThemeData(color: Colors.white),
+        titleSpacing: 0,
+        title: TextField(
+          controller: _q,
+          autofocus: true,
+          onChanged: _onChanged,
+          cursorColor: Colors.white,
+          style: const TextStyle(color: Colors.white, fontSize: 15.5),
+          decoration: const InputDecoration(
+            hintText: 'Search Comms...',
+            hintStyle: TextStyle(color: _grey, fontSize: 15),
+            border: InputBorder.none,
+          ),
+        ),
+        actions: [
+          if (_q.text.isNotEmpty)
+            IconButton(
+              onPressed: () {
+                _q.clear();
+                _onChanged('');
+              },
+              icon: const Icon(Icons.close, color: Colors.white),
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          _chips(),
+          Expanded(child: _body()),
+        ],
       ),
     );
   }

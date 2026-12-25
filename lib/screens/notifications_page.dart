@@ -7,6 +7,7 @@ import 'profile_screen.dart';
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
+const _soft = Color(0xFFD5DAE3);
 const _card = Color(0xFF111111);
 const _line = Color(0xFF242424);
 
@@ -21,7 +22,6 @@ String _ago(String iso) {
   return '${d.inDays}d';
 }
 
-/// First non-empty string found under any of [keys] (lists use first item).
 String? _pick(Map? m, List<String> keys) {
   if (m == null) return null;
   for (final k in keys) {
@@ -84,8 +84,6 @@ class _NotificationsPageState extends State<NotificationsPage> {
       ));
   }
 
-  // ---------------------------------------------------------------- data
-
   Future<void> _load() async {
     final uid = _sb.auth.currentUser?.id;
     if (uid == null) {
@@ -103,13 +101,12 @@ class _NotificationsPageState extends State<NotificationsPage> {
           )
           .eq('user_id', uid)
           .order('created_at', ascending: false)
-          .limit(50);
+          .limit(80);
 
       final list = [
         for (final r in rows) Map<String, dynamic>.from(r as Map),
       ];
 
-      // Remember which ones were new, then mark everything as read.
       for (final n in list) {
         n['_new'] = n['read'] != true;
       }
@@ -143,7 +140,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
           }
         } catch (_) {}
 
-        if (list.any((n) => n['type'] == 'comment')) {
+        if (list.any((n) =>
+            n['type'] == 'comment' || n['type'] == 'mention')) {
           try {
             final cr = await _sb
                 .from('comments')
@@ -152,7 +150,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 .order('created_at', ascending: false)
                 .limit(200);
             for (final n in list) {
-              if (n['type'] != 'comment') continue;
+              if (n['type'] != 'comment' && n['type'] != 'mention') continue;
               for (final c in cr) {
                 final m = Map<String, dynamic>.from(c as Map);
                 final who =
@@ -229,7 +227,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete',
-                style: TextStyle(color: Color(0xFFF43F5E))),
+                style: TextStyle(color: _soft)),
           ),
         ],
       ),
@@ -259,8 +257,6 @@ class _NotificationsPageState extends State<NotificationsPage> {
     }
   }
 
-  // ---------------------------------------------------------- navigation
-
   void _openProfile(String id) {
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => ProfileScreen(userId: id),
@@ -269,28 +265,22 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
   void _open(Map<String, dynamic> n) {
     final postId = n['post_id'];
-    if (postId != null && n['type'] != 'follow') {
-      _openPost(postId.toString(), n);
+    if (postId != null &&
+        n['type'] != 'follow' &&
+        n['type'] != 'connect') {
+      Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => PostViewScreen(postId: postId.toString()),
+      ));
       return;
     }
     _openProfile(n['actor_id'].toString());
   }
-
-  void _openPost(String postId, Map<String, dynamic> n) {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => PostViewScreen(postId: postId),
-    ));
-  }
-
-  // ------------------------------------------------------------- pieces
 
   String _name(Map<String, dynamic> n) {
     final p = n['profiles'] as Map?;
     return (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
   }
 
-  /// The verified badge, to sit right after a name inside a line of text.
-  /// Empty when the person is not verified.
   List<InlineSpan> _badgeSpan(Map<String, dynamic> n, {double size = 15}) {
     final b = verifiedBadgeFor(n['profiles'] as Map?, size: size);
     if (b == null) return const [];
@@ -339,27 +329,31 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
   Widget _avatarBadge(Map<String, dynamic> n) {
     final p = n['profiles'] as Map?;
-    Color color;
     IconData icon;
     switch (n['type']) {
       case 'like':
-        color = const Color(0xFFF43F5E);
         icon = Icons.favorite;
         break;
       case 'comment':
-        color = const Color(0xFF2F8CFF);
         icon = Icons.chat_bubble;
         break;
       case 'follow':
-        color = const Color(0xFF7C5CFF);
+      case 'connect':
         icon = Icons.person_add;
         break;
+      case 'mention':
+        icon = Icons.alternate_email;
+        break;
       case 'message':
-        color = const Color(0xFF2F8CFF);
         icon = Icons.mail;
         break;
+      case 'repost':
+        icon = Icons.sync;
+        break;
+      case 'community':
+        icon = Icons.hub;
+        break;
       default:
-        color = const Color(0xFF555555);
         icon = Icons.notifications;
     }
     return SizedBox(
@@ -376,7 +370,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
               width: 22,
               height: 22,
               decoration: BoxDecoration(
-                color: color,
+                color: const Color(0xFF2A2F3A),
                 shape: BoxShape.circle,
                 border: Border.all(color: _card, width: 2),
               ),
@@ -445,11 +439,25 @@ class _NotificationsPageState extends State<NotificationsPage> {
           sub = '"${c.length > 60 ? '${c.substring(0, 60)}...' : c}"';
         }
         break;
+      case 'mention':
+        action = ' mentioned you';
+        final c = _comments[n['id'].toString()];
+        if (c != null) {
+          sub = '"${c.length > 60 ? '${c.substring(0, 60)}...' : c}"';
+        }
+        break;
       case 'follow':
-        action = ' started following you';
+      case 'connect':
+        action = ' connected with you';
+        break;
+      case 'repost':
+        action = ' reposted your post';
         break;
       case 'message':
         action = ' sent you a message';
+        break;
+      case 'community':
+        action = ' invited you to a community';
         break;
       default:
         action = ' sent you a notification';
@@ -782,7 +790,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
               PopupMenuItem(
                 value: 'delete',
                 child: Text('Delete all',
-                    style: TextStyle(color: Color(0xFFF43F5E))),
+                    style: TextStyle(color: _soft)),
               ),
             ],
           ),

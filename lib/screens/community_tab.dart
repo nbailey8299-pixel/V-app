@@ -9,7 +9,7 @@ import 'community_widgets.dart';
 
 const _grey = Color(0xFF8E96A5);
 const _soft = Color(0xFFD5DAE3);
-const _green = Color(0xFF4ADE80);
+const _onlineColor = Color(0xFFD5DAE3);
 const _line = Color(0xFF262A33);
 
 final ValueNotifier<double> commBannerOpacity = ValueNotifier<double>(0.6);
@@ -27,6 +27,13 @@ Future<void> setCommBannerOpacity(double v) async {
   commBannerOpacity.value = clamped;
   final prefs = await SharedPreferences.getInstance();
   await prefs.setDouble('comm_banner_opacity', clamped);
+}
+
+double _opacityOf(Map<String, dynamic> c) {
+  final raw = c['banner_opacity'];
+  if (raw is num) return raw.toDouble().clamp(0.0, 1.0);
+  final parsed = double.tryParse('$raw');
+  return (parsed ?? 0.6).clamp(0.0, 1.0);
 }
 
 class CommunityTab extends StatefulWidget {
@@ -134,29 +141,29 @@ class _CommunityTabState extends State<CommunityTab> {
     }
   }
 
-  Future<void> _enrichBanners(List<Map<String, dynamic>> rows) async {
-    final missingIds = [
+  Future<void> _enrichCommunities(List<Map<String, dynamic>> rows) async {
+    final ids = [
       for (final c in rows)
-        if ((c['banner_url'] ?? '').toString().isEmpty && c['id'] != null)
-          c['id'].toString()
+        if (c['id'] != null) c['id'].toString()
     ];
-    if (missingIds.isEmpty) return;
+    if (ids.isEmpty) return;
     try {
-      final banners = await _sb
+      final data = await _sb
           .from('communities')
-          .select('id, banner_url')
-          .inFilter('id', missingIds);
+          .select('id, banner_url, banner_opacity, is_private')
+          .inFilter('id', ids);
       final map = {
-        for (final b in banners)
-          b['id'].toString(): b['banner_url']?.toString()
+        for (final b in data) b['id'].toString(): b,
       };
       for (final c in rows) {
-        final id = c['id'].toString();
+        final patch = map[c['id'].toString()];
+        if (patch == null) continue;
         if ((c['banner_url'] ?? '').toString().isEmpty &&
-            map[id] != null &&
-            map[id]!.isNotEmpty) {
-          c['banner_url'] = map[id];
+            (patch['banner_url'] ?? '').toString().isNotEmpty) {
+          c['banner_url'] = patch['banner_url'];
         }
+        c['banner_opacity'] = patch['banner_opacity'];
+        c['is_private'] = patch['is_private'] == true;
       }
     } catch (_) {}
   }
@@ -202,7 +209,7 @@ class _CommunityTabState extends State<CommunityTab> {
           .limit(120);
 
       final list = [for (final r in all) Map<String, dynamic>.from(r as Map)];
-      await _enrichBanners(list);
+      await _enrichCommunities(list);
 
       final mine = list.where((c) => ids.contains(c['id'].toString())).toList();
       final other =
@@ -263,15 +270,10 @@ class _CommunityTabState extends State<CommunityTab> {
       return;
     }
     try {
-      try {
-        await _sb.rpc('join_community', params: {'cid': id});
-      } catch (_) {
-        await _sb.from('community_members').insert({
-          'community_id': id,
-          'user_id': _sb.auth.currentUser!.id,
-          'role': 'member',
-          'status': 'active',
-        });
+      final res = await _sb.rpc('join_community', params: {'cid': id});
+      if (res == 'pending') {
+        _toast('Request sent.');
+        return;
       }
       if (mounted) _open(id);
     } on PostgrestException catch (e) {
@@ -337,7 +339,7 @@ class _CommunityTabState extends State<CommunityTab> {
                     child: FilledButton(
                       onPressed: () => Navigator.pop(sheet, true),
                       style: FilledButton.styleFrom(
-                        backgroundColor: kCommAccent,
+                        backgroundColor: Colors.white,
                         foregroundColor: Colors.black,
                       ),
                       child: const Text('Request to join'),
@@ -352,11 +354,11 @@ class _CommunityTabState extends State<CommunityTab> {
     );
     if (ok != true) return;
     try {
-      await _sb.from('community_join_requests').insert({
+      await _sb.from('community_join_requests').upsert({
         'community_id': c['id'],
         'user_id': _sb.auth.currentUser!.id,
         'status': 'pending',
-      });
+      }, onConflict: 'community_id,user_id');
       _toast('Request sent.');
     } catch (_) {
       _toast('Could not send request.');
@@ -399,7 +401,7 @@ class _CommunityTabState extends State<CommunityTab> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              activeColor: kCommAccent,
+              activeColor: Colors.white,
               title: const Text('Private',
                   style: TextStyle(color: Colors.white, fontSize: 14)),
               subtitle: const Text('Hidden from discovery',
@@ -417,7 +419,7 @@ class _CommunityTabState extends State<CommunityTab> {
             TextButton(
               onPressed: () => Navigator.pop(
                   ctx, {'name': ctrl.text.trim(), 'private': private}),
-              child: const Text('Create', style: TextStyle(color: kCommAccent)),
+              child: const Text('Create', style: TextStyle(color: Colors.white)),
             ),
           ],
         ),
@@ -458,7 +460,7 @@ class _CommunityTabState extends State<CommunityTab> {
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             child:
-                Text(action, style: const TextStyle(color: Color(0xFFF43F5E))),
+                Text(action, style: const TextStyle(color: Colors.white)),
           ),
         ],
       ),
@@ -504,9 +506,9 @@ class _CommunityTabState extends State<CommunityTab> {
             ),
             if (!owner)
               ListTile(
-                leading: const Icon(Icons.logout, color: Color(0xFFF43F5E)),
+                leading: const Icon(Icons.logout, color: Colors.white70),
                 title: const Text('Exit community',
-                    style: TextStyle(color: Color(0xFFF43F5E))),
+                    style: TextStyle(color: Colors.white70)),
                 onTap: () async {
                   Navigator.pop(ctx);
                   if (!await _confirm('Exit community?',
@@ -524,10 +526,9 @@ class _CommunityTabState extends State<CommunityTab> {
               ),
             if (owner)
               ListTile(
-                leading: const Icon(Icons.delete_outline,
-                    color: Color(0xFFF43F5E)),
+                leading: const Icon(Icons.delete_outline, color: Colors.white70),
                 title: const Text('Delete community',
-                    style: TextStyle(color: Color(0xFFF43F5E))),
+                    style: TextStyle(color: Colors.white70)),
                 onTap: () async {
                   Navigator.pop(ctx);
                   if (!await _confirm(
@@ -579,13 +580,13 @@ class _CommunityTabState extends State<CommunityTab> {
         ),
       );
 
-  Widget _card(Map<String, dynamic> c,
-      {required bool joined, required double bannerOpacity}) {
+  Widget _card(Map<String, dynamic> c, {required bool joined}) {
     final id = c['id'].toString();
     final members = (c['member_count'] ?? 0) as int;
     final online = (c['online_count'] ?? 0) as int;
     final bio = (c['description'] ?? '').toString().trim();
     final banner = (c['banner_url'] ?? '').toString();
+    final bannerOpacity = _opacityOf(c);
     final tags = [
       for (final t in (c['tags'] as List? ?? const [])) t.toString()
     ].take(3).toList();
@@ -710,8 +711,9 @@ class _CommunityTabState extends State<CommunityTab> {
                                       TextSpan(
                                         text: '${fmtCount(online)} Online',
                                         style: TextStyle(
-                                            color:
-                                                online > 0 ? _green : _grey),
+                                            color: online > 0
+                                                ? _onlineColor
+                                                : _grey),
                                       ),
                                     ]),
                                     style: const TextStyle(
@@ -812,10 +814,11 @@ class _CommunityTabState extends State<CommunityTab> {
     );
   }
 
-  Widget _discoverSquare(Map<String, dynamic> c, double bannerOpacity) {
+  Widget _discoverSquare(Map<String, dynamic> c) {
     final id = c['id'].toString();
     final members = (c['member_count'] ?? 0) as int;
     final banner = (c['banner_url'] ?? '').toString();
+    final bannerOpacity = _opacityOf(c);
     final showBanner = banner.isNotEmpty && bannerOpacity > 0.01;
 
     return GestureDetector(
@@ -906,7 +909,7 @@ class _CommunityTabState extends State<CommunityTab> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 6),
                       decoration: BoxDecoration(
-                        color: kCommAccent,
+                        color: Colors.white,
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
@@ -961,137 +964,124 @@ class _CommunityTabState extends State<CommunityTab> {
         if (!_dismissedSuggestions.contains(c['id'].toString())) c
     ];
 
-    return ValueListenableBuilder<double>(
-      valueListenable: commBannerOpacity,
-      builder: (context, bannerOpacity, _) {
-        return Stack(
-          children: [
-            RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.only(bottom: 96),
-                children: [
-                  if (_offline)
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(18, 8, 18, 0),
-                      child: Row(children: [
-                        Icon(Icons.cloud_off_rounded, size: 15, color: _grey),
-                        SizedBox(width: 8),
-                        Text("You're offline. Showing saved communities.",
-                            style: TextStyle(color: _grey, fontSize: 12.5)),
-                      ]),
-                    ),
-                  if (visibleDiscover.isNotEmpty) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 16, 12, 10),
-                      child: Row(
-                        children: [
-                          const Expanded(
-                            child: Text('SUGGESTED COMMUNITIES',
-                                style: TextStyle(
-                                    color: _grey,
-                                    fontSize: 11.5,
-                                    letterSpacing: 0.8,
-                                    fontWeight: FontWeight.w600)),
-                          ),
-                          if (!_hideSuggestions)
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: _toggleHideSuggestions,
-                              child: const Padding(
-                                padding: EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 2),
-                                child: Text('Hide',
-                                    style: TextStyle(
-                                        color: _grey, fontSize: 11.5)),
-                              ),
-                            ),
-                        ],
+    return Stack(
+      children: [
+        RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 96),
+            children: [
+              if (_offline)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(18, 8, 18, 0),
+                  child: Row(children: [
+                    Icon(Icons.cloud_off_rounded, size: 15, color: _grey),
+                    SizedBox(width: 8),
+                    Text("You're offline. Showing saved communities.",
+                        style: TextStyle(color: _grey, fontSize: 12.5)),
+                  ]),
+                ),
+              if (visibleDiscover.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 12, 10),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text('SUGGESTED COMMUNITIES',
+                            style: TextStyle(
+                                color: _grey,
+                                fontSize: 11.5,
+                                letterSpacing: 0.8,
+                                fontWeight: FontWeight.w600)),
                       ),
-                    ),
-                    if (!_hideSuggestions)
-                      SizedBox(
-                        height: 182,
-                        child: ListView.builder(
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          itemCount: visibleDiscover.take(8).length,
-                          itemBuilder: (context, i) => _discoverSquare(
-                              visibleDiscover[i], bannerOpacity),
-                        ),
-                      )
-                    else
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
-                        child: GestureDetector(
+                      if (!_hideSuggestions)
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
                           onTap: _toggleHideSuggestions,
-                          child: const Text('Show suggestions',
-                              style: TextStyle(
-                                  color: kCommAccent, fontSize: 12.5)),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            child: Text('Hide',
+                                style:
+                                    TextStyle(color: _grey, fontSize: 11.5)),
+                          ),
                         ),
-                      ),
-                  ],
-                  if (_mine.isNotEmpty) ...[
-                    _label('YOUR COMMUNITIES'),
-                    for (final c in _mine)
-                      HoldDetector(
-                        onDown: () => _suppress = false,
-                        onHold: () => _manage(c),
-                        child: _card(c,
-                            joined: true, bannerOpacity: bannerOpacity),
-                      ),
-                  ],
-                  if (nothing)
-                    Padding(
-                      padding: const EdgeInsets.all(48),
-                      child: Center(
-                        child: Text(
-                          _offline
-                              ? "You're offline.\nConnect once to load communities."
-                              : 'No communities yet.',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                              color: _grey, fontSize: 13, height: 1.4),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            Positioned(
-              right: 16,
-              bottom: 16,
-              child: GestureDetector(
-                onTap: _create,
-                child: Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xFF2A3252), Color(0xFF151928)],
-                    ),
-                    border:
-                        Border.all(color: const Color(0xFF48527A), width: 1.2),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x55000000),
-                        blurRadius: 12,
-                        offset: Offset(0, 4),
-                      ),
                     ],
                   ),
-                  child:
-                      const Icon(Icons.add_rounded, color: Colors.white, size: 26),
                 ),
+                if (!_hideSuggestions)
+                  SizedBox(
+                    height: 182,
+                    child: ListView.builder(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      itemCount: visibleDiscover.take(8).length,
+                      itemBuilder: (context, i) =>
+                          _discoverSquare(visibleDiscover[i]),
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                    child: GestureDetector(
+                      onTap: _toggleHideSuggestions,
+                      child: const Text('Show suggestions',
+                          style: TextStyle(color: _soft, fontSize: 12.5)),
+                    ),
+                  ),
+              ],
+              if (_mine.isNotEmpty) ...[
+                _label('YOUR COMMUNITIES'),
+                for (final c in _mine)
+                  HoldDetector(
+                    onDown: () => _suppress = false,
+                    onHold: () => _manage(c),
+                    child: _card(c, joined: true),
+                  ),
+              ],
+              if (nothing)
+                Padding(
+                  padding: const EdgeInsets.all(48),
+                  child: Center(
+                    child: Text(
+                      _offline
+                          ? "You're offline.\nConnect once to load communities."
+                          : 'No communities yet.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: _grey, fontSize: 13, height: 1.4),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Positioned(
+          right: 16,
+          bottom: 16,
+          child: GestureDetector(
+            onTap: _create,
+            child: Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0xFF15171D),
+                border: Border.all(color: const Color(0xFF3A4150), width: 1.2),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x55000000),
+                    blurRadius: 12,
+                    offset: Offset(0, 4),
+                  ),
+                ],
               ),
+              child: const Icon(Icons.add_rounded, color: Colors.white, size: 26),
             ),
-          ],
-        );
-      },
+          ),
+        ),
+      ],
     );
   }
 }
