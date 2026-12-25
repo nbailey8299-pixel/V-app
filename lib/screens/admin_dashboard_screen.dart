@@ -23,6 +23,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   List<Map<String, dynamic>> _authUsers = [];
   List<Map<String, dynamic>> _profiles = [];
   List<Map<String, dynamic>> _presence = [];
+  List<Map<String, dynamic>> _loginLogs = [];
   List<Map<String, dynamic>> _officialApps = [];
   List<Map<String, dynamic>> _reports = [];
   List<Map<String, dynamic>> _bans = [];
@@ -63,6 +64,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           .from('user_presence')
           .select('user_id, last_seen')
           .limit(1000);
+
+      final loginRaw = await _supabase
+          .from('user_login_logs')
+          .select('user_id, provider, device_info, logged_in_at')
+          .order('logged_in_at', ascending: false)
+          .limit(500);
 
       final appsRaw = await _supabase
           .from('official_applications')
@@ -108,6 +115,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         _authUsers = List<Map<String, dynamic>>.from(authRaw as List);
         _profiles = List<Map<String, dynamic>>.from(profilesRaw);
         _presence = List<Map<String, dynamic>>.from(presenceRaw);
+        _loginLogs = List<Map<String, dynamic>>.from(loginRaw);
         _officialApps = List<Map<String, dynamic>>.from(appsRaw);
         _reports = List<Map<String, dynamic>>.from(reportsRaw);
         _bans = List<Map<String, dynamic>>.from(bansRaw);
@@ -139,6 +147,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     }
     return map;
   }
+
+  List<Map<String, dynamic>> _loginsFor(String uid) =>
+      _loginLogs.where((l) => l['user_id']?.toString() == uid).toList();
 
   bool _isOnline(DateTime? lastSeen) {
     if (lastSeen == null) return false;
@@ -417,6 +428,91 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     await _runAction(
       () => _supabase.rpc('admin_broadcast', params: {'message': msg}),
       'Broadcast sent',
+    );
+  }
+
+  void _showLoginHistory(String uid, String name) {
+    final logs = _loginsFor(uid);
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: _card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('$name · Login history',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              Text('UID: $uid',
+                  style: const TextStyle(
+                      color: _muted, fontSize: 11, fontFamily: 'monospace')),
+              const SizedBox(height: 12),
+              if (logs.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(
+                    child: Text('No login logs yet.',
+                        style: TextStyle(color: _muted)),
+                  ),
+                )
+              else
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                      maxHeight: MediaQuery.of(ctx).size.height * 0.5),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: logs.length,
+                    separatorBuilder: (_, __) =>
+                        const Divider(color: _border, height: 1),
+                    itemBuilder: (_, i) {
+                      final l = logs[i];
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.login, color: _muted, size: 16),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    l['device_info']?.toString() ?? 'Device',
+                                    style: const TextStyle(
+                                        color: Colors.white, fontSize: 13),
+                                  ),
+                                  Text(
+                                    'Provider: ${l['provider'] ?? 'app'}',
+                                    style: const TextStyle(
+                                        color: _muted, fontSize: 11),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              _timeAgo(l['logged_in_at']?.toString()),
+                              style: const TextStyle(
+                                  color: _muted, fontSize: 11),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -844,6 +940,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final accountType = prof?['account_type']?.toString() ?? 'normal';
     final lastSeen = seen[uid];
     final online = _isOnline(lastSeen);
+    final loginCount = _loginsFor(uid).length;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -988,6 +1085,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   );
                 }),
               _miniBtn('Ban', _danger, () => _promptBan(uid, display)),
+              _miniBtn('Logins ($loginCount)', _muted,
+                  () => _showLoginHistory(uid, display)),
             ],
           ),
         ],
