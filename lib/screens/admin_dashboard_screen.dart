@@ -15,8 +15,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   bool _loading = true;
   String? _error;
   int _section = 0;
+
   String _userSearch = '';
   bool _onlineOnly = false;
+
+  // Verification tabs: 0 = Official Applications, 1 = Verified Normal Accounts
+  int _verifyTab = 0;
+
   String _postFilter = 'all';
   String _communitySearch = '';
 
@@ -57,7 +62,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
       final profilesRaw = await _supabase
           .from('profiles')
-          .select('id, username, display_name, avatar_url, account_type, is_verified, verified_at, paid_verified_until, device_id')
+          .select(
+              'id, username, display_name, avatar_url, account_type, is_verified, verified_at, paid_verified_until, device_id')
           .limit(500);
 
       final presenceRaw = await _supabase
@@ -98,7 +104,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
       final postsRaw = await _supabase
           .from('posts')
-          .select('id, author_id, body, image_urls, created_at, is_flagged, moderation_status, community_id')
+          .select(
+              'id, author_id, body, image_urls, created_at, is_flagged, moderation_status, community_id')
           .order('created_at', ascending: false)
           .limit(100);
 
@@ -106,7 +113,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
       final purchRaw = await _supabase
           .from('purchases')
-          .select('id, user_id, product_code, amount_ngn, reference, status, paid_at, expires_at, created_at')
+          .select(
+              'id, user_id, product_code, amount_ngn, reference, status, paid_at, expires_at, created_at')
           .order('created_at', ascending: false)
           .limit(100);
 
@@ -158,9 +166,23 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   bool _isInactive14d(Map<String, dynamic> authUser, DateTime? lastSeen) {
     final raw = authUser['last_sign_in_at']?.toString();
-    final last = lastSeen ?? (raw != null ? DateTime.tryParse(raw)?.toLocal() : null);
+    final last =
+        lastSeen ?? (raw != null ? DateTime.tryParse(raw)?.toLocal() : null);
     if (last == null) return true;
     return DateTime.now().difference(last).inDays >= 14;
+  }
+
+  bool _isOfficial(Map<String, dynamic>? prof) =>
+      (prof?['account_type'] ?? '').toString() == 'official';
+
+  List<Map<String, dynamic>> get _verifiedNormalProfiles {
+    return _profiles.where((p) {
+      return p['is_verified'] == true && p['account_type']?.toString() != 'official';
+    }).toList();
+  }
+
+  List<Map<String, dynamic>> get _officialProfiles {
+    return _profiles.where((p) => p['account_type']?.toString() == 'official').toList();
   }
 
   int get _onlineCount {
@@ -182,7 +204,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       _reports.where((r) => (r['status'] ?? '') == 'open').length;
 
   int get _flaggedPosts => _posts
-      .where((p) => p['is_flagged'] == true || (p['moderation_status'] ?? '') == 'flagged')
+      .where((p) =>
+          p['is_flagged'] == true ||
+          (p['moderation_status'] ?? '') == 'flagged')
       .length;
 
   int get _spamAccounts {
@@ -516,6 +540,100 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
+  void _viewImage(String url) {
+    showDialog(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(12),
+        child: Stack(
+          children: [
+            InteractiveViewer(
+              minScale: 1,
+              maxScale: 4,
+              child: Center(
+                child: Image.network(
+                  url,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text('Could not load image',
+                        style: TextStyle(color: _muted)),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: 8,
+              top: 8,
+              child: IconButton(
+                icon: const Icon(Icons.close, color: Colors.white),
+                onPressed: () => Navigator.pop(context),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _proofTile(String rawPath) {
+    final isUrl = rawPath.startsWith('http://') || rawPath.startsWith('https://');
+    if (isUrl) {
+      return GestureDetector(
+        onTap: () => _viewImage(rawPath),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Image.network(
+            rawPath,
+            width: 84,
+            height: 84,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => Container(
+              width: 84,
+              height: 84,
+              color: _bg,
+              alignment: Alignment.center,
+              child: const Icon(Icons.broken_image_outlined, color: _muted),
+            ),
+          ),
+        ),
+      );
+    }
+    return InkWell(
+      onTap: () {
+        Clipboard.setData(ClipboardData(text: rawPath));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Proof path copied'), backgroundColor: _card),
+        );
+      },
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: _bg,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: _border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.attach_file, color: _muted, size: 14),
+            const SizedBox(width: 4),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 200),
+              child: Text(
+                rawPath,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70, fontSize: 11),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final titles = [
@@ -604,12 +722,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   children: [
                     _drawerItem(0, Icons.grid_view_rounded, 'Overview', null),
-                    _drawerItem(1, Icons.group_outlined, 'Users & Online', _authUsers.length),
-                    _drawerItem(2, Icons.verified_outlined, 'Verification', _pendingApps),
-                    _drawerItem(3, Icons.diversity_3_outlined, 'Communities', _communities.length),
-                    _drawerItem(4, Icons.dynamic_feed_outlined, 'Posts', _flaggedPosts),
-                    _drawerItem(5, Icons.flag_outlined, 'Reports & Bans', _openReports),
-                    _drawerItem(6, Icons.payments_outlined, 'Purchases', _purchases.length),
+                    _drawerItem(1, Icons.group_outlined, 'Users & Online',
+                        _authUsers.length),
+                    _drawerItem(2, Icons.verified_outlined, 'Verification',
+                        _pendingApps),
+                    _drawerItem(3, Icons.diversity_3_outlined, 'Communities',
+                        _communities.length),
+                    _drawerItem(4, Icons.dynamic_feed_outlined, 'Posts',
+                        _flaggedPosts),
+                    _drawerItem(5, Icons.flag_outlined, 'Reports & Bans',
+                        _openReports),
+                    _drawerItem(6, Icons.payments_outlined, 'Purchases',
+                        _purchases.length),
                     _drawerItem(7, Icons.history, 'Activity Logs', null),
                   ],
                 ),
@@ -749,7 +873,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         children: [
           const Text(
             'Dashboard Overview',
-            style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700),
+            style: TextStyle(
+                color: Colors.white,
+                fontSize: 22,
+                fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 4),
           const Text(
@@ -766,14 +893,22 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             childAspectRatio: 1.25,
             children: [
               _statCard('Total Users', '${_authUsers.length}', 'Registered accounts'),
-              _statCard('Online Now', '$_onlineCount', 'Active in last 5 min', accent: _ok),
-              _statCard('Inactive >14d', '$_inactiveCount', 'Needs attention', accent: _warn),
-              _statCard('Pending Verification', '$_pendingApps', 'Official apps',
+              _statCard('Online Now', '$_onlineCount', 'Active in last 5 min',
+                  accent: _ok),
+              _statCard('Inactive >14d', '$_inactiveCount', 'Needs attention',
+                  accent: _warn),
+              _statCard('Pending Official', '$_pendingApps', 'Official apps',
                   accent: _pendingApps > 0 ? _warn : Colors.white),
+              _statCard('Official Accounts', '${_officialProfiles.length}',
+                  'Permanent official'),
+              _statCard('Verified Normal', '${_verifiedNormalProfiles.length}',
+                  'Free / Paid verified'),
               _statCard('Open Reports', '$_openReports', 'Awaiting moderation',
                   accent: _openReports > 0 ? _danger : Colors.white),
-              _statCard('Active Bans', '${_bans.length}', 'Currently restricted', accent: _danger),
-              _statCard('Spam Signals', '$_spamAccounts', 'Accounts with 20+ reports',
+              _statCard('Active Bans', '${_bans.length}', 'Currently restricted',
+                  accent: _danger),
+              _statCard('Spam Signals', '$_spamAccounts',
+                  'Accounts with 20+ reports',
                   accent: _spamAccounts > 0 ? _danger : Colors.white),
               _statCard('Purchases', '${_purchases.length}', 'Total records'),
             ],
@@ -790,7 +925,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('Quick Actions',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                    style: TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
@@ -910,7 +1046,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     children: const [
                       SizedBox(height: 80),
                       Center(
-                        child: Text('No users match', style: TextStyle(color: _muted)),
+                        child: Text('No users match',
+                            style: TextStyle(color: _muted)),
                       ),
                     ],
                   )
@@ -938,6 +1075,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final display = prof?['display_name']?.toString() ?? username;
     final isVerified = prof?['is_verified'] == true;
     final accountType = prof?['account_type']?.toString() ?? 'normal';
+    final official = accountType == 'official';
     final lastSeen = seen[uid];
     final online = _isOnline(lastSeen);
     final loginCount = _loginsFor(uid).length;
@@ -985,7 +1123,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         ),
                         if (isVerified) ...[
                           const SizedBox(width: 4),
-                          const Icon(Icons.verified, color: Colors.blue, size: 15),
+                          const Icon(Icons.verified,
+                              color: Colors.blue, size: 15),
                         ],
                       ],
                     ),
@@ -1049,7 +1188,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           Row(
             children: [
               Text(
-                'Type: $accountType',
+                official
+                    ? 'Type: Official (Permanent badge)'
+                    : 'Type: $accountType${isVerified ? ' · Verified' : ''}',
                 style: const TextStyle(color: _muted, fontSize: 11),
               ),
               const Spacer(),
@@ -1060,7 +1201,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             spacing: 6,
             runSpacing: 6,
             children: [
-              if (!isVerified)
+              // Official accounts come with permanent verification -> no verify/unverify buttons
+              if (!official && !isVerified)
                 _miniBtn('Free Verify', _ok, () async {
                   await _runAction(
                     () => _supabase.rpc('admin_verify_free',
@@ -1068,7 +1210,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     'Verified free',
                   );
                 }),
-              if (!isVerified)
+              if (!official && !isVerified)
                 _miniBtn('Paid 30d', _warn, () async {
                   await _runAction(
                     () => _supabase.rpc('admin_approve_paid_verify',
@@ -1076,7 +1218,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     'Paid verification 30d',
                   );
                 }),
-              if (isVerified)
+              if (!official && isVerified)
                 _miniBtn('Unverify', _muted, () async {
                   await _runAction(
                     () => _supabase.rpc('admin_unverify_free',
@@ -1084,6 +1226,23 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     'Verification removed',
                   );
                 }),
+              if (official)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.blue.withOpacity(0.4)),
+                  ),
+                  child: const Text(
+                    'Official · Verified',
+                    style: TextStyle(
+                        color: Colors.blue,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600),
+                  ),
+                ),
               _miniBtn('Ban', _danger, () => _promptBan(uid, display)),
               _miniBtn('Logins ($loginCount)', _muted,
                   () => _showLoginHistory(uid, display)),
@@ -1095,6 +1254,53 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   Widget _buildVerification() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Row(
+            children: [
+              _verifyChip('Official Apps (${_officialApps.length})', 0),
+              const SizedBox(width: 8),
+              _verifyChip(
+                  'Verified Normal (${_verifiedNormalProfiles.length})', 1),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _verifyTab == 0
+              ? _buildOfficialAppsList()
+              : _buildVerifiedNormalList(),
+        ),
+      ],
+    );
+  }
+
+  Widget _verifyChip(String label, int index) {
+    final selected = _verifyTab == index;
+    return InkWell(
+      onTap: () => setState(() => _verifyTab = index),
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? Colors.white : _card,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: selected ? Colors.white : _border),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? Colors.black : Colors.white,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOfficialAppsList() {
     if (_officialApps.isEmpty) {
       return const Center(
         child: Text('No official applications yet',
@@ -1114,6 +1320,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           final status = (app['status'] ?? 'pending').toString();
           final appId = app['id']?.toString() ?? '';
           final isPending = status == 'pending';
+          final proofs = (app['proof_paths'] as List?) ?? const [];
+          final website = (app['website'] ?? '').toString().trim();
+          final note = (app['review_note'] ?? '').toString().trim();
 
           Color statusColor = _muted;
           if (status == 'approved') statusColor = _ok;
@@ -1142,7 +1351,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
                         color: statusColor.withOpacity(0.15),
                         borderRadius: BorderRadius.circular(10),
@@ -1162,12 +1372,51 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   '${app['category'] ?? ''} · ${app['contact_email'] ?? ''}',
                   style: const TextStyle(color: _muted, fontSize: 12),
                 ),
+                if (website.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  InkWell(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: website));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                            content: Text('Website copied'),
+                            backgroundColor: _card),
+                      );
+                    },
+                    child: Text('Website: $website',
+                        style: const TextStyle(color: Colors.blue, fontSize: 12)),
+                  ),
+                ],
                 if ((app['description'] ?? '').toString().isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(
                     app['description'].toString(),
                     style: const TextStyle(color: Colors.white70, fontSize: 12),
                   ),
+                ],
+                if (proofs.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text('PROOF / SCREENSHOTS',
+                      style: TextStyle(
+                          color: _muted,
+                          fontSize: 10.5,
+                          letterSpacing: 0.8,
+                          fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final raw in proofs)
+                        _proofTile(raw.toString()),
+                    ],
+                  ),
+                ],
+                if (note.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text('Review note: $note',
+                      style: const TextStyle(
+                          color: Colors.white70, fontSize: 11.5)),
                 ],
                 const SizedBox(height: 8),
                 Text(
@@ -1200,6 +1449,100 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     ],
                   ),
                 ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildVerifiedNormalList() {
+    final verified = _verifiedNormalProfiles;
+    if (verified.isEmpty) {
+      return const Center(
+        child: Text('No verified normal accounts yet',
+            style: TextStyle(color: _muted)),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _loadAll,
+      color: Colors.white,
+      backgroundColor: _card,
+      child: ListView.separated(
+        padding: const EdgeInsets.all(16),
+        itemCount: verified.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        itemBuilder: (_, i) {
+          final p = verified[i];
+          final uid = p['id']?.toString() ?? '';
+          final name = (p['display_name'] ?? p['username'] ?? 'V user').toString();
+          final username = (p['username'] ?? '').toString();
+          final paidUntil = p['paid_verified_until']?.toString();
+          final isPaid = paidUntil != null && paidUntil.isNotEmpty;
+
+          return Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: _card,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _border),
+            ),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 18,
+                  backgroundColor: _border,
+                  backgroundImage: (p['avatar_url'] != null &&
+                          p['avatar_url'].toString().isNotEmpty)
+                      ? NetworkImage(p['avatar_url'].toString())
+                      : null,
+                  child: Text(
+                    name.isNotEmpty ? name[0].toUpperCase() : 'V',
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              name,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.verified, color: Colors.blue, size: 15),
+                        ],
+                      ),
+                      Text(
+                        '@$username · ${isPaid ? 'Paid verification' : 'Free / Admin verified'}',
+                        style: const TextStyle(color: _muted, fontSize: 11.5),
+                      ),
+                      Text(
+                        'UID: $uid',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: _muted, fontSize: 10.5, fontFamily: 'monospace'),
+                      ),
+                    ],
+                  ),
+                ),
+                _miniBtn('Unverify', _muted, () async {
+                  await _runAction(
+                    () => _supabase.rpc('admin_unverify_free',
+                        params: {'target_uid': uid}),
+                    'Verification removed',
+                  );
+                }),
               ],
             ),
           );
@@ -1497,8 +1840,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                               runSpacing: 6,
                               children: [
                                 if (flagged || removed)
-                                  _miniBtn('Approve', _ok,
-                                      () => _moderatePost(pid, 'published', false)),
+                                  _miniBtn(
+                                      'Approve',
+                                      _ok,
+                                      () =>
+                                          _moderatePost(pid, 'published', false)),
                                 if (!flagged && !removed)
                                   _miniBtn('Flag Spam', _warn,
                                       () => _moderatePost(pid, 'flagged', true)),
@@ -1591,8 +1937,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     Row(
                       children: [
                         Text('#${id.toString()}',
-                            style:
-                                const TextStyle(color: _muted, fontSize: 12)),
+                            style: const TextStyle(
+                                color: _muted, fontSize: 12)),
                         const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -1648,7 +1994,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 ),
               );
             }),
-
           const SizedBox(height: 24),
           const Text('Active Bans',
               style: TextStyle(
@@ -1858,8 +2203,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       Text(
                         'Target: ${log['target_type'] ?? ''} · ${log['target_id'] ?? ''}',
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            color: _muted, fontSize: 11),
+                        style: const TextStyle(color: _muted, fontSize: 11),
                       ),
                     ],
                   ),
