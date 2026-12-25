@@ -455,7 +455,7 @@ class _CommunityCreatePostScreenState
     }
   }
 
-  Future<void> _uploadPhoto(Uint8List bytes, int idx) async {
+  Future<String> _uploadPhoto(Uint8List bytes, int idx) async {
     final mime = VMediaCache.detectMime(bytes);
     final ext = VMediaCache.extForMime(mime, fallback: 'jpg');
     final path =
