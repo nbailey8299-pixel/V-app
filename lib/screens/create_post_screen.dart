@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Directory;
+import 'dart:io' show Directory, File;
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
