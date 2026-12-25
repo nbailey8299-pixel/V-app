@@ -1,0 +1,1194 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+class AdminDashboardScreen extends StatefulWidget {
+  const AdminDashboardScreen({super.key});
+
+  @override
+  State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
+}
+
+class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
+  final _supabase = Supabase.instance.client;
+
+  bool _loading = true;
+  String? _error;
+  int _section = 0; // 0 Overview, 1 Users, 2 Verification, 3 Reports/Bans, 4 Logs
+  String _userSearch = '';
+  bool _onlineOnly = false;
+
+  List<Map<String, dynamic>> _authUsers = [];
+  List<Map<String, dynamic>> _profiles = [];
+  List<Map<String, dynamic>> _presence = [];
+  List<Map<String, dynamic>> _officialApps = [];
+  List<Map<String, dynamic>> _reports = [];
+  List<Map<String, dynamic>> _bans = [];
+  List<Map<String, dynamic>> _logs = [];
+
+  static const _bg = Color(0xFF000000);
+  static const _card = Color(0xFF111111);
+  static const _border = Color(0xFF222222);
+  static const _muted = Color(0xFF9E9E9E);
+  static const _danger = Color(0xFFE53935);
+  static const _warn = Color(0xFFFFB300);
+  static const _ok = Color(0xFF4CAF50);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAll();
+  }
+
+  Future<void> _loadAll() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    try {
+      // This RPC is the server-side gate: throws if not in admin_users
+      final authRaw = await _supabase.rpc('admin_list_auth_users');
+
+      final profilesRaw = await _supabase
+          .from('profiles')
+          .select('id, username, display_name, avatar_url, account_type, is_verified, verified_at, paid_verified_until, device_id')
+          .limit(500);
+
+      final presenceRaw = await _supabase
+          .from('user_presence')
+          .select('user_id, last_seen')
+          .limit(1000);
+
+      final appsRaw = await _supabase
+          .from('official_applications')
+          .select('*')
+          .order('created_at', ascending: false)
+          .limit(100);
+
+      final reportsRaw = await _supabase
+          .from('reports')
+          .select('*')
+          .order('created_at', ascending: false)
+          .limit(100);
+
+      final bansRaw = await _supabase
+          .from('user_bans')
+          .select('*')
+          .eq('is_active', true)
+          .order('created_at', ascending: false)
+          .limit(100);
+
+      final logsRaw = await _supabase
+          .from('admin_activity_logs')
+          .select('*')
+          .order('created_at', ascending: false)
+          .limit(50);
+
+      if (!mounted) return;
+      setState(() {
+        _authUsers = List<Map<String, dynamic>>.from(authRaw as List);
+        _profiles = List<Map<String, dynamic>>.from(profilesRaw);
+        _presence = List<Map<String, dynamic>>.from(presenceRaw);
+        _officialApps = List<Map<String, dynamic>>.from(appsRaw);
+        _reports = List<Map<String, dynamic>>.from(reportsRaw);
+        _bans = List<Map<String, dynamic>>.from(bansRaw);
+        _logs = List<Map<String, dynamic>>.from(logsRaw);
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Map<String, Map<String, dynamic>> get _profileById {
+    return {for (final p in _profiles) p['id'].toString(): p};
+  }
+
+  Map<String, DateTime?> get _lastSeenById {
+    final map = <String, DateTime?>{};
+    for (final p in _presence) {
+      final id = p['user_id']?.toString() ?? '';
+      final raw = p['last_seen']?.toString();
+      map[id] = raw != null ? DateTime.tryParse(raw)?.toLocal() : null;
+    }
+    return map;
+  }
+
+  bool _isOnline(DateTime? lastSeen) {
+    if (lastSeen == null) return false;
+    return DateTime.now().difference(lastSeen).inMinutes <= 5;
+  }
+
+  bool _isInactive14d(Map<String, dynamic> authUser, DateTime? lastSeen) {
+    final raw = authUser['last_sign_in_at']?.toString();
+    final last = lastSeen ?? (raw != null ? DateTime.tryParse(raw)?.toLocal() : null);
+    if (last == null) return true;
+    return DateTime.now().difference(last).inDays >= 14;
+  }
+
+  Future<void> _runAction(Future<void> Function() action, String okMsg) async {
+    try {
+      await action();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(okMsg), backgroundColor: _card),
+      );
+      await _loadAll();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: $e'), backgroundColor: _danger),
+      );
+    }
+  }
+
+  void _copyUid(String uid) {
+    Clipboard.setData(ClipboardData(text: uid));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('UID copied'), backgroundColor: _card),
+    );
+  }
+
+  Future<void> _promptBan(String uid, String label) async {
+    final reasonCtrl = TextEditingController();
+    int? days = 7;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          backgroundColor: _card,
+          title: Text('Ban $label', style: const TextStyle(color: Colors.white)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: reasonCtrl,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  labelText: 'Reason',
+                  labelStyle: TextStyle(color: _muted),
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<int?>(
+                value: days,
+                dropdownColor: _card,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  labelText: 'Duration',
+                  labelStyle: TextStyle(color: _muted),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 1, child: Text('1 day')),
+                  DropdownMenuItem(value: 7, child: Text('7 days')),
+                  DropdownMenuItem(value: 30, child: Text('30 days')),
+                  DropdownMenuItem(value: null, child: Text('Permanent')),
+                ],
+                onChanged: (v) => setD(() => days = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel', style: TextStyle(color: _muted)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: _danger),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Ban'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed != true) return;
+    final reason = reasonCtrl.text.trim().isEmpty ? 'Admin action' : reasonCtrl.text.trim();
+    await _runAction(
+      () => _supabase.rpc('admin_ban_user', params: {
+        'target_uid': uid,
+        'reason': reason,
+        'duration_days': days,
+      }),
+      'User banned',
+    );
+  }
+
+  Future<void> _promptOfficialNote(String appId, bool approve) async {
+    final noteCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _card,
+        title: Text(approve ? 'Approve Official' : 'Reject Application',
+            style: const TextStyle(color: Colors.white)),
+        content: TextField(
+          controller: noteCtrl,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            labelText: 'Review note (optional)',
+            labelStyle: TextStyle(color: _muted),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: _muted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: approve ? Colors.white : _danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(approve ? 'Approve' : 'Reject',
+                style: TextStyle(color: approve ? Colors.black : Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    final note = noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim();
+    if (approve) {
+      await _runAction(
+        () => _supabase.rpc('admin_approve_official', params: {
+          'app_id': appId,
+          'note': note,
+        }),
+        'Official approved',
+      );
+    } else {
+      await _runAction(
+        () => _supabase.rpc('admin_reject_official', params: {
+          'app_id': appId,
+          'note': note,
+        }),
+        'Application rejected',
+      );
+    }
+  }
+
+  Future<void> _dismissReport(int reportId) async {
+    await _runAction(
+      () async {
+        await _supabase.from('reports').update({
+          'status': 'dismissed',
+          'resolved_by': _supabase.auth.currentUser?.id,
+          'resolved_at': DateTime.now().toUtc().toIso8601String(),
+        }).eq('id', reportId);
+      },
+      'Report dismissed',
+    );
+  }
+
+  String _timeAgo(String? iso) {
+    if (iso == null) return 'never';
+    final dt = DateTime.tryParse(iso)?.toLocal();
+    if (dt == null) return 'unknown';
+    final diff = DateTime.now().difference(dt);
+    if (diff.inSeconds < 60) return '${diff.inSeconds}s ago';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+
+  int get _onlineCount {
+    final seen = _lastSeenById;
+    return _authUsers.where((u) => _isOnline(seen[u['user_id']?.toString()])).length;
+  }
+
+  int get _inactiveCount {
+    final seen = _lastSeenById;
+    return _authUsers
+        .where((u) => _isInactive14d(u, seen[u['user_id']?.toString()]))
+        .length;
+  }
+
+  int get _pendingApps =>
+      _officialApps.where((a) => (a['status'] ?? '') == 'pending').length;
+
+  int get _openReports =>
+      _reports.where((r) => (r['status'] ?? '') == 'open').length;
+
+  @override
+  Widget build(BuildContext context) {
+    final titles = [
+      'Overview',
+      'Users & Online',
+      'Verification',
+      'Reports & Bans',
+      'Activity Logs',
+    ];
+
+    return Scaffold(
+      backgroundColor: _bg,
+      appBar: AppBar(
+        backgroundColor: _bg,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        title: Text(
+          'V Admin · ${titles[_section]}',
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: _card,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: _border),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: const BoxDecoration(
+                        color: _ok,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text('$_onlineCount online',
+                        style: const TextStyle(fontSize: 12, color: Colors.white)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: _loadAll,
+          ),
+        ],
+      ),
+      drawer: Drawer(
+        backgroundColor: _card,
+        child: SafeArea(
+          child: Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    Icon(Icons.shield_outlined, color: Colors.white),
+                    SizedBox(width: 10),
+                    Text(
+                      'V Admin',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(color: _border, height: 1),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  children: [
+                    _drawerItem(0, Icons.grid_view_rounded, 'Overview', null),
+                    _drawerItem(1, Icons.group_outlined, 'Users & Online', _authUsers.length),
+                    _drawerItem(2, Icons.verified_outlined, 'Verification', _pendingApps),
+                    _drawerItem(3, Icons.flag_outlined, 'Reports & Bans', _openReports),
+                    _drawerItem(4, Icons.history, 'Activity Logs', null),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(color: Colors.white))
+          : _error != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.lock_outline, color: _danger, size: 42),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Admin access required',
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: _muted, fontSize: 12),
+                        ),
+                        const SizedBox(height: 16),
+                        OutlinedButton(
+                          onPressed: _loadAll,
+                          child: const Text('Retry'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : IndexedStack(
+                  index: _section,
+                  children: [
+                    _buildOverview(),
+                    _buildUsers(),
+                    _buildVerification(),
+                    _buildReportsBans(),
+                    _buildLogs(),
+                  ],
+                ),
+    );
+  }
+
+  Widget _drawerItem(int idx, IconData icon, String label, int? badge) {
+    final selected = _section == idx;
+    return ListTile(
+      leading: Icon(icon, color: selected ? Colors.black : Colors.white, size: 20),
+      title: Text(
+        label,
+        style: TextStyle(
+          color: selected ? Colors.black : Colors.white,
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+          fontSize: 14,
+        ),
+      ),
+      trailing: badge != null && badge > 0
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: _border,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text('$badge',
+                  style: const TextStyle(color: Colors.white, fontSize: 11)),
+            )
+          : null,
+      tileColor: selected ? Colors.white : null,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      onTap: () {
+        Navigator.pop(context);
+        setState(() => _section = idx);
+      },
+    );
+  }
+
+  Widget _statCard(String label, String value, String sub, {Color? accent}) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(color: _muted, fontSize: 12)),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            style: TextStyle(
+              color: accent ?? Colors.white,
+              fontSize: 26,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(sub, style: const TextStyle(color: _muted, fontSize: 11)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOverview() {
+    return RefreshIndicator(
+      onRefresh: _loadAll,
+      color: Colors.white,
+      backgroundColor: _card,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Text(
+            'Dashboard Overview',
+            style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Live platform pulse from Supabase',
+            style: TextStyle(color: _muted, fontSize: 13),
+          ),
+          const SizedBox(height: 16),
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 12,
+            crossAxisSpacing: 12,
+            childAspectRatio: 1.25,
+            children: [
+              _statCard('Total Users', '${_authUsers.length}', 'Registered accounts'),
+              _statCard('Online Now', '$_onlineCount', 'Active in last 5 min', accent: _ok),
+              _statCard('Inactive >14d', '$_inactiveCount', 'Needs attention', accent: _warn),
+              _statCard('Pending Verification', '$_pendingApps', 'Official apps', accent: _pendingApps > 0 ? _warn : Colors.white),
+              _statCard('Open Reports', '$_openReports', 'Awaiting moderation', accent: _openReports > 0 ? _danger : Colors.white),
+              _statCard('Active Bans', '${_bans.length}', 'Currently restricted', accent: _danger),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: _card,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Quick Actions',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _quickBtn('Users & UID', () => setState(() => _section = 1)),
+                    _quickBtn('Verification Queue', () => setState(() => _section = 2)),
+                    _quickBtn('Reports & Bans', () => setState(() => _section = 3)),
+                    _quickBtn('Activity Logs', () => setState(() => _section = 4)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _quickBtn(String label, VoidCallback onTap) {
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: Colors.white,
+        side: const BorderSide(color: _border),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      onPressed: onTap,
+      child: Text(label, style: const TextStyle(fontSize: 12)),
+    );
+  }
+
+  Widget _buildUsers() {
+    final profiles = _profileById;
+    final seen = _lastSeenById;
+
+    final filtered = _authUsers.where((u) {
+      final uid = u['user_id']?.toString() ?? '';
+      final email = (u['email'] ?? '').toString().toLowerCase();
+      final prof = profiles[uid];
+      final username = (prof?['username'] ?? '').toString().toLowerCase();
+      final display = (prof?['display_name'] ?? '').toString().toLowerCase();
+      final q = _userSearch.toLowerCase();
+
+      final matchesSearch = q.isEmpty ||
+          email.contains(q) ||
+          username.contains(q) ||
+          display.contains(q) ||
+          uid.toLowerCase().contains(q);
+
+      final online = _isOnline(seen[uid]);
+      if (_onlineOnly && !online) return false;
+      return matchesSearch;
+    }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                  decoration: InputDecoration(
+                    hintText: 'Search email, username or UID...',
+                    hintStyle: const TextStyle(color: _muted),
+                    prefixIcon: const Icon(Icons.search, color: _muted, size: 20),
+                    filled: true,
+                    fillColor: _card,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: _border),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Colors.white),
+                    ),
+                  ),
+                  onChanged: (v) => setState(() => _userSearch = v.trim()),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilterChip(
+                label: Text(_onlineOnly ? 'Online' : 'All'),
+                selected: _onlineOnly,
+                selectedColor: Colors.white,
+                backgroundColor: _card,
+                labelStyle: TextStyle(
+                  color: _onlineOnly ? Colors.black : Colors.white,
+                  fontSize: 12,
+                ),
+                side: const BorderSide(color: _border),
+                onSelected: (v) => setState(() => _onlineOnly = v),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _loadAll,
+            color: Colors.white,
+            backgroundColor: _card,
+            child: filtered.isEmpty
+                ? ListView(
+                    children: const [
+                      SizedBox(height: 80),
+                      Center(
+                        child: Text('No users match', style: TextStyle(color: _muted)),
+                      ),
+                    ],
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 10),
+                    itemBuilder: (_, i) => _userCard(filtered[i], profiles, seen),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _userCard(
+    Map<String, dynamic> u,
+    Map<String, Map<String, dynamic>> profiles,
+    Map<String, DateTime?> seen,
+  ) {
+    final uid = u['user_id']?.toString() ?? '';
+    final email = u['email']?.toString() ?? '—';
+    final prof = profiles[uid];
+    final username = prof?['username']?.toString() ?? 'no_username';
+    final display = prof?['display_name']?.toString() ?? username;
+    final isVerified = prof?['is_verified'] == true;
+    final accountType = prof?['account_type']?.toString() ?? 'normal';
+    final lastSeen = seen[uid];
+    final online = _isOnline(lastSeen);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: _border,
+                backgroundImage: (prof?['avatar_url'] != null &&
+                        prof!['avatar_url'].toString().isNotEmpty)
+                    ? NetworkImage(prof['avatar_url'].toString())
+                    : null,
+                child: Text(
+                  display.isNotEmpty ? display[0].toUpperCase() : 'V',
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            display,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14),
+                          ),
+                        ),
+                        if (isVerified) ...[
+                          const SizedBox(width: 4),
+                          const Icon(Icons.verified, color: Colors.blue, size: 15),
+                        ],
+                      ],
+                    ),
+                    Text(
+                      '@$username · $email',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: _muted, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: _border,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  online ? 'Online' : _timeAgo(u['last_sign_in_at']?.toString()),
+                  style: TextStyle(
+                    color: online ? _ok : _muted,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // UID row
+          InkWell(
+            onTap: () => _copyUid(uid),
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: _bg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: _border),
+              ),
+              child: Row(
+                children: [
+                  const Text('UID: ',
+                      style: TextStyle(color: _muted, fontSize: 11)),
+                  Expanded(
+                    child: Text(
+                      uid,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ),
+                  const Icon(Icons.copy, size: 13, color: _muted),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                'Type: $accountType',
+                style: const TextStyle(color: _muted, fontSize: 11),
+              ),
+              const Spacer(),
+              if (!isVerified)
+                _miniBtn('Free Verify', _ok, () async {
+                  await _runAction(
+                    () => _supabase.rpc('admin_verify_free',
+                        params: {'target_uid': uid}),
+                    'Verified free',
+                  );
+                }),
+              if (isVerified) ...[
+                _miniBtn('Unverify', _muted, () async {
+                  await _runAction(
+                    () => _supabase.rpc('admin_unverify_free',
+                        params: {'target_uid': uid}),
+                    'Verification removed',
+                  );
+                }),
+                const SizedBox(width: 6),
+              ],
+              _miniBtn('Ban', _danger, () => _promptBan(uid, display)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _miniBtn(String label, Color color, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.15),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withOpacity(0.4)),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVerification() {
+    if (_officialApps.isEmpty) {
+      return const Center(
+        child: Text('No official applications yet',
+            style: TextStyle(color: _muted)),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _loadAll,
+      color: Colors.white,
+      backgroundColor: _card,
+      child: ListView.separated(
+        padding: const EdgeInsets.all(16),
+        itemCount: _officialApps.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        itemBuilder: (_, i) {
+          final app = _officialApps[i];
+          final status = (app['status'] ?? 'pending').toString();
+          final appId = app['id']?.toString() ?? '';
+          final isPending = status == 'pending';
+
+          Color statusColor = _muted;
+          if (status == 'approved') statusColor = _ok;
+          if (status == 'rejected') statusColor = _danger;
+          if (status == 'pending') statusColor = _warn;
+
+          return Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: _card,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        app['org_name']?.toString() ?? 'Unknown org',
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 15),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: statusColor.withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        status.toUpperCase(),
+                        style: TextStyle(
+                            color: statusColor,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${app['category'] ?? ''} · ${app['contact_email'] ?? ''}',
+                  style: const TextStyle(color: _muted, fontSize: 12),
+                ),
+                if ((app['description'] ?? '').toString().isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    app['description'].toString(),
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Text(
+                  'Submitted ${_timeAgo(app['created_at']?.toString())}',
+                  style: const TextStyle(color: _muted, fontSize: 11),
+                ),
+                if (isPending) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: Colors.black,
+                          ),
+                          onPressed: () => _promptOfficialNote(appId, true),
+                          child: const Text('Approve Official'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _danger,
+                          side: const BorderSide(color: _danger),
+                        ),
+                        onPressed: () => _promptOfficialNote(appId, false),
+                        child: const Text('Reject'),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildReportsBans() {
+    return RefreshIndicator(
+      onRefresh: _loadAll,
+      color: Colors.white,
+      backgroundColor: _card,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Text('Reports Queue',
+              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          if (_reports.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text('No reports yet', style: TextStyle(color: _muted)),
+            )
+          else
+            ..._reports.map((r) {
+              final id = r['id'];
+              final status = (r['status'] ?? 'open').toString();
+              final severity = (r['severity'] ?? 'medium').toString();
+              final targetType = r['target_type']?.toString() ?? 'unknown';
+              final reason = r['reason']?.toString() ?? '';
+              final details = r['details']?.toString() ?? '';
+              final targetUser = r['target_user_id']?.toString();
+
+              final sevColor = severity == 'high'
+                  ? _danger
+                  : severity == 'medium'
+                      ? _warn
+                      : _muted;
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: _card,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: _border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text('#${id.toString()}',
+                            style: const TextStyle(color: _muted, fontSize: 12)),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: sevColor.withOpacity(0.15),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            severity.toUpperCase(),
+                            style: TextStyle(
+                                color: sevColor,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(status.toUpperCase(),
+                            style: const TextStyle(color: _muted, fontSize: 10)),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text('$targetType · $reason',
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14)),
+                    if (details.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(details, style: const TextStyle(color: _muted, fontSize: 12)),
+                    ],
+                    if (status == 'open') ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          _miniBtn('Dismiss', _muted, () => _dismissReport(id as int)),
+                          if (targetUser != null) ...[
+                            const SizedBox(width: 8),
+                            _miniBtn(
+                              'Ban User',
+                              _danger,
+                              () => _promptBan(targetUser, 'reported user'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }),
+
+          const SizedBox(height: 24),
+          const Text('Active Bans',
+              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          if (_bans.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text('No active bans', style: TextStyle(color: _muted)),
+            )
+          else
+            ..._bans.map((b) {
+              final uid = b['user_id']?.toString() ?? '';
+              final reason = b['reason']?.toString() ?? '';
+              final days = b['duration_days'];
+              final durLabel = days == null ? 'Permanent' : '$days days';
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: _card,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: _border),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'UID: $uid',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontFamily: 'monospace'),
+                          ),
+                          const SizedBox(height: 4),
+                          Text('$reason · $durLabel',
+                              style: const TextStyle(color: _muted, fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _ok,
+                        side: const BorderSide(color: _ok),
+                      ),
+                      onPressed: () => _runAction(
+                        () => _supabase.rpc('admin_unban_user',
+                            params: {'target_uid': uid}),
+                        'User unbanned',
+                      ),
+                      child: const Text('Unban', style: TextStyle(fontSize: 11)),
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLogs() {
+    if (_logs.isEmpty) {
+      return const Center(
+        child: Text('No admin actions logged yet', style: TextStyle(color: _muted)),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _loadAll,
+      color: Colors.white,
+      backgroundColor: _card,
+      child: ListView.separated(
+        padding: const EdgeInsets.all(16),
+        itemCount: _logs.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 8),
+        itemBuilder: (_, i) {
+          final log = _logs[i];
+          return Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: _card,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: _border),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.history, color: _muted, size: 18),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        log['action']?.toString().replaceAll('_', ' ').toUpperCase() ?? '',
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Target: ${log['target_type'] ?? ''} · ${log['target_id'] ?? ''}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: _muted, fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  _timeAgo(log['created_at']?.toString()),
+                  style: const TextStyle(color: _muted, fontSize: 10),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}

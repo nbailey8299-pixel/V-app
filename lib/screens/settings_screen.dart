@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../v_block.dart';
+import 'admin_dashboard_screen.dart';
 import 'auth_landing_screen.dart';
 import 'official_application_screen.dart';
 import 'profile_parts.dart';
@@ -24,6 +25,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _loading = true;
   bool _official = false;
   bool _allowMessages = false;
+  bool _isAdmin = false;
   String _onlineMode = 'online';
 
   @override
@@ -54,6 +56,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           .eq('id', uid)
           .maybeSingle();
 
+      bool isAdmin = false;
+      try {
+        final adminRow = await _sb
+            .from('admin_users')
+            .select('role')
+            .eq('user_id', uid)
+            .maybeSingle();
+        isAdmin = adminRow != null;
+      } catch (_) {}
+
       final prefs = await SharedPreferences.getInstance();
       final mode = prefs.getString('v_online_mode') ?? 'online';
 
@@ -62,6 +74,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _official = me?['account_type'] == 'official';
         _allowMessages = (me?['message_privacy'] == 'public') ||
             (me?['allow_messages'] == true);
+        _isAdmin = isAdmin;
         _onlineMode = mode;
         _loading = false;
       });
@@ -148,6 +161,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Expanded(
             child: ListView(
               children: [
+                if (!_loading && _isAdmin)
+                  ListTile(
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const AdminDashboardScreen(),
+                      ),
+                    ),
+                    leading: const Icon(Icons.admin_panel_settings_outlined,
+                        color: Colors.white),
+                    title: const Text('V Admin',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w600)),
+                    subtitle: const Padding(
+                      padding: EdgeInsets.only(top: 2),
+                      child: Text(
+                        'Manage users, verification, reports & bans',
+                        style: TextStyle(color: _grey, fontSize: 12.5),
+                      ),
+                    ),
+                    trailing:
+                        const Icon(Icons.chevron_right_rounded, color: _grey),
+                  ),
                 if (!_loading && !_official)
                   ListTile(
                     onTap: () => Navigator.of(context).push(
