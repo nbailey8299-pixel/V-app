@@ -19,6 +19,7 @@ import 'profile_parts.dart';
 import 'profile_setup_screen.dart';
 import 'settings_screen.dart';
 import 'status_viewer_screen.dart';
+import 'v_premium_screen.dart';
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -386,6 +387,13 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     );
   }
 
+  Future<void> _openPremium() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const VPremiumScreen()),
+    );
+    if (mounted) await _reload();
+  }
+
   Future<void> _openVerification(Map<String, dynamic>? p) async {
     final active = isProfileVerifiedActive(p);
     if (!active) {
@@ -468,8 +476,10 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     final items = _mine
         ? [
             _MenuItem('Edit profile', Icons.edit_outlined, _edit),
-            _MenuItem('Subscription', Icons.workspace_premium_outlined,
-                () => soon('Subscription')),
+            _MenuItem(
+                'Subscription',
+                Icons.workspace_premium_outlined,
+                _openPremium),
             _MenuItem(
               'Share profile',
               Icons.share_outlined,

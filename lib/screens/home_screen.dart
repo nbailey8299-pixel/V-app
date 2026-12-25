@@ -19,6 +19,7 @@ import 'notifications_page.dart';
 import 'profile_parts.dart' show loadHasStatus, loadProfilePosts;
 import 'profile_screen.dart';
 import 'search_screen.dart';
+import 'trade_screen.dart';
 import 'verified_badge.dart';
 import 'verified_create_post_screen.dart';
 import 'video_post_player.dart';
@@ -293,6 +294,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           CommsScreen(),
           const SearchScreen(),
+          const TradeScreen(),
         ],
       ),
       bottomNavigationBar: Container(
@@ -345,10 +347,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   Icons.storefront_outlined,
                   Icons.storefront_rounded,
                   'Trade',
-                  () => vToast(
-                    context,
-                    'Trade unlocks when V reaches 3,000 users',
-                  ),
+                  () => _switchTab(3),
+                  on: _index == 3,
                   builder: (color, on) =>
                       _ThinStoreIcon(size: 25, color: color),
                 ),
