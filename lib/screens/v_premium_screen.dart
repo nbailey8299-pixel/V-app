@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -12,53 +13,107 @@ const _card2 = Color(0xFF161616);
 const _border = Color(0xFF242424);
 const _grey = Color(0xFF8A8A8A);
 const _ok = Color(0xFF3DDC84);
-const _warn = Color(0xFFE0A24A);
 
-class PremiumPlan {
+class _LocalPrice {
   final String code;
-  final String label;
-  final double displayAmount;
   final String symbol;
+  final double amount;
   final double ngnEquivalent;
-  const PremiumPlan({
+  const _LocalPrice({
     required this.code,
-    required this.label,
-    required this.displayAmount,
     required this.symbol,
+    required this.amount,
     required this.ngnEquivalent,
   });
 }
 
-const List<PremiumPlan> _plans = [
-  PremiumPlan(
-    code: 'USD',
-    label: 'USD',
-    displayAmount: 1.50,
-    symbol: '\$',
-    ngnEquivalent: 2000,
-  ),
-  PremiumPlan(
-    code: 'NGN',
-    label: 'NGN',
-    displayAmount: 2000,
-    symbol: '₦',
-    ngnEquivalent: 2000,
-  ),
-  PremiumPlan(
-    code: 'GBP',
-    label: 'GBP',
-    displayAmount: 1.20,
-    symbol: '£',
-    ngnEquivalent: 2000,
-  ),
-  PremiumPlan(
-    code: 'EUR',
-    label: 'EUR',
-    displayAmount: 1.40,
-    symbol: '€',
-    ngnEquivalent: 2000,
-  ),
-];
+// Base: $1.50 USD/month; other regions converted automatically.
+const _usdBase = 1.50;
+const _usdToNgn = 1333.33; // $1.50 ≈ ₦2,000
+
+_LocalPrice _detectCurrency(Map<String, dynamic> profile) {
+  final rawCountry = (profile['country'] ?? '').toString().trim().toLowerCase();
+  final deviceCountry =
+      (PlatformDispatcher.instance.locale.countryCode ?? '').toLowerCase();
+  final c = rawCountry.isNotEmpty ? rawCountry : deviceCountry;
+
+  bool match(List<String> keys) =>
+      keys.any((k) => c == k || c.contains(k));
+
+  if (match(['nigeria', 'ng', 'naija'])) {
+    return const _LocalPrice(
+        code: 'NGN', symbol: '₦', amount: 2000, ngnEquivalent: 2000);
+  }
+  if (match(['united kingdom', 'uk', 'gb', 'england', 'scotland', 'wales'])) {
+    return const _LocalPrice(
+        code: 'GBP', symbol: '£', amount: 1.20, ngnEquivalent: 2000);
+  }
+  if (match([
+    'germany', 'france', 'spain', 'italy', 'netherlands', 'ireland',
+    'portugal', 'belgium', 'austria', 'finland', 'greece', 'de', 'fr',
+    'es', 'it', 'nl', 'ie', 'pt', 'be', 'at', 'fi', 'gr', 'eu', 'europe'
+  ])) {
+    return const _LocalPrice(
+        code: 'EUR', symbol: '€', amount: 1.40, ngnEquivalent: 2000);
+  }
+  if (match(['canada', 'ca'])) {
+    return _LocalPrice(
+        code: 'CAD',
+        symbol: 'CA\$',
+        amount: double.parse((_usdBase * 1.38).toStringAsFixed(2)),
+        ngnEquivalent: 2000);
+  }
+  if (match(['australia', 'au'])) {
+    return _LocalPrice(
+        code: 'AUD',
+        symbol: 'A\$',
+        amount: double.parse((_usdBase * 1.52).toStringAsFixed(2)),
+        ngnEquivalent: 2000);
+  }
+  if (match(['ghana', 'gh'])) {
+    return _LocalPrice(
+        code: 'GHS',
+        symbol: 'GH₵',
+        amount: double.parse((_usdBase * 15.2).toStringAsFixed(2)),
+        ngnEquivalent: 2000);
+  }
+  if (match(['kenya', 'ke'])) {
+    return _LocalPrice(
+        code: 'KES',
+        symbol: 'KSh ',
+        amount: double.parse((_usdBase * 129).toStringAsFixed(0)),
+        ngnEquivalent: 2000);
+  }
+  if (match(['south africa', 'za'])) {
+    return _LocalPrice(
+        code: 'ZAR',
+        symbol: 'R',
+        amount: double.parse((_usdBase * 18.5).toStringAsFixed(2)),
+        ngnEquivalent: 2000);
+  }
+  if (match(['india', 'in'])) {
+    return _LocalPrice(
+        code: 'INR',
+        symbol: '₹',
+        amount: double.parse((_usdBase * 84).toStringAsFixed(0)),
+        ngnEquivalent: 2000);
+  }
+  if (match(['japan', 'jp'])) {
+    return _LocalPrice(
+        code: 'JPY',
+        symbol: '¥',
+        amount: double.parse((_usdBase * 154).toStringAsFixed(0)),
+        ngnEquivalent: 2000);
+  }
+  if (match(['united states', 'usa', 'us', 'america'])) {
+    return const _LocalPrice(
+        code: 'USD', symbol: '\$', amount: _usdBase, ngnEquivalent: 2000);
+  }
+
+  // Default international fallback: USD base rate
+  return const _LocalPrice(
+      code: 'USD', symbol: '\$', amount: _usdBase, ngnEquivalent: 2000);
+}
 
 class VPremiumScreen extends StatefulWidget {
   const VPremiumScreen({super.key});
@@ -72,14 +127,13 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
 
   bool _loading = true;
   int _step = 0; // 0 Overview, 1 Checkout, 2 Activated, 3 Subscription
-  int _planIndex = 0;
-  int _paymentMethod = 0; // 0 Card, 1 Paystack, 2 GPay/Apple Pay
+  int _paymentMethod = 0; // 0 Card, 1 Paystack, 2 Express
   bool _processing = false;
 
   Map<String, dynamic> _profile = {};
   Map<String, dynamic>? _latestPurchase;
-
-  PremiumPlan get _plan => _plans[_planIndex];
+  _LocalPrice _price = const _LocalPrice(
+      code: 'USD', symbol: '\$', amount: _usdBase, ngnEquivalent: 2000);
 
   String get _me => _sb.auth.currentUser?.id ?? '';
 
@@ -144,29 +198,24 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
       } catch (_) {}
 
       if (!mounted) return;
-      final prof = p != null ? Map<String, dynamic>.from(p as Map) : <String, dynamic>{};
+      final prof =
+          p != null ? Map<String, dynamic>.from(p as Map) : <String, dynamic>{};
 
-      // Sync currency selector from saved premium currency if valid
-      int idx = _planIndex;
-      final cur = (prof['premium_currency'] ?? '').toString().toUpperCase();
-      final found = _plans.indexWhere((e) => e.code == cur);
-      if (found >= 0) idx = found;
-
+      final detected = _detectCurrency(prof);
       final active = prof['is_premium'] == true &&
           prof['premium_until'] != null &&
-          (DateTime.tryParse(prof['premium_until'].toString())?.isAfter(DateTime.now()) ??
+          (DateTime.tryParse(prof['premium_until'].toString())
+                  ?.isAfter(DateTime.now()) ??
               false);
 
       setState(() {
         _profile = prof;
+        _price = detected;
         _latestPurchase = purchase;
-        _planIndex = idx;
-        if (active) {
-          _step = 3;
-        }
+        if (active) _step = 3;
         _loading = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() => _loading = false);
       _toast('Could not load Premium status');
@@ -181,18 +230,17 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
     return '${months[dt.month - 1]} ${dt.day}, ${dt.year}';
   }
 
-  String _priceLabel(PremiumPlan plan, {bool withPerMonth = false}) {
-    final numStr = plan.code == 'NGN'
-        ? '${plan.displayAmount.toStringAsFixed(0)} ${plan.code}'
-        : '${plan.symbol}${plan.displayAmount.toStringAsFixed(2)} ${plan.code}';
-    return withPerMonth ? '$numStr/mo' : numStr;
+  String _amountShort(_LocalPrice p) {
+    final isWholeNumber = p.amount == p.amount.roundToDouble();
+    final numStr = isWholeNumber
+        ? p.amount.toStringAsFixed(0)
+        : p.amount.toStringAsFixed(2);
+    return '${p.symbol}$numStr';
   }
 
-  String _amountShort(PremiumPlan plan) {
-    if (plan.code == 'NGN') {
-      return '${plan.symbol}${plan.displayAmount.toStringAsFixed(0)}';
-    }
-    return '${plan.symbol}${plan.displayAmount.toStringAsFixed(2)}';
+  String _priceLabel(_LocalPrice p, {bool withPerMonth = false}) {
+    final base = '${_amountShort(p)} ${p.code}';
+    return withPerMonth ? '$base/mo' : base;
   }
 
   String _nextChargeDate() {
@@ -219,9 +267,9 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
 
     try {
       await _sb.rpc('activate_v_premium_now', params: {
-        'p_currency': _plan.code,
-        'p_display_amount': _plan.displayAmount,
-        'p_amount_ngn': _plan.ngnEquivalent,
+        'p_currency': _price.code,
+        'p_display_amount': _price.amount,
+        'p_amount_ngn': _price.ngnEquivalent,
         'p_method': methodLabel,
       });
 
@@ -252,11 +300,13 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Keep Premium', style: TextStyle(color: Colors.white)),
+            child: const Text('Keep Premium',
+                style: TextStyle(color: Colors.white)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Cancel Auto-Renew', style: TextStyle(color: Color(0xFFF43F5E))),
+            child: const Text('Cancel Auto-Renew',
+                style: TextStyle(color: Color(0xFFF43F5E))),
           ),
         ],
       ),
@@ -292,7 +342,8 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
     final bytes = await x.readAsBytes();
     try {
       final ext = x.name.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
-      final path = '$_me/premium_banner_${DateTime.now().millisecondsSinceEpoch}.$ext';
+      final path =
+          '$_me/premium_banner_${DateTime.now().millisecondsSinceEpoch}.$ext';
       await _sb.storage.from('banners').uploadBinary(
             path,
             bytes,
@@ -319,7 +370,8 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
     final Uint8List bytes = await x.readAsBytes();
     try {
       final ext = x.name.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
-      final path = '$_me/premium_avatar_${DateTime.now().millisecondsSinceEpoch}.$ext';
+      final path =
+          '$_me/premium_avatar_${DateTime.now().millisecondsSinceEpoch}.$ext';
       await _sb.storage.from('avatars').uploadBinary(
             path,
             bytes,
@@ -362,8 +414,8 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
     final dt = rawDate != null ? DateTime.tryParse(rawDate)?.toLocal() : null;
     final dateStr = dt != null ? _formatDate(dt) : _formatDate(DateTime.now());
     final meta = (p?['metadata'] as Map?) ?? const {};
-    final cur = (meta['currency'] ?? _plan.code).toString();
-    final amt = meta['display_amount'] ?? _plan.displayAmount;
+    final cur = (meta['currency'] ?? _price.code).toString();
+    final amt = meta['display_amount'] ?? _price.amount;
 
     showDialog(
       context: context,
@@ -375,15 +427,20 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Receipt: $ref', style: const TextStyle(color: Colors.white, fontSize: 13)),
+            Text('Receipt: $ref',
+                style: const TextStyle(color: Colors.white, fontSize: 13)),
             const SizedBox(height: 6),
-            Text('Date: $dateStr', style: const TextStyle(color: _grey, fontSize: 13)),
+            Text('Date: $dateStr',
+                style: const TextStyle(color: _grey, fontSize: 13)),
             const SizedBox(height: 6),
-            const Text('Plan: V Premium Monthly', style: TextStyle(color: Colors.white, fontSize: 13)),
+            const Text('Plan: V Premium Monthly',
+                style: TextStyle(color: Colors.white, fontSize: 13)),
             const SizedBox(height: 6),
-            Text('Amount: $amt $cur', style: const TextStyle(color: Colors.white, fontSize: 13)),
+            Text('Amount: $amt $cur',
+                style: const TextStyle(color: Colors.white, fontSize: 13)),
             const SizedBox(height: 6),
-            const Text('Status: Paid', style: TextStyle(color: _ok, fontSize: 13)),
+            const Text('Status: Paid',
+                style: TextStyle(color: _ok, fontSize: 13)),
           ],
         ),
         actions: [
@@ -440,44 +497,6 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
     );
   }
 
-  Widget _currencyBar() {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: _card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _border),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < _plans.length; i++)
-            Expanded(
-              child: GestureDetector(
-                onTap: () => setState(() => _planIndex = i),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 9),
-                  decoration: BoxDecoration(
-                    color: _planIndex == i ? Colors.white : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    '${_amountShort(_plans[i])} ${_plans[i].code}',
-                    style: TextStyle(
-                      color: _planIndex == i ? Colors.black : _grey,
-                      fontSize: 11,
-                      fontWeight: _planIndex == i ? FontWeight.w700 : FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
   Widget _featureRow(IconData icon, String title, String sub) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
@@ -528,230 +547,221 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
     ];
 
     return ListView(
-      padding: EdgeInsets.zero,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 30),
       children: [
-        _currencyBar(),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: _card,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: _border),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: _card,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: _border),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.diamond_outlined, color: Colors.white, size: 14),
-                    SizedBox(width: 6),
-                    Text('V PREMIUM',
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6)),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              Row(
+              Icon(Icons.diamond_outlined, color: Colors.white, size: 14),
+              SizedBox(width: 6),
+              Text('V PREMIUM',
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6)),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Expanded(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Elevate your profile',
-                            style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 25,
-                                fontWeight: FontWeight.w700)),
-                        SizedBox(height: 4),
-                        Text('Minimal, optional tools built for V members.',
-                            style: TextStyle(color: _grey, fontSize: 13)),
-                      ],
-                    ),
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(_amountShort(_plan),
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 24,
-                              fontWeight: FontWeight.w700)),
-                      const Text('per month',
-                          style: TextStyle(color: _grey, fontSize: 11.5)),
-                    ],
-                  ),
+                  Text('Elevate your profile',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 25,
+                          fontWeight: FontWeight.w700)),
+                  SizedBox(height: 4),
+                  Text('Minimal, optional tools built for V members.',
+                      style: TextStyle(color: _grey, fontSize: 13)),
                 ],
               ),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: _card,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: _border),
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(_amountShort(_price),
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w700)),
+                Text('per month · ${_price.code}',
+                    style: const TextStyle(color: _grey, fontSize: 11.5)),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: _card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: _border),
+          ),
+          child: const Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.info_outline, color: _grey, size: 18),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Optional. Separate from Official Verification. Official & Verified accounts also purchase Premium. The Legendary Badge identifies Premium members only.',
+                  style: TextStyle(color: _grey, fontSize: 12, height: 1.35),
                 ),
-                child: const Row(
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        const Text('6 CORE FEATURES',
+            style: TextStyle(
+                color: _grey,
+                fontSize: 11.5,
+                letterSpacing: 1.0,
+                fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(
+            color: _card,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _border),
+          ),
+          child: Column(
+            children: [
+              _featureRow(Icons.image_outlined, 'Custom Profile Banner',
+                  'Personalize your profile header area.'),
+              const Divider(color: _border, height: 1),
+              _featureRow(Icons.video_collection_outlined,
+                  '5-Second Animated Profile Picture',
+                  'Looping avatar up to 5 seconds long.'),
+              const Divider(color: _border, height: 1),
+              _featureRow(Icons.shield_outlined, 'Rage Bait Block',
+                  'Filter out rage-bait posts & interactions.'),
+              const Divider(color: _border, height: 1),
+              _featureRow(Icons.visibility_outlined, 'Profile Viewers',
+                  'See who viewed your profile (privacy-aware).'),
+              const Divider(color: _border, height: 1),
+              _featureRow(Icons.workspace_premium_outlined, 'Legendary Badge',
+                  'Exclusive Premium membership identifier.'),
+              const Divider(color: _border, height: 1),
+              _featureRow(Icons.auto_awesome_outlined, 'Early Access',
+                  'Try selected new V features first.'),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+            backgroundColor: _card,
+            collapsedBackgroundColor: _card,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: const BorderSide(color: _border)),
+            collapsedShape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: const BorderSide(color: _border)),
+            iconColor: Colors.white,
+            collapsedIconColor: _grey,
+            title: Row(
+              children: [
+                const Text('Coming Soon / Proposed',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600)),
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1F1F1F),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text('10 ideas',
+                      style: TextStyle(color: _grey, fontSize: 10)),
+                ),
+              ],
+            ),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.info_outline, color: _grey, size: 18),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Optional. Separate from Official Verification. The Legendary Badge identifies Premium members only.',
-                        style: TextStyle(color: _grey, fontSize: 12, height: 1.35),
-                      ),
+                    const Text(
+                      'Optional proposals pending approval — not confirmed launch features:',
+                      style: TextStyle(color: _grey, fontSize: 11.5, height: 1.35),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final item in comingSoon)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1A1A1A),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: _border),
+                            ),
+                            child: Text(item,
+                                style: const TextStyle(
+                                    color: Colors.white70, fontSize: 11.5)),
+                          ),
+                      ],
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 18),
-              const Text('6 CORE FEATURES',
-                  style: TextStyle(
-                      color: _grey,
-                      fontSize: 11.5,
-                      letterSpacing: 1.0,
-                      fontWeight: FontWeight.w600)),
-              const SizedBox(height: 8),
-              Container(
-                decoration: BoxDecoration(
-                  color: _card,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: _border),
-                ),
-                child: Column(
-                  children: [
-                    _featureRow(Icons.image_outlined, 'Custom Profile Banner',
-                        'Personalize your profile header area.'),
-                    const Divider(color: _border, height: 1),
-                    _featureRow(Icons.video_collection_outlined,
-                        '5-Second Animated Profile Picture',
-                        'Looping avatar up to 5 seconds long.'),
-                    const Divider(color: _border, height: 1),
-                    _featureRow(Icons.shield_outlined, 'Rage Bait Block',
-                        'Filter out rage-bait posts & interactions.'),
-                    const Divider(color: _border, height: 1),
-                    _featureRow(Icons.visibility_outlined, 'Profile Viewers',
-                        'See who viewed your profile (privacy-aware).'),
-                    const Divider(color: _border, height: 1),
-                    _featureRow(Icons.workspace_premium_outlined, 'Legendary Badge',
-                        'Exclusive Premium membership identifier.'),
-                    const Divider(color: _border, height: 1),
-                    _featureRow(Icons.auto_awesome_outlined, 'Early Access',
-                        'Try selected new V features first.'),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              Theme(
-                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-                child: ExpansionTile(
-                  tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-                  backgroundColor: _card,
-                  collapsedBackgroundColor: _card,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: const BorderSide(color: _border)),
-                  collapsedShape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: const BorderSide(color: _border)),
-                  iconColor: Colors.white,
-                  collapsedIconColor: _grey,
-                  title: Row(
-                    children: [
-                      const Text('Coming Soon / Proposed',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600)),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1F1F1F),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Text('10 ideas',
-                            style: TextStyle(color: _grey, fontSize: 10)),
-                      ),
-                    ],
-                  ),
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Optional proposals pending approval — not confirmed launch features:',
-                            style: TextStyle(color: _grey, fontSize: 11.5, height: 1.35),
-                          ),
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (final item in comingSoon)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 10, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF1A1A1A),
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(color: _border),
-                                  ),
-                                  child: Text(item,
-                                      style: const TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 11.5)),
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
-                  ),
-                  onPressed: () => setState(() => _step = 1),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text('Subscribe for ${_priceLabel(_plan, withPerMonth: true)}',
-                          style: const TextStyle(
-                              fontSize: 15, fontWeight: FontWeight.w700)),
-                      const SizedBox(width: 8),
-                      const Icon(Icons.arrow_forward, size: 18),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              const Center(
-                child: Text('Auto-renews monthly • Cancel anytime',
-                    style: TextStyle(color: _grey, fontSize: 11.5)),
-              ),
-              const SizedBox(height: 30),
             ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: Colors.black,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+            ),
+            onPressed: () => setState(() => _step = 1),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text('Subscribe for ${_priceLabel(_price, withPerMonth: true)}',
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w700)),
+                const SizedBox(width: 8),
+                const Icon(Icons.arrow_forward, size: 18),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Center(
+          child: Text(
+            'Auto-renews monthly • Detected currency: ${_price.code}',
+            style: const TextStyle(color: _grey, fontSize: 11.5),
           ),
         ),
       ],
@@ -801,182 +811,6 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
     );
   }
 
-  Widget _buildCheckout() {
-    return ListView(
-      padding: EdgeInsets.zero,
-      children: [
-        _currencyBar(),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  GestureDetector(
-                    onTap: () => setState(() => _step = 0),
-                    child: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: _card,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: _border),
-                      ),
-                      child: const Icon(Icons.arrow_back, color: Colors.white, size: 18),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Checkout',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 22,
-                              fontWeight: FontWeight.w700)),
-                      Text('Confirm your V Premium subscription',
-                          style: TextStyle(color: _grey, fontSize: 12.5)),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: _card,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: _border),
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(Icons.diamond_outlined,
-                              color: Colors.black, size: 22),
-                        ),
-                        const SizedBox(width: 12),
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('V Premium Monthly',
-                                  style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w600)),
-                              Text('All 6 core features included',
-                                  style: TextStyle(color: _grey, fontSize: 11.5)),
-                            ],
-                          ),
-                        ),
-                        Text(_amountShort(_plan),
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700)),
-                      ],
-                    ),
-                    const Divider(color: _border, height: 28),
-                    _summaryRow('Billing cycle', 'Monthly (Auto-Renewal)'),
-                    const SizedBox(height: 8),
-                    _summaryRow('Next charge', _nextChargeDate()),
-                    const SizedBox(height: 8),
-                    _summaryRow('Currency', _plan.code),
-                    const Divider(color: _border, height: 28),
-                    Row(
-                      children: [
-                        const Text('Total due today',
-                            style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w700)),
-                        const Spacer(),
-                        Text(_amountShort(_plan),
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700)),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: _card,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: _border),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.sync, color: _grey, size: 18),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Auto-renews at ${_priceLabel(_plan)}/mo until canceled. Cancel anytime in Subscription Management.',
-                        style: const TextStyle(color: _grey, fontSize: 11.5, height: 1.35),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-              const Text('PAYMENT METHOD',
-                  style: TextStyle(
-                      color: _grey,
-                      fontSize: 11.5,
-                      letterSpacing: 1.0,
-                      fontWeight: FontWeight.w600)),
-              const SizedBox(height: 10),
-              _paymentOption(0, Icons.credit_card, 'Debit / Credit Card',
-                  'Visa, Mastercard, Verve'),
-              _paymentOption(1, Icons.account_balance, 'Paystack / Bank Transfer',
-                  'Instant local confirmation'),
-              _paymentOption(2, Icons.phone_iphone, 'Google Pay / Apple Pay',
-                  'Express one-tap checkout'),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
-                  ),
-                  onPressed: _processing ? null : _confirmCheckout,
-                  child: _processing
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.black),
-                        )
-                      : Text('Confirm Payment • ${_amountShort(_plan)}',
-                          style: const TextStyle(
-                              fontSize: 15, fontWeight: FontWeight.w700)),
-                ),
-              ),
-              const SizedBox(height: 24),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _summaryRow(String label, String value) {
     return Row(
       children: [
@@ -991,9 +825,176 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
     );
   }
 
+  Widget _buildCheckout() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 30),
+      children: [
+        Row(
+          children: [
+            GestureDetector(
+              onTap: () => setState(() => _step = 0),
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: _card,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: _border),
+                ),
+                child: const Icon(Icons.arrow_back,
+                    color: Colors.white, size: 18),
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Checkout',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700)),
+                Text('Confirm your V Premium subscription',
+                    style: TextStyle(color: _grey, fontSize: 12.5)),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: _card,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _border),
+          ),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.diamond_outlined,
+                        color: Colors.black, size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('V Premium Monthly',
+                            style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600)),
+                        Text('All 6 core features included',
+                            style: TextStyle(color: _grey, fontSize: 11.5)),
+                      ],
+                    ),
+                  ),
+                  Text(_amountShort(_price),
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700)),
+                ],
+              ),
+              const Divider(color: _border, height: 28),
+              _summaryRow('Billing cycle', 'Monthly (Auto-Renewal)'),
+              const SizedBox(height: 8),
+              _summaryRow('Next charge', _nextChargeDate()),
+              const SizedBox(height: 8),
+              _summaryRow('Currency', '${_price.code} (detected from region)'),
+              const Divider(color: _border, height: 28),
+              Row(
+                children: [
+                  const Text('Total due today',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700)),
+                  const Spacer(),
+                  Text(_amountShort(_price),
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700)),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: _card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: _border),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.sync, color: _grey, size: 18),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Auto-renews at ${_priceLabel(_price)}/mo until canceled. Cancel anytime in Subscription Management.',
+                  style: const TextStyle(
+                      color: _grey, fontSize: 11.5, height: 1.35),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        const Text('PAYMENT METHOD',
+            style: TextStyle(
+                color: _grey,
+                fontSize: 11.5,
+                letterSpacing: 1.0,
+                fontWeight: FontWeight.w600)),
+        const SizedBox(height: 10),
+        _paymentOption(0, Icons.credit_card, 'Debit / Credit Card',
+            'Visa, Mastercard, Verve'),
+        _paymentOption(1, Icons.account_balance, 'Paystack / Bank Transfer',
+            'Instant local confirmation'),
+        _paymentOption(2, Icons.phone_iphone, 'Google Pay / Apple Pay',
+            'Express one-tap checkout'),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: Colors.black,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+            ),
+            onPressed: _processing ? null : _confirmCheckout,
+            child: _processing
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.black),
+                  )
+                : Text('Confirm Payment • ${_amountShort(_price)}',
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _quickSetupCard({
     required bool done,
-    required IconData leading,
     required IconData trailing,
     required String title,
     required String sub,
@@ -1039,10 +1040,9 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
   }
 
   Widget _buildActivated() {
-    final display = (_profile['display_name'] ??
-            _profile['username'] ??
-            'V member')
-        .toString();
+    final display =
+        (_profile['display_name'] ?? _profile['username'] ?? 'V member')
+            .toString();
     final username = (_profile['username'] ?? 'member').toString();
     final country = (_profile['country'] ?? '').toString();
     final bannerUrl = (_profile['banner_url'] ?? '').toString();
@@ -1117,7 +1117,8 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
                         bannerUrl.startsWith('http')
                             ? 'Custom banner'
                             : 'Default matte banner',
-                        style: const TextStyle(color: Colors.white, fontSize: 10),
+                        style:
+                            const TextStyle(color: Colors.white, fontSize: 10),
                       ),
                     ),
                   ),
@@ -1232,7 +1233,6 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
         const SizedBox(height: 8),
         _quickSetupCard(
           done: bannerUrl.startsWith('http'),
-          leading: Icons.image_outlined,
           trailing: Icons.image_outlined,
           title: 'Upload Custom Banner',
           sub: 'Apply matte carbon header texture',
@@ -1240,7 +1240,6 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
         ),
         _quickSetupCard(
           done: hasAnimAvatar,
-          leading: Icons.video_collection_outlined,
           trailing: Icons.video_collection_outlined,
           title: 'Set 5s Animated Avatar',
           sub: 'Preview looping profile ring',
@@ -1248,7 +1247,6 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
         ),
         _quickSetupCard(
           done: rageBait,
-          leading: Icons.shield_outlined,
           trailing: Icons.shield_outlined,
           title: 'Toggle Rage Bait Block',
           sub: 'Hide engagement-bait interactions',
@@ -1270,7 +1268,8 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text('Manage Subscription',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                    style:
+                        TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                 SizedBox(width: 8),
                 Icon(Icons.arrow_forward, size: 18),
               ],
@@ -1297,9 +1296,10 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
             ? 'Google Pay / Apple Pay'
             : 'Card •••• 4821';
 
-    final savedPlanIdx =
-        _plans.indexWhere((e) => e.code == (_profile['premium_currency'] ?? 'USD'));
-    final displayPlan = savedPlanIdx >= 0 ? _plans[savedPlanIdx] : _plan;
+    final savedCur = (_profile['premium_currency'] ?? '').toString();
+    final displayPrice = savedCur.isNotEmpty && savedCur != _price.code
+        ? _price
+        : _price;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 30),
@@ -1334,7 +1334,7 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
                     width: 7,
                     height: 7,
                     decoration: BoxDecoration(
-                      color: active ? _ok : _warn,
+                      color: active ? _ok : const Color(0xFFE0A24A),
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -1382,7 +1382,7 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600)),
                         Text(
-                          '${_amountShort(displayPlan)} / month',
+                          '${_amountShort(displayPrice)} / month',
                           style: const TextStyle(color: _grey, fontSize: 12),
                         ),
                       ],
@@ -1443,7 +1443,7 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
                             fontSize: 14.5,
                             fontWeight: FontWeight.w600)),
                   ),
-                  Text(_amountShort(displayPlan),
+                  Text(_amountShort(displayPrice),
                       style: const TextStyle(
                           color: Colors.white,
                           fontSize: 15,
@@ -1467,7 +1467,8 @@ class _VPremiumScreenState extends State<VPremiumScreen> {
                             color: Colors.white, size: 15),
                         SizedBox(width: 5),
                         Text('Download PDF',
-                            style: TextStyle(color: Colors.white, fontSize: 12)),
+                            style:
+                                TextStyle(color: Colors.white, fontSize: 12)),
                       ],
                     ),
                   ),
