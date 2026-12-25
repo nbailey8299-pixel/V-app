@@ -9,8 +9,6 @@ import 'style.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Load the V font before the first screen, so text does not flash in a
-  // different font. If the network is slow we do not wait more than 4 s.
   try {
     await GoogleFonts.pendingFonts([
       GoogleFonts.inter(fontWeight: FontWeight.w400),
@@ -28,9 +26,17 @@ Future<void> main() async {
       url: Config.supabaseUrl,
       anonKey: Config.supabaseAnonKey,
     ).timeout(const Duration(seconds: 8));
-    // Supabase keeps the session on the device, so this is true if the
-    // person logged in before and did not log out.
+
     signedIn = Supabase.instance.client.auth.currentSession != null;
+
+    if (signedIn) {
+      try {
+        await Supabase.instance.client.rpc(
+          'log_my_login',
+          params: {'device_info': 'V mobile session'},
+        ).timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
   } catch (e) {
     debugPrint('Supabase init failed: $e');
   }
@@ -48,8 +54,6 @@ class VApp extends StatelessWidget {
       title: 'V',
       debugShowCheckedModeBanner: false,
       theme: buildVTheme(),
-      // Always start on the splash. It then goes to Home if you are signed
-      // in, or to the login screen if you are not.
       home: SplashScreen(signedIn: signedIn),
     );
   }

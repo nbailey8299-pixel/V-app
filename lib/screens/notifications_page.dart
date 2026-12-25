@@ -120,9 +120,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
         } catch (_) {}
       }
 
+      // Important: do not treat admin_broadcast message text as a post UUID.
       final postIds = <String>{
         for (final n in list)
-          if (n['post_id'] != null) n['post_id'].toString(),
+          if (n['post_id'] != null && n['type'] != 'admin_broadcast')
+            n['post_id'].toString(),
       }.toList();
 
       final posts = <String, Map<String, dynamic>>{};
@@ -226,8 +228,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete',
-                style: TextStyle(color: _soft)),
+            child: const Text('Delete', style: TextStyle(color: _soft)),
           ),
         ],
       ),
@@ -264,10 +265,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 
   void _open(Map<String, dynamic> n) {
+    // Admin broadcasts are read-only and must never be clickable.
+    if (n['type'] == 'admin_broadcast') return;
+
     final postId = n['post_id'];
-    if (postId != null &&
-        n['type'] != 'follow' &&
-        n['type'] != 'connect') {
+    if (postId != null && n['type'] != 'follow' && n['type'] != 'connect') {
       Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => PostViewScreen(postId: postId.toString()),
       ));
@@ -418,8 +420,104 @@ class _NotificationsPageState extends State<NotificationsPage> {
         ],
       );
 
+  // Special, taller, non-clickable broadcast card
+  Widget _broadcastCard(Map<String, dynamic> n, {bool menu = true}) {
+    final message = (n['post_id'] ?? '').toString();
+    final ago = _ago((n['created_at'] ?? '').toString());
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF161616),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: Colors.white.withOpacity(0.45),
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.white.withOpacity(0.06),
+              blurRadius: 14,
+              spreadRadius: 1,
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.fromLTRB(18, 16, 12, 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Colors.white.withOpacity(0.28),
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.campaign_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'OFFICIAL ANNOUNCEMENT',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.1,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'V Admin • $ago',
+                        style: const TextStyle(
+                          color: _grey,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (menu) _menu(n),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              message.isEmpty ? '(No message)' : message,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16.5,
+                fontWeight: FontWeight.w500,
+                height: 1.45,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _single(Map<String, dynamic> n, {bool menu = true}) {
     final type = n['type'].toString();
+
+    // Special non-clickable broadcast layout
+    if (type == 'admin_broadcast') {
+      return _broadcastCard(n, menu: menu);
+    }
+
     final ago = _ago((n['created_at'] ?? '').toString());
     final title = _postTitle(n);
     final post = _post(n);
@@ -789,8 +887,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
               ),
               PopupMenuItem(
                 value: 'delete',
-                child: Text('Delete all',
-                    style: TextStyle(color: _soft)),
+                child: Text('Delete all', style: TextStyle(color: _soft)),
               ),
             ],
           ),
