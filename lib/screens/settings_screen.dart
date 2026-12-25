@@ -7,6 +7,7 @@ import 'admin_dashboard_screen.dart';
 import 'auth_landing_screen.dart';
 import 'official_application_screen.dart';
 import 'profile_parts.dart';
+import 'v_premium_screen.dart';
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -26,6 +27,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _official = false;
   bool _allowMessages = false;
   bool _isAdmin = false;
+  bool _isPremium = false;
   String _onlineMode = 'online';
 
   @override
@@ -52,7 +54,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
       final me = await _sb
           .from('profiles')
-          .select('account_type, allow_messages, message_privacy')
+          .select(
+              'account_type, allow_messages, message_privacy, is_premium, premium_until')
           .eq('id', uid)
           .maybeSingle();
 
@@ -69,12 +72,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final prefs = await SharedPreferences.getInstance();
       final mode = prefs.getString('v_online_mode') ?? 'online';
 
+      final pUntil = me?['premium_until']?.toString();
+      final pActive = me?['is_premium'] == true &&
+          pUntil != null &&
+          (DateTime.tryParse(pUntil)?.isAfter(DateTime.now()) ?? false);
+
       if (!mounted) return;
       setState(() {
         _official = me?['account_type'] == 'official';
         _allowMessages = (me?['message_privacy'] == 'public') ||
             (me?['allow_messages'] == true);
         _isAdmin = isAdmin;
+        _isPremium = pActive;
         _onlineMode = mode;
         _loading = false;
       });
@@ -163,11 +172,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 if (!_loading && _isAdmin)
                   ListTile(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const AdminDashboardScreen(),
-                      ),
-                    ),
+                    onTap: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const AdminDashboardScreen(),
+                        ),
+                      );
+                    },
                     leading: const Icon(Icons.admin_panel_settings_outlined,
                         color: Colors.white),
                     title: const Text('V Admin',
@@ -185,6 +196,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     trailing:
                         const Icon(Icons.chevron_right_rounded, color: _grey),
                   ),
+                ListTile(
+                  onTap: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const VPremiumScreen(),
+                      ),
+                    );
+                    _load();
+                  },
+                  leading: const Icon(Icons.diamond_outlined,
+                      color: Colors.white),
+                  title: Text(_isPremium ? 'V Premium (Active)' : 'V Premium',
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w600)),
+                  subtitle: const Padding(
+                    padding: EdgeInsets.only(top: 2),
+                    child: Text(
+                      'Custom banner, 5s animated avatar, Legendary badge & more',
+                      style: TextStyle(color: _grey, fontSize: 12.5),
+                    ),
+                  ),
+                  trailing:
+                      const Icon(Icons.chevron_right_rounded, color: _grey),
+                ),
                 if (!_loading && !_official)
                   ListTile(
                     onTap: () => Navigator.of(context).push(
