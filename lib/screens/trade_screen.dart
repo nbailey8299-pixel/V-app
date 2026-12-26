@@ -13,7 +13,6 @@ const _amber = Color(0xFFE0A24A);
 const _red = Color(0xFFF43F5E);
 const _ok = Color(0xFF3DDC84);
 
-// Compact 200+ countries (name|ISO2) — flags generated automatically
 const _countriesRaw =
     'Afghanistan|AF,Albania|AL,Algeria|DZ,Andorra|AD,Angola|AO,Antigua and Barbuda|AG,'
     'Argentina|AR,Armenia|AM,Australia|AU,Austria|AT,Azerbaijan|AZ,Bahamas|BS,Bahrain|BH,'
@@ -96,21 +95,6 @@ final List<_Currency> _allCurrencies = _currenciesRaw.split(',').map((s) {
   return _Currency(p[0], p[1], p[2]);
 }).toList();
 
-class _RestrictedGame {
-  final String name;
-  final String publisher;
-  const _RestrictedGame(this.name, this.publisher);
-}
-
-const _restrictedGames = [
-  _RestrictedGame('Call of Duty: Mobile', 'Activision'),
-  _RestrictedGame('VALORANT', 'Riot Games'),
-  _RestrictedGame('League of Legends', 'Riot Games'),
-  _RestrictedGame('Teamfight Tactics', 'Riot Games'),
-  _RestrictedGame('Fortnite', 'Epic Games'),
-  _RestrictedGame('Rocket League', 'Epic Games'),
-];
-
 class TradeScreen extends StatefulWidget {
   const TradeScreen({super.key});
 
@@ -125,7 +109,6 @@ class _TradeScreenState extends State<TradeScreen> {
   bool _unlocked = false;
   int _totalUsers = 0;
   int _requiredUsers = 3000;
-  bool _warnDismissed = false;
   int _tab = 0; // 0 Browse, 1 My Listings
   String _category = 'All';
   String _search = '';
@@ -161,7 +144,6 @@ class _TradeScreenState extends State<TradeScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      // detect my profile country/currency
       final myProf = await _sb
           .from('profiles')
           .select('country')
@@ -281,16 +263,6 @@ class _TradeScreenState extends State<TradeScreen> {
         ? numVal.toStringAsFixed(0)
         : numVal.toStringAsFixed(2);
     return '$sym$str';
-  }
-
-  String _timeAgo(String? iso) {
-    if (iso == null) return '';
-    final dt = DateTime.tryParse(iso)?.toLocal();
-    if (dt == null) return '';
-    final d = DateTime.now().difference(dt);
-    if (d.inMinutes < 60) return '${d.inMinutes}m ago';
-    if (d.inHours < 24) return '${d.inHours}h ago';
-    return '${d.inDays}d ago';
   }
 
   Future<void> _copyInvite() async {
@@ -525,7 +497,7 @@ class _TradeScreenState extends State<TradeScreen> {
                       border: Border.all(color: _amber.withOpacity(0.5)),
                     ),
                     child: const Text(
-                      '⚠ ToS Restricted: Some publishers prohibit account sales/transfers. V is not affiliated with game publishers.',
+                      '⚠ ToS Restricted: Some publishers prohibit account sales/transfers. V is an independent platform and is not affiliated with or endorsed by any game publisher.',
                       style: TextStyle(color: _amber, fontSize: 11.5, height: 1.35),
                     ),
                   ),
@@ -538,8 +510,6 @@ class _TradeScreenState extends State<TradeScreen> {
                           item['condition_specs'].toString()),
                     _specBox('Category', cat),
                     _specBox('Country', '$flag $country'),
-                    if ((item['game_name'] ?? '').toString().isNotEmpty)
-                      _specBox('Game', item['game_name'].toString()),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -556,7 +526,7 @@ class _TradeScreenState extends State<TradeScreen> {
                       SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'V Trade is direct buyer/seller connection. No escrow is held by V. Verify details and follow publisher policies before trading.',
+                          'Trade is direct buyer/seller connection. V does not hold escrow. Verify details and follow publisher policies before trading.',
                           style: TextStyle(
                               color: Colors.white70,
                               fontSize: 11.5,
@@ -665,7 +635,6 @@ class _TradeScreenState extends State<TradeScreen> {
       (c) => c.code == _myCurrency,
       orElse: () => _allCurrencies.first,
     );
-    String gameName = '';
     bool confirmed = false;
 
     await showModalBottomSheet<void>(
@@ -678,10 +647,6 @@ class _TradeScreenState extends State<TradeScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) {
           final isAcc = cat == 'Accounts';
-          final restricted = isAcc &&
-              _restrictedGames.any(
-                (g) => g.name.toLowerCase() == gameName.toLowerCase(),
-              );
 
           return Padding(
             padding: EdgeInsets.only(
@@ -754,26 +719,9 @@ class _TradeScreenState extends State<TradeScreen> {
                           border: Border.all(color: _amber.withOpacity(0.5)),
                         ),
                         child: const Text(
-                          'IMPORTANT: Some publishers prohibit account sales/transfers (CODM, VALORANT, LoL, TFT, Fortnite, Rocket League). Violating ToS may cause bans.',
+                          'IMPORTANT: Some game publishers prohibit account sales or transfers. Trading accounts may violate publisher Terms of Service and could result in account restrictions or permanent bans. V is an independent platform and is not affiliated with or endorsed by any game publisher.',
                           style: TextStyle(color: _amber, fontSize: 11, height: 1.35),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      _dropBox(
-                        label: 'Game (for Account)',
-                        value: gameName.isEmpty ? 'Select game' : gameName,
-                        onTap: () async {
-                          final g = await _pickString(
-                            ctx,
-                            'Select game',
-                            [
-                              ..._restrictedGames.map((e) => e.name),
-                              'Other game',
-                            ],
-                            gameName.isEmpty ? 'Call of Duty: Mobile' : gameName,
-                          );
-                          if (g != null) setS(() => gameName = g);
-                        },
                       ),
                     ],
                     const SizedBox(height: 10),
@@ -855,35 +803,36 @@ class _TradeScreenState extends State<TradeScreen> {
                           shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12)),
                         ),
-                        onPressed: !confirmed ? null : () async {
-                          final title = titleCtrl.text.trim();
-                          if (title.isEmpty) {
-                            _toast('Enter an item title');
-                            return;
-                          }
-                          try {
-                            await _sb.from('trade_listings').insert({
-                              'seller_id': _me,
-                              'category': cat,
-                              'country': selectedCountry.name,
-                              'country_code': selectedCountry.code,
-                              'country_flag': selectedCountry.flag,
-                              'title': title,
-                              'condition_specs': condCtrl.text.trim(),
-                              'price': double.tryParse(priceCtrl.text.trim()),
-                              'currency': selectedCur.code,
-                              'game_name': isAcc ? gameName : null,
-                              'tos_restricted': restricted,
-                              'description': descCtrl.text.trim(),
-                              'status': 'active',
-                            });
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            await _load();
-                            _toast('Listing published');
-                          } catch (_) {
-                            _toast('Could not publish listing');
-                          }
-                        },
+                        onPressed: !confirmed
+                            ? null
+                            : () async {
+                                final title = titleCtrl.text.trim();
+                                if (title.isEmpty) {
+                                  _toast('Enter an item title');
+                                  return;
+                                }
+                                try {
+                                  await _sb.from('trade_listings').insert({
+                                    'seller_id': _me,
+                                    'category': cat,
+                                    'country': selectedCountry.name,
+                                    'country_code': selectedCountry.code,
+                                    'country_flag': selectedCountry.flag,
+                                    'title': title,
+                                    'condition_specs': condCtrl.text.trim(),
+                                    'price': double.tryParse(priceCtrl.text.trim()),
+                                    'currency': selectedCur.code,
+                                    'tos_restricted': isAcc,
+                                    'description': descCtrl.text.trim(),
+                                    'status': 'active',
+                                  });
+                                  if (ctx.mounted) Navigator.pop(ctx);
+                                  await _load();
+                                  _toast('Listing published');
+                                } catch (_) {
+                                  _toast('Could not publish listing');
+                                }
+                              },
                         child: const Text('Publish Listing',
                             style: TextStyle(
                                 fontSize: 15, fontWeight: FontWeight.w700)),
@@ -1322,7 +1271,7 @@ class _TradeScreenState extends State<TradeScreen> {
         children: [
           Row(
             children: [
-              const Text('V Trade',
+              const Text('Trade',
                   style: TextStyle(
                       color: Colors.white,
                       fontSize: 20,
@@ -1380,15 +1329,9 @@ class _TradeScreenState extends State<TradeScreen> {
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'Some game publishers prohibit the sale or transfer of gaming accounts. Trading such accounts may violate their Terms of Service and could result in account restrictions or permanent bans.\n\nBefore listing or purchasing an account, ensure that the transaction complies with the game\'s policies.\n\nV is an independent platform and is not affiliated with or endorsed by these game publishers.',
+                    'Some game publishers prohibit the sale or transfer of gaming accounts. Trading such accounts may violate their Terms of Service and could result in account restrictions or permanent bans.\n\nBefore listing or purchasing an account, ensure that the transaction complies with the game\'s policies.\n\nV is an independent platform and is not affiliated with or endorsed by any game publisher.',
                     style: TextStyle(
                         color: Colors.white70, fontSize: 11.5, height: 1.4),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'CODM (Activision) • VALORANT (Riot) • LoL (Riot) • TFT (Riot) • Fortnite (Epic) • Rocket League (Epic)',
-                    style: TextStyle(
-                        color: _amber, fontSize: 10.5, height: 1.35),
                   ),
                 ],
               ),

@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'community_create_post_screen.dart';
+import 'community_posts_screen.dart';
 import 'community_widgets.dart';
 import 'home_widgets.dart' show VAvatar;
 import 'profile_screen.dart';
@@ -18,18 +19,8 @@ String _date(String iso) {
   final t = DateTime.tryParse(iso)?.toLocal();
   if (t == null) return '-';
   const m = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
+    'Jan','Feb','Mar','Apr','May','Jun',
+    'Jul','Aug','Sep','Oct','Nov','Dec',
   ];
   final hh = t.hour.toString().padLeft(2, '0');
   final mm = t.minute.toString().padLeft(2, '0');
@@ -434,6 +425,16 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     ));
   }
 
+  void _openAllPosts() {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => CommunityPostsScreen(
+        communityId: widget.communityId,
+        communityName: _c['name']?.toString(),
+        communityVerified: _c['is_verified'] == true,
+      ),
+    ));
+  }
+
   Widget _sheetRow(String label, String value) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 11),
         child: Row(children: [
@@ -814,6 +815,9 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
             case 'details':
               _details();
               break;
+            case 'posts':
+              _openAllPosts();
+              break;
             case 'edit':
               _edit();
               break;
@@ -839,13 +843,14 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
         },
         itemBuilder: (_) => [
           _item('details', Icons.info_outline, 'Community details'),
+          _item('posts', Icons.dynamic_feed_outlined, 'Community Posts'),
           if (_isAdmin) _item('edit', Icons.edit_outlined, 'Edit community'),
           _item('verify', Icons.verified_outlined, 'Verification'),
           _item('tournament', Icons.emoji_events_outlined, 'Tournament'),
           _item('spin_board', Icons.casino_outlined, 'Spin Board'),
           if (_role != 'owner')
             _item('leave', Icons.logout, 'Leave community', color: _red),
-          if (_isAdmin) _item('post', Icons.dynamic_feed_outlined, 'New post'),
+          if (_isAdmin) _item('post', Icons.add_circle_outline, 'New post'),
           _item('settings', Icons.settings_outlined, 'Settings'),
         ],
       );

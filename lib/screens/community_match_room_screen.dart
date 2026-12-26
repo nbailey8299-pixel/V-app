@@ -32,7 +32,8 @@ class CommunityMatchRoomScreen extends StatefulWidget {
       _CommunityMatchRoomScreenState();
 }
 
-class _CommunityMatchRoomScreenState extends State<CommunityMatchRoomScreen> {
+class _CommunityMatchRoomScreenState
+    extends State<CommunityMatchRoomScreen> {
   final _sb = Supabase.instance.client;
   final _commentCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
@@ -51,13 +52,11 @@ class _CommunityMatchRoomScreenState extends State<CommunityMatchRoomScreen> {
   List<Map<String, dynamic>> _comments = [];
   final Map<String, Map<String, dynamic>> _profiles = {};
 
-  // Permissions
   bool _isRef = false;
   bool _isAdminFrom = false;
   bool _isAdminTo = false;
   bool _canEditRules = false;
 
-  // View mode: 'spectator', 'captain', 'ref'
   String _mode = 'spectator';
   bool _sendingComment = false;
   String? _pendingImageUrl;
@@ -66,8 +65,9 @@ class _CommunityMatchRoomScreenState extends State<CommunityMatchRoomScreen> {
   String get _me => _sb.auth.currentUser?.id ?? '';
 
   String get _modTitle {
-    final t = (_challenge?['moderator_title'] ?? 'Referee').toString().trim();
-    return t.isEmpty ? 'Referee' : t;
+    final t = (_challenge?['moderator_title'] ?? 'Host').toString().trim();
+    if (t.isEmpty || t.toLowerCase() == 'referee') return 'Host';
+    return t;
   }
 
   String get _fromId => (_challenge?['from_community_id'] ?? '').toString();
@@ -175,7 +175,6 @@ class _CommunityMatchRoomScreenState extends State<CommunityMatchRoomScreen> {
         if (m['id'].toString() == _fromId) _fromComm = m;
         if (m['id'].toString() == _toId) _toComm = m;
       }
-      // fetch member counts
       try {
         final ov = await _sb
             .from('community_overview')
@@ -485,20 +484,20 @@ class _CommunityMatchRoomScreenState extends State<CommunityMatchRoomScreen> {
     }
   }
 
-  Future<void> _assignReferee() async {
+  Future<void> _assignHost() async {
     if (!(_canEditRules || _isRef)) {
-      vToast(context, 'Only community admins or V Admin can assign a $_modTitle');
+      vToast(context, 'Only community admins or V Admin can assign a ${_modTitle}');
       return;
     }
     final titleCtrl = TextEditingController(text: _modTitle);
-    final refIdCtrl = TextEditingController(
+    final hostIdCtrl = TextEditingController(
         text: (_challenge?['referee_id'] ?? '').toString());
 
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _card2,
-        title: const Text('Assign Moderator',
+        title: const Text('Assign Host',
             style: TextStyle(color: Colors.white, fontSize: 17)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -507,16 +506,16 @@ class _CommunityMatchRoomScreenState extends State<CommunityMatchRoomScreen> {
               controller: titleCtrl,
               style: const TextStyle(color: Colors.white),
               decoration: const InputDecoration(
-                labelText: 'Title (e.g. Referee, Judge, Host)',
+                labelText: 'Title (Host / Judge)',
                 labelStyle: TextStyle(color: _grey),
               ),
             ),
             const SizedBox(height: 10),
             TextField(
-              controller: refIdCtrl,
+              controller: hostIdCtrl,
               style: const TextStyle(color: Colors.white),
               decoration: const InputDecoration(
-                labelText: 'Referee User UID',
+                labelText: 'Host User UID',
                 labelStyle: TextStyle(color: _grey),
               ),
             ),
@@ -538,20 +537,22 @@ class _CommunityMatchRoomScreenState extends State<CommunityMatchRoomScreen> {
     );
 
     if (ok != true) return;
-    final uid = refIdCtrl.text.trim();
+    final uid = hostIdCtrl.text.trim();
     if (uid.isEmpty) return;
 
     try {
       await _sb.rpc('challenge_assign_referee', params: {
         'p_post_id': widget.postId,
         'p_referee_id': uid,
-        'p_moderator_title': titleCtrl.text.trim(),
+        'p_moderator_title': titleCtrl.text.trim().isEmpty
+            ? 'Host'
+            : titleCtrl.text.trim(),
       });
       await _loadAll();
       if (mounted) setState(() {});
-      vToast(context, 'Moderator assigned');
+      vToast(context, 'Host assigned');
     } catch (_) {
-      if (mounted) vToast(context, 'Could not assign moderator');
+      if (mounted) vToast(context, 'Could not assign host');
     }
   }
 
@@ -761,7 +762,7 @@ class _CommunityMatchRoomScreenState extends State<CommunityMatchRoomScreen> {
                 controller: titleCtrl,
                 style: const TextStyle(color: Colors.white, fontSize: 13.5),
                 decoration: const InputDecoration(
-                  labelText: 'Moderator title (Referee / Judge / Host)',
+                  labelText: 'Host title (Host / Judge)',
                   labelStyle: TextStyle(color: _grey, fontSize: 12),
                 ),
               ),
@@ -819,7 +820,9 @@ class _CommunityMatchRoomScreenState extends State<CommunityMatchRoomScreen> {
         'p_post_id': widget.postId,
         'p_match_game': gameCtrl.text.trim(),
         'p_match_format': formatCtrl.text.trim(),
-        'p_moderator_title': titleCtrl.text.trim(),
+        'p_moderator_title': titleCtrl.text.trim().isEmpty
+            ? 'Host'
+            : titleCtrl.text.trim(),
         'p_rules': {
           'format_rule': r1Ctrl.text.trim(),
           'authority_rule': r2Ctrl.text.trim(),
@@ -924,7 +927,7 @@ class _CommunityMatchRoomScreenState extends State<CommunityMatchRoomScreen> {
           if (_canEditRules || _isRef)
             IconButton(
               tooltip: 'Assign $_modTitle',
-              onPressed: _assignReferee,
+              onPressed: _assignHost,
               icon: const Icon(Icons.gavel_rounded, color: Colors.white),
             ),
           IconButton(
@@ -1458,10 +1461,10 @@ class _CommunityMatchRoomScreenState extends State<CommunityMatchRoomScreen> {
             ],
           ),
           if (eliminated)
-            const Padding(
-              padding: EdgeInsets.only(top: 5, left: 2),
-              child: Text('ELIMINATED BY REF',
-                  style: TextStyle(
+            Padding(
+              padding: const EdgeInsets.only(top: 5, left: 2),
+              child: Text('ELIMINATED BY ${_modTitle.toUpperCase()}',
+                  style: const TextStyle(
                       color: _red,
                       fontSize: 9,
                       fontWeight: FontWeight.w800,
