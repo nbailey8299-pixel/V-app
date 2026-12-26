@@ -5,6 +5,7 @@ import '../offline_cache.dart';
 import '../v_links.dart';
 import '../v_media_fast.dart';
 import '../widgets/v_rich_text.dart';
+import 'community_match_room_screen.dart';
 import 'community_screen.dart';
 import 'community_widgets.dart' show CommunityAvatar, fmtCount;
 import 'create_status_screen.dart';
@@ -663,10 +664,24 @@ class _ChallengeCardState extends State<_ChallengeCard> {
     }
   }
 
+  void _openRoom() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CommunityMatchRoomScreen(
+          postId: widget.post['id'].toString(),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final from = widget.post['communities'] as Map?;
     final to = widget.post['challenge_target_community'] as Map?;
+    final s = _status.toLowerCase();
+    final accepted = s == 'accepted' || s == 'live' || s == 'ongoing';
+    final declined = s == 'declined' || s == 'rejected';
+
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       padding: const EdgeInsets.all(12),
@@ -798,6 +813,33 @@ class _ChallengeCardState extends State<_ChallengeCard> {
                   ),
                 ),
               ],
+            ),
+          ] else if (accepted) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              height: 42,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.black,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: _openRoom,
+                icon: const Icon(Icons.play_circle_outline_rounded, size: 18),
+                label: const Text(
+                  'Watch Match · Enter Match Room',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ] else if (declined) ...[
+            const SizedBox(height: 10),
+            const Text(
+              'Challenge declined.',
+              style: TextStyle(color: _grey, fontSize: 12),
             ),
           ],
         ],
@@ -1054,7 +1096,6 @@ class PostCard extends StatelessWidget {
             'V user')
         .toString();
     final community = post['communities'] as Map?;
-    // Non-null copy: Dart cannot promote `community` through isCommunity.
     final Map cm = community ?? const {};
     final isCommunity = community != null;
     final shownName = isCommunity ? cm['name'].toString() : name;
@@ -1128,6 +1169,7 @@ class PostCard extends StatelessWidget {
       final memberCount = (cm['member_count'] as num?)?.toInt() ?? 0;
       final isPrivate = cm['is_private'] == true;
       return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           CommunityAvatar(url: cm['avatar_url']?.toString(), size: 40),
           const SizedBox(width: 11),
@@ -1163,34 +1205,46 @@ class PostCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          _CommunityJoinButton(
-            communityId: communityId ?? '',
-            isPrivate: isPrivate,
-            initialMember: post['community_is_member'] == true,
-            initialPending: post['community_request_pending'] == true,
-          ),
-          const SizedBox(width: 4),
-          if (pending)
-            const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.schedule, size: 12, color: _grey),
-                SizedBox(width: 4),
-                Text('Sending...',
-                    style: TextStyle(color: _grey, fontSize: 11)),
-              ],
-            )
-          else
-            Text(
-              timeAgo,
-              style: const TextStyle(color: _grey, fontSize: 11),
-            ),
-          IconButton(
-            onPressed: () => _menu(context),
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            padding: EdgeInsets.zero,
-            icon: const Icon(Icons.more_vert,
-                color: Colors.white70, size: 19),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (pending)
+                    const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.schedule, size: 12, color: _grey),
+                        SizedBox(width: 4),
+                        Text('Sending...',
+                            style: TextStyle(color: _grey, fontSize: 11)),
+                      ],
+                    )
+                  else
+                    Text(
+                      timeAgo,
+                      style: const TextStyle(color: _grey, fontSize: 11),
+                    ),
+                  IconButton(
+                    onPressed: () => _menu(context),
+                    constraints:
+                        const BoxConstraints(minWidth: 28, minHeight: 28),
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(Icons.more_vert,
+                        color: Colors.white70, size: 19),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              _CommunityJoinButton(
+                communityId: communityId ?? '',
+                isPrivate: isPrivate,
+                initialMember: post['community_is_member'] == true,
+                initialPending: post['community_request_pending'] == true,
+              ),
+            ],
           ),
         ],
       );
