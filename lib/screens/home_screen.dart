@@ -568,6 +568,7 @@ class _HomeFeedState extends State<_HomeFeed>
   bool _prefetched = false;
 
   int _seed = math.Random().nextInt(1000000) + 1;
+  DateTime _since = DateTime.now().toUtc();
 
   @override
   void initState() {
@@ -883,10 +884,22 @@ class _HomeFeedState extends State<_HomeFeed>
     try {
       dynamic raw;
       try {
-        raw = await _sb.rpc(
-          'get_v_feed_ranked',
-          params: {'p_limit': 30, 'p_offset': offset, 'p_seed': _seed},
-        );
+        try {
+          raw = await _sb.rpc(
+            'get_v_feed_fresh',
+            params: {
+              'p_limit': 30,
+              'p_offset': offset,
+              'p_seed': _seed,
+              'p_since': _since.toIso8601String(),
+            },
+          );
+        } catch (_) {
+          raw = await _sb.rpc(
+            'get_v_feed_ranked',
+            params: {'p_limit': 30, 'p_offset': offset, 'p_seed': _seed},
+          );
+        }
       } catch (_) {
         try {
           raw = await _sb.rpc(
@@ -1283,6 +1296,7 @@ class _HomeFeedState extends State<_HomeFeed>
     } catch (_) {}
     await Future.delayed(const Duration(milliseconds: 350));
     _seed = math.Random().nextInt(1000000) + 1;
+    _since = DateTime.now().toUtc();
     await _reload();
     await Future.delayed(const Duration(milliseconds: 500));
     if (mounted) {
