@@ -471,7 +471,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
     );
   }
 
-  Future<void> _menu(Map<String, dynamic>? profile) async {
+  Future<void> _menu(BuildContext context, Map<String, dynamic>? profile) async {
     void soon(String what) => _toast('$what is coming soon');
     final items = _mine
         ? [
@@ -516,39 +516,93 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
               ),
             ),
           ];
-    await showModalBottomSheet<void>(
+
+    final selected = await showGeneralDialog<int>(
       context: context,
-      backgroundColor: const Color(0xFF111111),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: const Color(0xFF3A3A3A),
-              borderRadius: BorderRadius.circular(2),
+      barrierDismissible: true,
+      barrierLabel: 'Close menu',
+      barrierColor: Colors.black26,
+      transitionDuration: const Duration(milliseconds: 140),
+      pageBuilder: (ctx, _, __) {
+        final top = MediaQuery.of(ctx).padding.top;
+        return Stack(
+          children: [
+            Positioned(
+              top: top + 48,
+              right: 16,
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  width: 196,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1B1B1E),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFF2E2E33)),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Colors.black87,
+                        blurRadius: 18,
+                        offset: Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < items.length; i++) ...[
+                        if (i > 0)
+                          const Divider(
+                            color: Color(0xFF2A2A2E),
+                            height: 1,
+                            indent: 12,
+                            endIndent: 12,
+                          ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => Navigator.of(ctx).pop(i),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 13),
+                            child: Row(
+                              children: [
+                                Icon(items[i].icon,
+                                    color: Colors.white, size: 20),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    items[i].label,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 6),
-          for (final it in items)
-            ListTile(
-              dense: true,
-              leading: Icon(it.icon, color: Colors.white, size: 21),
-              title: Text(it.label,
-                  style: const TextStyle(color: Colors.white, fontSize: 15.5)),
-              onTap: () {
-                Navigator.of(sheet).pop();
-                it.onTap();
-              },
-            ),
-          const SizedBox(height: 8),
-        ]),
+          ],
+        );
+      },
+      transitionBuilder: (_, anim, __, child) => FadeTransition(
+        opacity: anim,
+        child: ScaleTransition(
+          scale: Tween(begin: 0.96, end: 1.0).animate(anim),
+          alignment: Alignment.topRight,
+          child: child,
+        ),
       ),
     );
+    if (selected != null) {
+      items[selected].onTap();
+    }
   }
 
   Future<void> _onAvatarTap(String avatarUrl, Map<String, dynamic> p) async {
@@ -819,7 +873,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
             top: top + 4,
             right: 4,
             child: IconButton(
-              onPressed: () => _menu(p),
+              onPressed: () => _menu(context, p),
               icon: const Icon(Icons.more_vert, color: Colors.white),
             ),
           ),

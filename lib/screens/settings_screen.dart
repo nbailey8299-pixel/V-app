@@ -12,6 +12,11 @@ import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _blue = Color(0xFF4F8FE8);
+const _green = Color(0xFF3DDC84);
+const _cardBg = Color(0xFF111216);
+const _cardBorder = Color(0xFF22242A);
+const _divider = Color(0xFF1E2026);
+const _red = Color(0xFFE5484D);
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -115,6 +120,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) setState(() => _onlineMode = mode);
   }
 
+  Future<void> _pickOnlineMode() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF111216),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF333333),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Online stats',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              _onlineChoice('online', 'Online', 'Show when you are active'),
+              _onlineChoice('dnd', 'Do Not Disturb',
+                  'Online but quiet notifications'),
+              _onlineChoice('ghost', 'Ghost mode',
+                  'Shows users an old last seen date'),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _signOut(BuildContext context) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -146,210 +197,432 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Widget _card({required Widget child}) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: _cardBg,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: _cardBorder),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _row({
+    required Widget leading,
+    required String title,
+    String? subtitle,
+    Widget? subtitleWidget,
+    Widget? trailing,
+    VoidCallback? onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        child: Row(
+          children: [
+            SizedBox(width: 30, child: Center(child: leading)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (subtitleWidget != null) ...[
+                    const SizedBox(height: 3),
+                    subtitleWidget,
+                  ] else if (subtitle != null && subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        color: _grey,
+                        fontSize: 12.5,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (trailing != null) ...[
+              const SizedBox(width: 8),
+              trailing,
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _chevron() =>
+      const Icon(Icons.chevron_right_rounded, color: _grey, size: 22);
+
+  Widget _premiumDiamond() {
+    return Container(
+      width: 28,
+      height: 28,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x66FF9F43),
+            blurRadius: 12,
+            spreadRadius: 1,
+          ),
+          BoxShadow(
+            color: Color(0x559B6BFF),
+            blurRadius: 10,
+            offset: Offset(2, 2),
+          ),
+        ],
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFFFB84D), Color(0xFF9B6BFF)],
+        ),
+      ),
+      child: const Icon(Icons.diamond_rounded, color: Colors.white, size: 16),
+    );
+  }
+
+  Widget _onlineDot() {
+    final active = _onlineMode == 'online';
+    final color = active ? _green : _grey;
+    return Container(
+      width: 16,
+      height: 16,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: color,
+        boxShadow: active
+            ? [
+                BoxShadow(
+                  color: _green.withAlpha(140),
+                  blurRadius: 8,
+                  spreadRadius: 1,
+                ),
+              ]
+            : null,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final onlineSub = _onlineMode == 'ghost'
+        ? 'Ghost mode (shows old last seen)'
+        : _onlineMode == 'dnd'
+            ? 'Do Not Disturb'
+            : 'Online';
+
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 16, 8),
-            child: Row(children: [
-              IconButton(
-                onPressed: () => Navigator.of(context).maybePop(),
-                icon: const Icon(Icons.arrow_back_ios_new,
-                    color: Colors.white, size: 21),
-              ),
-              const Text('Settings',
-                  style: TextStyle(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 8, 16, 10),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(Icons.arrow_back_ios_new,
+                        color: Colors.white, size: 20),
+                  ),
+                  const Text(
+                    'Settings',
+                    style: TextStyle(
                       color: Colors.white,
-                      fontSize: 19.5,
-                      fontWeight: FontWeight.w600)),
-            ]),
-          ),
-          Expanded(
-            child: ListView(
-              children: [
-                if (!_loading && _isAdmin)
-                  ListTile(
-                    onTap: () async {
-                      await Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const AdminDashboardScreen(),
-                        ),
-                      );
-                    },
-                    leading: const Icon(Icons.admin_panel_settings_outlined,
-                        color: Colors.white),
-                    title: const Text('V Admin',
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 16.5,
-                            fontWeight: FontWeight.w600)),
-                    subtitle: const Padding(
-                      padding: EdgeInsets.only(top: 2),
-                      child: Text(
-                        'Manage users, verification, reports & bans',
-                        style: TextStyle(color: _grey, fontSize: 12.5),
-                      ),
-                    ),
-                    trailing:
-                        const Icon(Icons.chevron_right_rounded, color: _grey),
-                  ),
-                ListTile(
-                  onTap: () async {
-                    await Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const VPremiumScreen(),
-                      ),
-                    );
-                    _load();
-                  },
-                  leading: const Icon(Icons.diamond_outlined,
-                      color: Colors.white),
-                  title: Text(_isPremium ? 'V Premium (Active)' : 'V Premium',
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.w600)),
-                  subtitle: const Padding(
-                    padding: EdgeInsets.only(top: 2),
-                    child: Text(
-                      'Custom banner, 5s animated avatar, Legendary badge & more',
-                      style: TextStyle(color: _grey, fontSize: 12.5),
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  trailing:
-                      const Icon(Icons.chevron_right_rounded, color: _grey),
-                ),
-                if (!_loading && !_official)
-                  ListTile(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const OfficialApplicationScreen(),
-                      ),
-                    ),
-                    leading:
-                        const Icon(Icons.verified_outlined, color: Colors.white),
-                    title: const Text('Apply for Official account',
-                        style: TextStyle(color: Colors.white, fontSize: 16.5)),
-                    subtitle: const Padding(
-                      padding: EdgeInsets.only(top: 2),
-                      child: Text(
-                        'For game owners, studios, brands and creators',
-                        style: TextStyle(color: _grey, fontSize: 12.5),
-                      ),
-                    ),
-                    trailing:
-                        const Icon(Icons.chevron_right_rounded, color: _grey),
-                  ),
-                if (!_loading && _official)
-                  const ListTile(
-                    leading: VerifiedBadge(size: 26),
-                    title: Text(
-                      'You are now Official',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    subtitle: Padding(
-                      padding: EdgeInsets.only(top: 2),
-                      child: Text(
-                        'Your account has the badge, and it is permanent.',
-                        style:
-                            TextStyle(color: _grey, fontSize: 12.5, height: 1.3),
-                      ),
-                    ),
-                  ),
-                if (!_loading && _official)
-                  SwitchListTile(
-                    value: _allowMessages,
-                    onChanged: _setAllowMessages,
-                    activeColor: Colors.white,
-                    activeTrackColor: _blue,
-                    inactiveTrackColor: const Color(0xFF2A2A2A),
-                    secondary: const Icon(Icons.chat_bubble_outline,
-                        color: Colors.white),
-                    title: const Text('Let people message me',
-                        style: TextStyle(color: Colors.white, fontSize: 16.5)),
-                    subtitle: const Padding(
-                      padding: EdgeInsets.only(top: 2),
-                      child: Text(
-                        'Off: nobody can message you and the Message button is hidden on your profile.',
-                        style: TextStyle(
-                            color: _grey, fontSize: 12.5, height: 1.3),
-                      ),
-                    ),
-                  ),
-                ListTile(
-                  leading: const Icon(Icons.visibility_outlined,
-                      color: Colors.white),
-                  title: const Text('Visibility',
-                      style: TextStyle(color: Colors.white, fontSize: 16.5)),
-                  subtitle: const Padding(
-                    padding: EdgeInsets.only(top: 2),
-                    child: Text(
-                      'Control who sees your info & who can message you',
-                      style: TextStyle(color: _grey, fontSize: 12.5),
-                    ),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded, color: _grey),
-                  onTap: () {
-                    Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => const _VisibilityScreen(),
-                    ));
-                  },
-                ),
-                ExpansionTile(
-                  leading:
-                      const Icon(Icons.circle, color: Colors.white, size: 16),
-                  iconColor: Colors.white,
-                  collapsedIconColor: _grey,
-                  title: const Text('Online stats',
-                      style: TextStyle(color: Colors.white, fontSize: 16.5)),
-                  subtitle: Text(
-                    _onlineMode == 'ghost'
-                        ? 'Ghost mode (shows old last seen)'
-                        : _onlineMode == 'dnd'
-                            ? 'Do Not Disturb'
-                            : 'Online',
-                    style: const TextStyle(color: _grey, fontSize: 12.5),
-                  ),
-                  children: [
-                    _onlineChoice('online', 'Online', 'Show when you are active'),
-                    _onlineChoice('dnd', 'Do Not Disturb',
-                        'Online but quiet notifications'),
-                    _onlineChoice('ghost', 'Ghost mode',
-                        'Shows users an old last seen date'),
-                  ],
-                ),
-                ListTile(
-                  leading: const Icon(Icons.support_agent_outlined,
-                      color: Colors.white),
-                  title: const Text('Support',
-                      style: TextStyle(color: Colors.white, fontSize: 16.5)),
-                  trailing: const Icon(Icons.chevron_right_rounded, color: _grey),
-                  onTap: () => _toast('Support is coming soon'),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.info_outline, color: Colors.white),
-                  title: const Text('About V',
-                      style: TextStyle(color: Colors.white, fontSize: 16.5)),
-                  trailing: const Icon(Icons.chevron_right_rounded, color: _grey),
-                  onTap: () => _toast('V — Social Gaming Platform'),
-                ),
-                ListTile(
-                  onTap: () => _signOut(context),
-                  leading: const Icon(Icons.logout, color: Colors.white),
-                  title: const Text('Sign out',
-                      style: TextStyle(color: Colors.white, fontSize: 16.5)),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ]),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+                children: [
+                  if (!_loading && _isAdmin)
+                    _card(
+                      child: _row(
+                        leading: const Icon(
+                          Icons.admin_panel_settings_outlined,
+                          color: Colors.white,
+                          size: 22,
+                        ),
+                        title: 'V Admin',
+                        subtitle:
+                            'Manage users, verification, reports & bans',
+                        trailing: _chevron(),
+                        onTap: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const AdminDashboardScreen(),
+                            ),
+                          );
+                          _load();
+                        },
+                      ),
+                    ),
+                  _card(
+                    child: Column(
+                      children: [
+                        _row(
+                          leading: _premiumDiamond(),
+                          title:
+                              _isPremium ? 'V Premium (Active)' : 'V Premium',
+                          subtitle:
+                              'Custom banner, 5s animated avatar, Legendary badge & more',
+                          trailing: _chevron(),
+                          onTap: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const VPremiumScreen(),
+                              ),
+                            );
+                            _load();
+                          },
+                        ),
+                        if (!_loading && !_official) ...[
+                          const Divider(
+                            color: _divider,
+                            height: 1,
+                            indent: 16,
+                            endIndent: 16,
+                          ),
+                          _row(
+                            leading: const Icon(
+                              Icons.verified_outlined,
+                              color: Colors.white,
+                              size: 22,
+                            ),
+                            title: 'Apply for Official account',
+                            subtitle:
+                                'For game owners, studios, brands and creators',
+                            trailing: _chevron(),
+                            onTap: () async {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      const OfficialApplicationScreen(),
+                                ),
+                              );
+                              _load();
+                            },
+                          ),
+                        ],
+                        if (!_loading && _official) ...[
+                          const Divider(
+                            color: _divider,
+                            height: 1,
+                            indent: 16,
+                            endIndent: 16,
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 14),
+                            child: Row(
+                              children: [
+                                const VerifiedBadge(size: 24),
+                                const SizedBox(width: 12),
+                                const Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'You are now Official',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      SizedBox(height: 2),
+                                      Text(
+                                        'Your account has the badge, and it is permanent.',
+                                        style: TextStyle(
+                                          color: _grey,
+                                          fontSize: 12.5,
+                                          height: 1.3,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Divider(
+                            color: _divider,
+                            height: 1,
+                            indent: 16,
+                            endIndent: 16,
+                          ),
+                          SwitchListTile(
+                            value: _allowMessages,
+                            onChanged: _setAllowMessages,
+                            activeColor: Colors.white,
+                            activeTrackColor: _blue,
+                            inactiveTrackColor: const Color(0xFF2A2A2A),
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 16),
+                            secondary: const Icon(Icons.chat_bubble_outline,
+                                color: Colors.white, size: 22),
+                            title: const Text(
+                              'Let people message me',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              'Off: nobody can message you and the Message button is hidden on your profile.',
+                              style: TextStyle(
+                                color: _grey,
+                                fontSize: 12.5,
+                                height: 1.3,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  _card(
+                    child: Column(
+                      children: [
+                        _row(
+                          leading: const Icon(
+                            Icons.visibility_outlined,
+                            color: Colors.white,
+                            size: 23,
+                          ),
+                          title: 'Visibility',
+                          subtitle:
+                              'Control who sees your info & who can message you',
+                          trailing: _chevron(),
+                          onTap: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const _VisibilityScreen(),
+                              ),
+                            );
+                            _load();
+                          },
+                        ),
+                        const Divider(
+                          color: _divider,
+                          height: 1,
+                          indent: 16,
+                          endIndent: 16,
+                        ),
+                        _row(
+                          leading: _onlineDot(),
+                          title: 'Online stats',
+                          subtitleWidget: Text(
+                            onlineSub,
+                            style: TextStyle(
+                              color: _onlineMode == 'online' ? _green : _grey,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF123326),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: const Color(0xFF1E513C),
+                              ),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.circle,
+                                    color: _green, size: 7),
+                                SizedBox(width: 5),
+                                Text(
+                                  'Pro',
+                                  style: TextStyle(
+                                    color: _green,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          onTap: _pickOnlineMode,
+                        ),
+                      ],
+                    ),
+                  ),
+                  _card(
+                    child: Column(
+                      children: [
+                        _row(
+                          leading: const Icon(
+                            Icons.headset_mic_outlined,
+                            color: Colors.white,
+                            size: 23,
+                          ),
+                          title: 'Support',
+                          trailing: _chevron(),
+                          onTap: () => _toast('Support is coming soon'),
+                        ),
+                        const Divider(
+                          color: _divider,
+                          height: 1,
+                          indent: 16,
+                          endIndent: 16,
+                        ),
+                        _row(
+                          leading: const Icon(
+                            Icons.shield_outlined,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                          title: 'About V',
+                          trailing: _chevron(),
+                          onTap: () => _toast('V — Social Gaming Platform'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  _card(
+                    child: _row(
+                      leading: const Icon(
+                        Icons.logout_rounded,
+                        color: _red,
+                        size: 22,
+                      ),
+                      title: 'Sign out',
+                      onTap: () => _signOut(context),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -358,19 +631,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final active = _onlineMode == key;
     return ListTile(
       dense: true,
-      contentPadding: const EdgeInsets.only(left: 52, right: 16),
       leading: Icon(
-        active ? Icons.radio_button_checked : Icons.radio_button_off,
+        active
+            ? Icons.radio_button_checked_rounded
+            : Icons.radio_button_off_rounded,
         color: active ? _blue : _grey,
         size: 20,
       ),
-      title: Text(title,
-          style: TextStyle(
-              color: active ? Colors.white : const Color(0xFFCCCCCC),
-              fontSize: 15)),
-      subtitle: Text(sub,
-          style: const TextStyle(color: _grey, fontSize: 12)),
-      onTap: () => _setOnlineMode(key),
+      title: Text(
+        title,
+        style: TextStyle(
+          color: active ? Colors.white : const Color(0xFFCCCCCC),
+          fontSize: 15,
+        ),
+      ),
+      subtitle: Text(sub, style: const TextStyle(color: _grey, fontSize: 12)),
+      onTap: () {
+        _setOnlineMode(key);
+        Navigator.of(context).pop();
+      },
     );
   }
 }
@@ -402,6 +681,17 @@ class _VisibilityScreenState extends State<_VisibilityScreen> {
     _load();
   }
 
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFF1A1A1A),
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
     final vis = <String, String>{};
@@ -409,22 +699,47 @@ class _VisibilityScreenState extends State<_VisibilityScreen> {
       vis[k] = prefs.getString('v_vis_$k') ?? 'everyone';
     }
     String msg = prefs.getString('v_msg_privacy') ?? 'public';
+
     try {
       final me = _sb.auth.currentUser?.id;
       if (me != null) {
         final row = await _sb
             .from('profiles')
-            .select('message_privacy, allow_messages')
+            .select(
+                'message_privacy, allow_messages, vis_profile_picture, vis_bio, vis_status, vis_links, vis_game_tags')
             .eq('id', me)
             .maybeSingle();
         if (row != null) {
-          msg = (row['message_privacy'] ?? 'public').toString();
+          msg = (row['message_privacy'] ?? msg).toString();
           if (row['allow_messages'] == false && msg == 'public') {
             msg = 'private';
           }
+          for (final k in vis.keys) {
+            final col = row['vis_$k'];
+            if (col != null && col.toString().isNotEmpty) {
+              vis[k] = col.toString();
+            }
+          }
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      try {
+        final me = _sb.auth.currentUser?.id;
+        if (me != null) {
+          final row = await _sb
+              .from('profiles')
+              .select('message_privacy, allow_messages')
+              .eq('id', me)
+              .maybeSingle();
+          if (row != null) {
+            msg = (row['message_privacy'] ?? msg).toString();
+            if (row['allow_messages'] == false && msg == 'public') {
+              msg = 'private';
+            }
+          }
+        }
+      } catch (_) {}
+    }
 
     final list = <Map<String, dynamic>>[];
     try {
@@ -463,15 +778,24 @@ class _VisibilityScreenState extends State<_VisibilityScreen> {
   }
 
   Future<void> _saveVis(String key, String value) async {
+    setState(() => _vis[key] = value);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('v_vis_$key', value);
-    if (mounted) setState(() => _vis[key] = value);
+    try {
+      final me = _sb.auth.currentUser?.id;
+      if (me != null) {
+        await _sb
+            .from('profiles')
+            .update({'vis_$key': value}).eq('id', me);
+      }
+    } catch (_) {}
   }
 
   Future<void> _saveMsg(String value) async {
+    final prev = _msgPrivacy;
+    setState(() => _msgPrivacy = value);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('v_msg_privacy', value);
-    if (mounted) setState(() => _msgPrivacy = value);
     try {
       final me = _sb.auth.currentUser?.id;
       if (me != null) {
@@ -482,12 +806,8 @@ class _VisibilityScreenState extends State<_VisibilityScreen> {
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not save privacy. Try again.'),
-            backgroundColor: Color(0xFF1A1A1A),
-          ),
-        );
+        setState(() => _msgPrivacy = prev);
+        _toast('Could not save privacy. Try again.');
       }
     }
   }
@@ -501,163 +821,315 @@ class _VisibilityScreenState extends State<_VisibilityScreen> {
           .delete()
           .eq('blocker_id', me)
           .eq('blocked_id', p['id']);
-      if (mounted) setState(() => _blocked.removeWhere((x) => x['id'] == p['id']));
+      if (mounted) {
+        setState(() => _blocked.removeWhere((x) => x['id'] == p['id']));
+      }
     } catch (_) {}
   }
 
-  Widget _visTile(String key, String label) {
-    final current = _vis[key] ?? 'everyone';
-    return ListTile(
-      dense: true,
-      title: Text(label,
-          style: const TextStyle(color: Colors.white, fontSize: 15.5)),
-      trailing: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: current,
-          dropdownColor: const Color(0xFF1A1A1A),
-          style: const TextStyle(color: Colors.white70, fontSize: 13.5),
-          icon: const Icon(Icons.keyboard_arrow_down, color: _grey, size: 19),
-          items: const [
-            DropdownMenuItem(value: 'everyone', child: Text('Everyone')),
-            DropdownMenuItem(value: 'friends', child: Text('Friends')),
-            DropdownMenuItem(value: 'only_me', child: Text('Only you')),
-          ],
-          onChanged: (v) {
-            if (v != null) _saveVis(key, v);
-          },
+  Widget _sectionLabel(String label) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: _grey,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 1.0,
         ),
+      ),
+    );
+  }
+
+  Widget _card({required Widget child}) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: _cardBg,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: _cardBorder),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _visTile(String key, String label, IconData icon) {
+    final current = _vis[key] ?? 'everyone';
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+      child: Row(
+        children: [
+          Icon(icon, color: Colors.white70, size: 21),
+          const SizedBox(width: 13),
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1B2333),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFF2A3447)),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: current,
+                isDense: true,
+                dropdownColor: const Color(0xFF1A1A1A),
+                style: const TextStyle(
+                  color: Color(0xFF7AA7FF),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+                icon: const Padding(
+                  padding: EdgeInsets.only(left: 4),
+                  child: Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    color: Color(0xFF7AA7FF),
+                    size: 17,
+                  ),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'everyone', child: Text('Everyone')),
+                  DropdownMenuItem(value: 'friends', child: Text('Friends')),
+                  DropdownMenuItem(value: 'only_me', child: Text('Only you')),
+                ],
+                onChanged: (v) {
+                  if (v != null) _saveVis(key, v);
+                },
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _msgTile(String key, String label, String sub) {
     final on = _msgPrivacy == key;
-    return ListTile(
-      dense: true,
-      contentPadding: const EdgeInsets.only(left: 20, right: 16),
-      leading: Icon(
-        on ? Icons.radio_button_checked : Icons.radio_button_off,
-        color: on ? _blue : _grey,
-        size: 20,
-      ),
-      title: Text(label,
-          style: TextStyle(
-              color: on ? Colors.white : const Color(0xFFCCCCCC),
-              fontSize: 15)),
-      subtitle: Text(sub, style: const TextStyle(color: _grey, fontSize: 12)),
+    return InkWell(
       onTap: () => _saveMsg(key),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(
+                on
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.radio_button_off_rounded,
+                color: on ? _blue : _grey,
+                size: 21,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    sub,
+                    style: const TextStyle(
+                      color: _grey,
+                      fontSize: 12.5,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
+
+  Widget _divider() => const Divider(
+        color: _divider,
+        height: 1,
+        indent: 16,
+        endIndent: 16,
+      );
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
-        child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 16, 8),
-            child: Row(children: [
-              IconButton(
-                onPressed: () => Navigator.of(context).maybePop(),
-                icon: const Icon(Icons.arrow_back_ios_new,
-                    color: Colors.white, size: 21),
-              ),
-              const Text('Visibility',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 19.5,
-                      fontWeight: FontWeight.w600)),
-            ]),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white),
-                  )
-                : ListView(
-                    children: [
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(20, 14, 20, 6),
-                        child: Text('WHO CAN SEE',
-                            style: TextStyle(
-                                color: _grey,
-                                fontSize: 11.5,
-                                letterSpacing: 1.1)),
-                      ),
-                      _visTile('profile_picture', 'Profile picture'),
-                      _visTile('bio', 'Bio'),
-                      _visTile('status', 'Status'),
-                      _visTile('links', 'Links'),
-                      _visTile('game_tags', 'Game tags'),
-                      const Divider(color: Color(0xFF1E1E1E), height: 28),
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(20, 0, 20, 6),
-                        child: Text('MESSAGES',
-                            style: TextStyle(
-                                color: _grey,
-                                fontSize: 11.5,
-                                letterSpacing: 1.1)),
-                      ),
-                      _msgTile('public', 'Public',
-                          'Anyone can message you'),
-                      _msgTile('private', 'Private',
-                          'Only people in existing conversations or who you replied to can chat'),
-                      _msgTile('connected', 'Connected',
-                          'Only accepted connections can message you'),
-                      const Divider(color: Color(0xFF1E1E1E), height: 28),
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(20, 0, 20, 6),
-                        child: Text('BLOCKED USERS',
-                            style: TextStyle(
-                                color: _grey,
-                                fontSize: 11.5,
-                                letterSpacing: 1.1)),
-                      ),
-                      if (_blocked.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(28),
-                          child: Center(
-                            child: Text('No blocked users.',
-                                style: TextStyle(color: _grey, fontSize: 14)),
-                          ),
-                        )
-                      else
-                        for (final p in _blocked)
-                          ListTile(
-                            leading: ClipOval(
-                              child: SizedBox(
-                                width: 38,
-                                height: 38,
-                                child: (p['avatar_url'] ?? '').toString().isEmpty
-                                    ? const ColoredBox(
-                                        color: Color(0xFF1C1C1C),
-                                        child: Icon(Icons.person,
-                                            color: _grey, size: 20),
-                                      )
-                                    : Image.network(
-                                        p['avatar_url'].toString(),
-                                        fit: BoxFit.cover,
-                                      ),
-                              ),
-                            ),
-                            title: Text(
-                              '${p['display_name'] ?? p['username'] ?? 'V user'}',
-                              style: const TextStyle(
-                                  color: Colors.white, fontSize: 15),
-                            ),
-                            trailing: TextButton(
-                              onPressed: () => _unblock(p),
-                              child: const Text('Unblock',
-                                  style: TextStyle(color: _blue)),
-                            ),
-                          ),
-                      const SizedBox(height: 30),
-                    ],
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 8, 16, 10),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(Icons.arrow_back_ios_new,
+                        color: Colors.white, size: 20),
                   ),
-          ),
-        ]),
+                  const Text(
+                    'Visibility',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: _loading
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                      children: [
+                        _sectionLabel('WHO CAN SEE'),
+                        _card(
+                          child: Column(
+                            children: [
+                              _visTile(
+                                'profile_picture',
+                                'Profile picture',
+                                Icons.account_circle_outlined,
+                              ),
+                              _divider(),
+                              _visTile('bio', 'Bio', Icons.notes_rounded),
+                              _divider(),
+                              _visTile(
+                                'status',
+                                'Status',
+                                Icons.sensors_rounded,
+                              ),
+                              _divider(),
+                              _visTile('links', 'Links', Icons.link_rounded),
+                              _divider(),
+                              _visTile(
+                                'game_tags',
+                                'Game tags',
+                                Icons.sports_esports_outlined,
+                              ),
+                            ],
+                          ),
+                        ),
+                        _sectionLabel('MESSAGES'),
+                        _card(
+                          child: Column(
+                            children: [
+                              _msgTile(
+                                'public',
+                                'Public',
+                                'Anyone can message you',
+                              ),
+                              _divider(),
+                              _msgTile(
+                                'private',
+                                'Private',
+                                'Only people in existing conversations or who you replied to can chat',
+                              ),
+                              _divider(),
+                              _msgTile(
+                                'connected',
+                                'Connected',
+                                'Only accepted connections can message you',
+                              ),
+                            ],
+                          ),
+                        ),
+                        _sectionLabel('BLOCKED USERS'),
+                        _card(
+                          child: _blocked.isEmpty
+                              ? const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 22),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(Icons.shield_outlined,
+                                          color: _grey, size: 18),
+                                      SizedBox(width: 8),
+                                      Text(
+                                        'No blocked users.',
+                                        style: TextStyle(
+                                          color: _grey,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : Column(
+                                  children: [
+                                    for (var i = 0; i < _blocked.length; i++) ...[
+                                      if (i > 0) _divider(),
+                                      ListTile(
+                                        leading: ClipOval(
+                                          child: SizedBox(
+                                            width: 38,
+                                            height: 38,
+                                            child: (_blocked[i]['avatar_url'] ??
+                                                        '')
+                                                    .toString()
+                                                    .isEmpty
+                                                ? const ColoredBox(
+                                                    color: Color(0xFF1C1C1C),
+                                                    child: Icon(Icons.person,
+                                                        color: _grey, size: 20),
+                                                  )
+                                                : Image.network(
+                                                    _blocked[i]['avatar_url']
+                                                        .toString(),
+                                                    fit: BoxFit.cover,
+                                                  ),
+                                          ),
+                                        ),
+                                        title: Text(
+                                          '${_blocked[i]['display_name'] ?? _blocked[i]['username'] ?? 'V user'}',
+                                          style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 15),
+                                        ),
+                                        trailing: TextButton(
+                                          onPressed: () =>
+                                              _unblock(_blocked[i]),
+                                          child: const Text(
+                                            'Unblock',
+                                            style: TextStyle(color: _blue),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                        ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
