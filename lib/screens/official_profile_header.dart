@@ -34,7 +34,12 @@ Widget _officialLinkIcon(String url, {Color color = Colors.white70}) {
     return SizedBox(
       width: 22,
       height: 22,
-      child: Center(child: VLogo(width: 18, color: color)),
+      child: Center(
+        child: ColorFiltered(
+          colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+          child: const VLogo(width: 18),
+        ),
+      ),
     );
   }
 
