@@ -120,7 +120,6 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 
   Future<void> _setLiked(bool want) async {
-    if (widget.locked) return;
     if (_busy || want == _liked) return;
     final uid = _sb.auth.currentUser?.id;
     if (uid == null) {
@@ -170,7 +169,6 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 
   void _doubleTap() {
-    if (widget.locked) return;
     HapticFeedback.mediumImpact();
     _setLiked(true);
     final box = _mediaKey.currentContext?.findRenderObject() as RenderBox?;
@@ -190,7 +188,6 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 
   Future<void> _openComments() async {
-    if (widget.locked) return;
     if (!widget.allowComments) {
       _toast('Comment turned off');
       return;
@@ -236,7 +233,6 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 
   Future<void> _share() async {
-    if (widget.locked) return;
     HapticFeedback.selectionClick();
     final friendsFuture = _friends();
     if (!mounted) return;
@@ -381,10 +377,10 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 
   Widget _wrap(int index, Widget tile) {
-    if (widget.locked) return tile;
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: () {
+        if (widget.locked) return;
         if (!widget.urls[index].contains('.mp4') &&
             !widget.urls[index].contains('video')) {
           openPhotoViewer(context, widget.urls, index: index);
