@@ -9,6 +9,7 @@ import 'official_edit_screen.dart';
 import 'official_followers_screen.dart';
 import 'official_profile_header.dart';
 import 'profile_parts.dart' show loadProfilePosts;
+import 'search_screen.dart';
 import 'settings_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -30,6 +31,7 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
   bool _loading = true;
   String? _error;
   bool _blocked = false;
+  bool _followingForUpdates = false;
 
   static const bool _hasCommunity = false;
 
@@ -127,12 +129,33 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
     }
   }
 
+  Future<void> _followForUpdates() async {
+    if (_isMe || _followingForUpdates) return;
+    setState(() => _followingForUpdates = true);
+    try {
+      await _sb.rpc('follow_official', params: {
+        'p_user': widget.userId,
+        'p_follow': true,
+      });
+      if (mounted) vToast(context, 'Following updates from V');
+    } catch (_) {
+      if (mounted) {
+        setState(() => _followingForUpdates = false);
+        vToast(context, 'Could not follow. Try again.');
+      }
+    }
+  }
+
   Future<void> _menu() async {
     void soon(String what) => vToast(context, '$what is coming soon');
     final items = <List<dynamic>>[
       if (_isMe) ...[
         ['Edit profile', Icons.edit_outlined, _edit],
-        ['Subscription', Icons.workspace_premium_outlined, () => soon('Subscription')],
+        [
+          'Subscription',
+          Icons.workspace_premium_outlined,
+          () => soon('Subscription')
+        ],
         [
           'Share profile',
           Icons.share_outlined,
@@ -174,80 +197,178 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
       ]
     ];
 
-    await showModalBottomSheet<void>(
+    final selected = await showGeneralDialog<int>(
       context: context,
-      backgroundColor: const Color(0xFF111111),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: const Color(0xFF3A3A3A),
-              borderRadius: BorderRadius.circular(2),
+      barrierDismissible: true,
+      barrierLabel: 'Close menu',
+      barrierColor: Colors.black26,
+      transitionDuration: const Duration(milliseconds: 140),
+      pageBuilder: (ctx, _, __) {
+        final top = MediaQuery.of(ctx).padding.top;
+        return Stack(
+          children: [
+            Positioned(
+              top: top + 48,
+              right: 16,
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  width: 196,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1B1B1E),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFF2E2E33)),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Colors.black87,
+                        blurRadius: 18,
+                        offset: Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < items.length; i++) ...[
+                        if (i > 0)
+                          const Divider(
+                            color: Color(0xFF2A2A2E),
+                            height: 1,
+                            indent: 12,
+                            endIndent: 12,
+                          ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => Navigator.of(ctx).pop(i),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 13),
+                            child: Row(
+                              children: [
+                                Icon(items[i][1] as IconData,
+                                    color: Colors.white, size: 20),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    items[i][0] as String,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 6),
-          for (final it in items)
-            ListTile(
-              dense: true,
-              leading: Icon(it[1] as IconData, color: Colors.white, size: 21),
-              title: Text(it[0] as String,
-                  style: const TextStyle(color: Colors.white, fontSize: 15.5)),
-              onTap: () {
-                Navigator.of(sheet).pop();
-                (it[2] as VoidCallback)();
-              },
-            ),
-          const SizedBox(height: 8),
-        ]),
+          ],
+        );
+      },
+      transitionBuilder: (_, anim, __, child) => FadeTransition(
+        opacity: anim,
+        child: ScaleTransition(
+          scale: Tween(begin: 0.96, end: 1.0).animate(anim),
+          alignment: Alignment.topRight,
+          child: child,
+        ),
       ),
     );
-  }
-
-  Widget _round(Widget child) {
-    return Container(
-      width: 38,
-      height: 38,
-      decoration: const BoxDecoration(
-        color: Color(0x66000000),
-        shape: BoxShape.circle,
-      ),
-      child: Center(child: child),
-    );
+    if (selected != null) {
+      (items[selected][2] as VoidCallback)();
+    }
   }
 
   Widget _topBar() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
       child: Row(
         children: [
-          _round(
-            IconButton(
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-              onPressed: () => Navigator.of(context).maybePop(),
-              icon: const Icon(
-                Icons.arrow_back_ios_new_rounded,
-                color: Colors.white,
-                size: 18,
-              ),
-            ),
+          IconButton(
+            onPressed: () => Navigator.of(context).maybePop(),
+            icon: const Icon(Icons.arrow_back_ios_new_rounded,
+                color: Colors.white, size: 19),
           ),
           const Spacer(),
-          _round(
-            IconButton(
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-              onPressed: _menu,
-              icon: const Icon(Icons.more_horiz,
-                  color: Colors.white, size: 20),
+          IconButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SearchScreen()),
+            ),
+            icon: const Icon(Icons.search_rounded, color: Colors.white, size: 24),
+          ),
+          IconButton(
+            onPressed: _menu,
+            icon: const Icon(Icons.more_horiz, color: Colors.white, size: 24),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _emptyState() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 54, horizontal: 24),
+      child: Column(
+        children: [
+          const Icon(
+            Icons.sports_esports_outlined,
+            color: Color(0xFF33363D),
+            size: 68,
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'No posts yet',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 16.5,
+              fontWeight: FontWeight.w700,
             ),
           ),
+          const SizedBox(height: 8),
+          const Text(
+            'Be among the first to see updates from V.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: _grey, fontSize: 13.5),
+          ),
+          if (!_isMe) ...[
+            const SizedBox(height: 20),
+            GestureDetector(
+              onTap: _followForUpdates,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF111216),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: const Color(0xFF2E323B)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.notifications_none_rounded,
+                        color: Colors.white, size: 18),
+                    const SizedBox(width: 7),
+                    Text(
+                      _followingForUpdates
+                          ? 'Following'
+                          : 'Follow for updates',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -294,7 +415,7 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
             profile: p,
             isMe: _isMe,
             onFollowers: _openFollowers,
-            onCommunity: _hasCommunity ? _openCommunity : null,
+            onCommunity: _hasCommunity ? _openCommunity : _openCommunity,
             onMessage:
                 (!_isMe && !_blocked && p['allow_messages'] == true)
                     ? _message
@@ -309,15 +430,7 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
               ),
             )
           else if (_posts.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 70),
-              child: Center(
-                child: Text(
-                  'No posts yet.',
-                  style: TextStyle(color: _grey, fontSize: 14),
-                ),
-              ),
-            )
+            _emptyState()
           else ...[
             const SizedBox(height: 12),
             for (final post in _posts)

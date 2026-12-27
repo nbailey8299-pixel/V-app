@@ -15,7 +15,7 @@ const _blue = Color(0xFF4F8FE8);
 const _green = Color(0xFF3DDC84);
 const _cardBg = Color(0xFF111216);
 const _cardBorder = Color(0xFF22242A);
-const _divider = Color(0xFF1E2026);
+const _lineColor = Color(0xFF1E2026);
 const _red = Color(0xFFE5484D);
 
 class SettingsScreen extends StatefulWidget {
@@ -399,7 +399,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         if (!_loading && !_official) ...[
                           const Divider(
-                            color: _divider,
+                            color: _lineColor,
                             height: 1,
                             indent: 16,
                             endIndent: 16,
@@ -427,7 +427,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ],
                         if (!_loading && _official) ...[
                           const Divider(
-                            color: _divider,
+                            color: _lineColor,
                             height: 1,
                             indent: 16,
                             endIndent: 16,
@@ -468,7 +468,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                           const Divider(
-                            color: _divider,
+                            color: _lineColor,
                             height: 1,
                             indent: 16,
                             endIndent: 16,
@@ -527,7 +527,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           },
                         ),
                         const Divider(
-                          color: _divider,
+                          color: _lineColor,
                           height: 1,
                           indent: 16,
                           endIndent: 16,
@@ -589,7 +589,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           onTap: () => _toast('Support is coming soon'),
                         ),
                         const Divider(
-                          color: _divider,
+                          color: _lineColor,
                           height: 1,
                           indent: 16,
                           endIndent: 16,
@@ -964,7 +964,7 @@ class _VisibilityScreenState extends State<_VisibilityScreen> {
   }
 
   Widget _divider() => const Divider(
-        color: _divider,
+        color: _lineColor,
         height: 1,
         indent: 16,
         endIndent: 16,
