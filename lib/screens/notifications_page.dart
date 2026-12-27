@@ -98,7 +98,57 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 
   bool _isPostType(String type) =>
-      type == 'like' || type == 'comment' || type == 'mention' || type == 'repost';
+      type == 'like' ||
+      type == 'comment' ||
+      type == 'mention' ||
+      type == 'repost';
+
+  Future<List<Map<String, dynamic>>> _fetchRows(String uid) async {
+    try {
+      final rows = await _sb
+          .from('notifications')
+          .select(
+            'id, actor_id, type, post_id, read, created_at, '
+            'profiles!actor_id(username, display_name, avatar_url, '
+            'is_verified, account_type, paid_verified_until)',
+          )
+          .eq('user_id', uid)
+          .order('created_at', ascending: false)
+          .limit(80);
+      return [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+    } catch (_) {
+      final rows = await _sb
+          .from('notifications')
+          .select('id, actor_id, type, post_id, read, created_at')
+          .eq('user_id', uid)
+          .order('created_at', ascending: false)
+          .limit(80);
+      final list = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+      final actorIds = {
+        for (final n in list)
+          if (n['actor_id'] != null) n['actor_id'].toString()
+      }.toList();
+      if (actorIds.isNotEmpty) {
+        try {
+          final profs = await _sb
+              .from('profiles')
+              .select(
+                  'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until')
+              .inFilter('id', actorIds);
+          final map = {
+            for (final p in profs) p['id'].toString(): p,
+          };
+          for (final n in list) {
+            final aid = n['actor_id']?.toString();
+            if (aid != null && map.containsKey(aid)) {
+              n['profiles'] = map[aid];
+            }
+          }
+        } catch (_) {}
+      }
+      return list;
+    }
+  }
 
   Future<void> _load() async {
     final uid = _sb.auth.currentUser?.id;
@@ -113,26 +163,12 @@ class _NotificationsPageState extends State<NotificationsPage> {
     }
 
     try {
-      final rows = await _sb
-          .from('notifications')
-          .select(
-            'id, actor_id, type, post_id, read, created_at, '
-            'profiles!actor_id(username, display_name, avatar_url, '
-            'is_verified, account_type, paid_verified_until)',
-          )
-          .eq('user_id', uid)
-          .order('created_at', ascending: false)
-          .limit(80);
-
-      final list = [
-        for (final r in rows) Map<String, dynamic>.from(r as Map),
-      ];
+      final list = await _fetchRows(uid);
 
       for (final n in list) {
         n['_new'] = n['read'] != true;
       }
 
-      // Auto mark all as read (local _new stays for "New" section this session)
       if (list.any((n) => n['_new'] == true)) {
         try {
           await _sb
@@ -379,9 +415,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
             Icon(Icons.image_outlined, color: _grey, size: size * 0.42),
       );
     } else if (video is String && video.trim().isNotEmpty) {
-      child = Icon(Icons.play_circle_outline, color: Colors.white, size: size * 0.48);
+      child = Icon(Icons.play_circle_outline,
+          color: Colors.white, size: size * 0.48);
     } else if (audio is String && audio.trim().isNotEmpty) {
-      child = Icon(Icons.mic_none_rounded, color: Colors.white, size: size * 0.48);
+      child = Icon(Icons.mic_none_rounded,
+          color: Colors.white, size: size * 0.48);
     } else {
       return const SizedBox.shrink();
     }
@@ -510,24 +548,17 @@ class _NotificationsPageState extends State<NotificationsPage> {
     final ago = _ago((n['created_at'] ?? '').toString());
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFF161616),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: Colors.white.withOpacity(0.45),
-            width: 1.2,
+        width: double.infinity,
+        decoration: const BoxDecoration(
+          color: Color(0xFF161616),
+          border: Border(
+            top: BorderSide(color: Color(0x88FFFFFF), width: 1),
+            bottom: BorderSide(color: Color(0x88FFFFFF), width: 1),
           ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.white.withOpacity(0.06),
-              blurRadius: 14,
-              spreadRadius: 1,
-            ),
-          ],
         ),
-        padding: const EdgeInsets.fromLTRB(18, 16, 14, 18),
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -872,9 +903,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 (x['type'] ?? '').toString() == type &&
                 x['actor_id'].toString() == actor)
             .toList();
-        out.add(g.length > 1
-            ? _groupCard(g, type)
-            : _single(g.first));
+        out.add(g.length > 1 ? _groupCard(g, type) : _single(g.first));
       } else {
         out.add(_single(n));
       }
