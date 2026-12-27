@@ -373,8 +373,9 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
         d = await _player.setUrl(raw);
       }
       if (!mounted) return;
-      if (d != null && d.inMilliseconds > 0) {
-        setState(() => _dur = d);
+      final total = d;
+      if (total != null && total.inMilliseconds > 0) {
+        setState(() => _dur = total);
       }
       await _player.setLoopMode(LoopMode.off);
       _stateSub = _player.playerStateStream.listen((s) {
