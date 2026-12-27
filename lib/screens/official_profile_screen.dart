@@ -33,8 +33,6 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
   bool _blocked = false;
   bool _followingForUpdates = false;
 
-  static const bool _hasCommunity = false;
-
   bool get _isMe => _sb.auth.currentUser?.id == widget.userId;
 
   @override
@@ -337,30 +335,30 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
             style: TextStyle(color: _grey, fontSize: 13.5),
           ),
           if (!_isMe) ...[
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             GestureDetector(
               onTap: _followForUpdates,
               child: Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                 decoration: BoxDecoration(
                   color: const Color(0xFF111216),
-                  borderRadius: BorderRadius.circular(22),
+                  borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: const Color(0xFF2E323B)),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(Icons.notifications_none_rounded,
-                        color: Colors.white, size: 18),
-                    const SizedBox(width: 7),
+                        color: Colors.white, size: 16),
+                    const SizedBox(width: 6),
                     Text(
                       _followingForUpdates
                           ? 'Following'
                           : 'Follow for updates',
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 13.5,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -415,11 +413,10 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
             profile: p,
             isMe: _isMe,
             onFollowers: _openFollowers,
-            onCommunity: _hasCommunity ? _openCommunity : _openCommunity,
-            onMessage:
-                (!_isMe && !_blocked && p['allow_messages'] == true)
-                    ? _message
-                    : null,
+            onCommunity: _openCommunity,
+            onMessage: (!_isMe && !_blocked && p['allow_messages'] != false)
+                ? _message
+                : null,
           ),
           if (_blocked)
             const Padding(

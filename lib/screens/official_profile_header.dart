@@ -120,8 +120,8 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
       onTap: _toggle,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        height: 38,
-        padding: const EdgeInsets.symmetric(horizontal: 24),
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 22),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: _following ? Colors.transparent : _followBlue,
@@ -134,7 +134,7 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
           _following ? 'Following' : 'Follow',
           style: const TextStyle(
             color: Colors.white,
-            fontSize: 14.5,
+            fontSize: 14,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -147,8 +147,8 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-        child: Icon(icon, color: Colors.white, size: 24),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Icon(icon, color: Colors.white, size: 23),
       ),
     );
   }
@@ -166,7 +166,7 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(height: top + 46),
+        SizedBox(height: top + 68),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
@@ -260,15 +260,15 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
                 ),
               ),
               const SizedBox(width: 12),
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: VLogo(width: 66),
+              const Padding(
+                padding: EdgeInsets.only(top: 2),
+                child: VLogo(width: 62),
               ),
             ],
           ),
         ),
         if (bio.isNotEmpty) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(
