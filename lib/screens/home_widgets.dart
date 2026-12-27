@@ -296,10 +296,6 @@ class _FadeDivider extends StatelessWidget {
   }
 }
 
-// =========================================================================
-// POST AUDIO PLAYER (auto-play on visible, stop on scroll away / page change)
-// =========================================================================
-
 class PostAudioPlayer extends StatefulWidget {
   const PostAudioPlayer({
     super.key,
@@ -333,20 +329,12 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
   bool _ready = false;
   bool _playing = false;
   bool _userPaused = false;
-  bool _offScreen = false;
   bool _visible = false;
+  bool _initializing = false;
+  bool _completed = false;
+  int _attempts = 0;
   Duration _pos = Duration.zero;
   Duration _dur = Duration.zero;
-  String? _lastUrl;
-
-  bool _isAudioFile(String path) {
-    final p = path.toLowerCase();
-    return p.endsWith('.mp3') ||
-        p.endsWith('.m4a') ||
-        p.endsWith('.aac') ||
-        p.endsWith('.wav') ||
-        p.endsWith('.ogg');
-  }
 
   @override
   void initState() {
@@ -354,7 +342,7 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
     WidgetsBinding.instance.addObserver(this);
     PostAudioPlayer._instances.add(this);
     _init();
-    _visTimer = Timer.periodic(const Duration(milliseconds: 350), (_) {
+    _visTimer = Timer.periodic(const Duration(milliseconds: 400), (_) {
       _checkVisibility();
     });
   }
@@ -363,41 +351,104 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
   void didUpdateWidget(covariant PostAudioPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
-      _ready = false;
-      _playing = false;
+      _attempts = 0;
+      _userPaused = false;
+      _completed = false;
       _init();
     }
   }
 
+  Future<String?> _trySignedUrl(String url) async {
+    try {
+      final uri = Uri.parse(url);
+      final marker = '/storage/v1/object/public/';
+      final idx = uri.path.indexOf(marker);
+      if (idx == -1) return null;
+      final rest = uri.path.substring(idx + marker.length);
+      final slash = rest.indexOf('/');
+      if (slash <= 0) return null;
+      final bucket = rest.substring(0, slash);
+      final path = Uri.decodeComponent(rest.substring(slash + 1));
+      if (bucket.isEmpty || path.isEmpty) return null;
+      final signed = await Supabase.instance.client.storage
+          .from(bucket)
+          .createSignedUrl(path, 3600);
+      return signed;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _init() async {
+    if (_initializing) return;
+    _initializing = true;
     try {
       await _player.stop();
       _stateSub?.cancel();
       _posSub?.cancel();
+      _stateSub = null;
+      _posSub = null;
 
-      final raw = widget.url;
-      Duration? d;
+      if (mounted) {
+        setState(() {
+          _ready = false;
+          _playing = false;
+          _pos = Duration.zero;
+          _dur = Duration.zero;
+        });
+      }
+
+      final raw = widget.url.trim();
+      if (raw.isEmpty) return;
+
+      final isHttp = raw.startsWith('http://') || raw.startsWith('https://');
+      final candidates = <MapEntry<String, bool>>[];
+
       final local = VMediaCache.localPath(raw);
-      final useLocal = local != null &&
-          File(local).existsSync() &&
-          _isAudioFile(local);
+      if (local != null && File(local).existsSync()) {
+        candidates.add(MapEntry(local, true));
+      }
 
-      if (useLocal) {
-        try {
-          d = await _player.setFilePath(local);
-        } catch (_) {
-          d = await _player.setUrl(raw);
-        }
+      if (isHttp) {
+        final signed = await _trySignedUrl(raw);
+        if (signed != null) candidates.add(MapEntry(signed, false));
+        candidates.add(MapEntry(raw, false));
       } else {
-        d = await _player.setUrl(raw);
+        var p = raw;
+        if (p.startsWith('file://')) p = p.substring(7);
+        if (File(p).existsSync()) candidates.add(MapEntry(p, true));
       }
 
-      if (!mounted) return;
-      final total = d;
-      if (total != null && total.inMilliseconds > 0) {
-        setState(() => _dur = total);
+      bool loaded = false;
+      Duration? duration;
+      for (final c in candidates) {
+        try {
+          duration = c.value
+              ? await _player.setFilePath(c.key)
+              : await _player.setUrl(c.key);
+          loaded = true;
+          break;
+        } catch (_) {}
       }
-      await _player.setLoopMode(LoopMode.off);
+
+      if (!loaded) {
+        _attempts++;
+        if (mounted && _attempts <= 6) {
+          Future.delayed(const Duration(seconds: 2), () {
+            if (mounted) _init();
+          });
+        }
+        return;
+      }
+
+      _attempts = 0;
+      try {
+        await _player.setVolume(1.0);
+      } catch (_) {}
+      try {
+        await _player.setLoopMode(LoopMode.off);
+      } catch (_) {}
+
       _stateSub = _player.playerStateStream.listen((s) {
         if (!mounted) return;
         final p = s.playing && s.processingState != ProcessingState.completed;
@@ -405,6 +456,7 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
         if (s.processingState == ProcessingState.completed) {
           _player.seek(Duration.zero);
           _player.pause();
+          _completed = true;
           if (PostAudioPlayer._active == this) {
             PostAudioPlayer._active = null;
           }
@@ -419,11 +471,74 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
       _posSub = _player.positionStream.listen((p) {
         if (mounted) setState(() => _pos = p);
       });
-      if (mounted) setState(() => _ready = true);
+
+      if (mounted) {
+        setState(() {
+          if (duration != null && duration.inMilliseconds > 0) {
+            _dur = duration;
+          }
+          _ready = true;
+        });
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) => _checkVisibility());
     } catch (_) {
-      if (mounted) setState(() => _ready = false);
+      _attempts++;
+      if (mounted && _attempts <= 6) {
+        Future.delayed(const Duration(seconds: 2), () {
+          if (mounted) _init();
+        });
+      }
+    } finally {
+      _initializing = false;
     }
+  }
+
+  bool _isDescendant(Element ancestor, Element node) {
+    if (ancestor == node) return true;
+    bool found = false;
+    ancestor.visitChildren((child) {
+      if (!found && _isDescendant(child, node)) found = true;
+    });
+    return found;
+  }
+
+  bool _inActiveIndexedStack() {
+    final target = context as Element;
+    final chain = <Element>[];
+    context.visitAncestorElements((e) {
+      chain.add(e);
+      return true;
+    });
+    for (var i = 0; i < chain.length; i++) {
+      final e = chain[i];
+      final w = e.widget;
+      if (w is! IndexedStack) continue;
+      final idx = w.index ?? 0;
+      Element? raw;
+      Element? slotChild;
+      if (i == 0) {
+        raw = e;
+        slotChild = target;
+      } else {
+        raw = chain[i - 1];
+        slotChild = i >= 2 ? chain[i - 2] : target;
+      }
+      var slot = -1;
+      var j = 0;
+      raw.visitChildren((c) {
+        if (c == slotChild) slot = j;
+        j++;
+      });
+      if (slot < 0) {
+        // fallback: check if slotChild is ancestor of target inside raw
+        raw.visitChildren((c) {
+          if (slot < 0 && _isDescendant(c, target)) slot = j;
+          j++;
+        });
+      }
+      if (slot >= 0 && slot != idx) return false;
+    }
+    return true;
   }
 
   bool _onScreen() {
@@ -439,11 +554,13 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
     if (!mounted || !_ready) return;
     final route = ModalRoute.of(context);
     final routeActive = route == null || route.isCurrent;
-    final visible = _onScreen() && routeActive;
+    final stackActive = _inActiveIndexedStack();
+    final visible = stackActive && routeActive && _onScreen();
     _visible = visible;
 
     if (!visible) {
-      _offScreen = true;
+      _userPaused = false;
+      _completed = false;
       if (_playing) {
         await _pause();
       } else if (PostAudioPlayer._active == this) {
@@ -452,20 +569,21 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
       return;
     }
 
-    _offScreen = false;
-    if (!_userPaused && !_playing) {
+    if (!_userPaused && !_playing && !_completed) {
       final active = PostAudioPlayer._active;
-      if (active != null && active != this && active._visible) {
-        return;
-      }
+      if (active != null && active != this && active._visible) return;
       if (active != null && active != this) {
         await active._pause();
       }
       PostAudioPlayer._active = this;
-      try {
-        unawaited(_player.play());
-      } catch (_) {}
+      _startPlay();
     }
+  }
+
+  void _startPlay() {
+    try {
+      _player.play().then<void>((_) {}, onError: (_) {});
+    } catch (_) {}
   }
 
   Future<void> _pause() async {
@@ -479,17 +597,20 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
   }
 
   Future<void> _toggle() async {
-    if (!_ready) return;
+    if (!_ready) {
+      _attempts = 0;
+      _init();
+      return;
+    }
     if (_playing) {
       _userPaused = true;
       await _pause();
     } else {
       _userPaused = false;
+      _completed = false;
       PostAudioPlayer.pauseAll();
       PostAudioPlayer._active = this;
-      try {
-        unawaited(_player.play());
-      } catch (_) {}
+      _startPlay();
     }
   }
 
@@ -565,10 +686,6 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
     );
   }
 }
-
-// =========================================================================
-// REPORT POST PAGE
-// =========================================================================
 
 class ReportPostScreen extends StatefulWidget {
   const ReportPostScreen({
@@ -774,10 +891,6 @@ class _ReportPostScreenState extends State<ReportPostScreen> {
   }
 }
 
-// =========================================================================
-// POST HELPERS: LINK ICON / SPONSORED / MENU
-// =========================================================================
-
 Uri? _parseLinkUri(String raw) {
   final t = raw.trim();
   if (t.isEmpty || t.contains(' ')) return null;
@@ -819,7 +932,8 @@ String _audioDisplayName(Map<String, dynamic> post) {
   final raw = (post['audio_name'] ?? '').toString().trim();
   if (raw.isEmpty) return 'MP3';
   final low = raw.toLowerCase();
-  final generic = RegExp(r'^(mp3|m4a|wav|aac|ogg|audio|voice|voice_note|voice_message|bin|file|sound)(\.\w+)?$');
+  final generic = RegExp(
+      r'^(mp3|m4a|wav|aac|ogg|audio|voice|voice_note|voice_message|bin|file|sound)(\.\w+)?$');
   if (generic.hasMatch(low) || low.endsWith('.mp3') || low.endsWith('.m4a')) {
     return 'MP3';
   }
@@ -830,15 +944,12 @@ bool _isSponsoredPost(Map<String, dynamic> post) {
   if (post['is_sponsored'] == true) return true;
   final st = (post['sponsor_type'] ?? '').toString().toLowerCase();
   final status = (post['sponsor_status'] ?? '').toString().toLowerCase();
-  if (st == 'official' && (status == 'approved' || status == 'paid' || status == 'active')) {
+  if (st == 'official' &&
+      (status == 'approved' || status == 'paid' || status == 'active')) {
     return true;
   }
   return false;
 }
-
-// =========================================================================
-// COMMUNITY JOIN BUTTON (Blue for Join/Request)
-// =========================================================================
 
 class _CommunityJoinButton extends StatefulWidget {
   const _CommunityJoinButton({
@@ -1047,7 +1158,8 @@ class _PollCardState extends State<_PollCard> {
       if (res is Map) {
         for (final e in res.entries) {
           final v = e.value;
-          map[e.key.toString()] = v is num ? v.toInt() : int.tryParse('$v') ?? 0;
+          map[e.key.toString()] =
+              v is num ? v.toInt() : int.tryParse('$v') ?? 0;
         }
       }
       if (!mounted) return;
@@ -1146,7 +1258,8 @@ class _PollCardState extends State<_PollCard> {
                 if (mine)
                   const Padding(
                     padding: EdgeInsets.only(right: 5),
-                    child: Icon(Icons.check_circle, color: Colors.white, size: 14),
+                    child: Icon(Icons.check_circle,
+                        color: Colors.white, size: 14),
                   ),
                 Expanded(
                   child: Text(
@@ -1736,7 +1849,8 @@ class PostCard extends StatelessWidget {
           color: _vBlue,
           borderRadius: BorderRadius.circular(20),
           boxShadow: const [
-            BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 3)),
+            BoxShadow(
+                color: Colors.black54, blurRadius: 8, offset: Offset(0, 3)),
           ],
         ),
         child: const Text(
@@ -1747,6 +1861,32 @@ class PostCard extends StatelessWidget {
             fontWeight: FontWeight.w700,
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _sponsoredTag() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xCC171717),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF2A2A2A)),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.campaign_rounded, color: _grey, size: 13),
+          SizedBox(width: 5),
+          Text(
+            'Sponsored',
+            style: TextStyle(
+              color: _grey,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1919,14 +2059,11 @@ class PostCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 2),
-              IgnorePointer(
-                ignoring: locked,
-                child: _CommunityJoinButton(
-                  communityId: communityId ?? '',
-                  isPrivate: isPrivate,
-                  initialMember: post['community_is_member'] == true,
-                  initialPending: post['community_request_pending'] == true,
-                ),
+              _CommunityJoinButton(
+                communityId: communityId ?? '',
+                isPrivate: isPrivate,
+                initialMember: post['community_is_member'] == true,
+                initialPending: post['community_request_pending'] == true,
               ),
             ],
           ),
@@ -2107,6 +2244,10 @@ class PostCard extends StatelessWidget {
       );
     }
 
+    final Widget? sponsoredBadge = sponsored ? _sponsoredTag() : null;
+    final Widget? visitBtn =
+        (sponsored && link.isNotEmpty) ? _visitButton(context, link) : null;
+
     Widget content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2129,6 +2270,8 @@ class PostCard extends StatelessWidget {
               mediaBuilder: mediaContent,
               allowComments: post['allow_comments'] != false,
               locked: locked,
+              floatingBottomLeft: sponsoredBadge,
+              floatingBottomRight: visitBtn,
             ),
           )
         else
@@ -2144,51 +2287,13 @@ class PostCard extends StatelessWidget {
               mediaBuilder: mediaContent,
               allowComments: post['allow_comments'] != false,
               locked: locked,
-            ),
-          ),
-        if (sponsored)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-              decoration: BoxDecoration(
-                color: const Color(0xFF171717),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFF2A2A2A)),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.campaign_rounded, color: _grey, size: 13),
-                  SizedBox(width: 5),
-                  Text(
-                    'Sponsored',
-                    style: TextStyle(
-                      color: _grey,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
+              floatingBottomLeft: sponsoredBadge,
+              floatingBottomRight: visitBtn,
             ),
           ),
         const _FadeDivider(),
       ],
     );
-
-    if (sponsored && link.isNotEmpty) {
-      content = Stack(
-        children: [
-          content,
-          Positioned(
-            right: 16,
-            bottom: 22,
-            child: _visitButton(context, link),
-          ),
-        ],
-      );
-    }
 
     if (hideHeader) {
       content = GestureDetector(

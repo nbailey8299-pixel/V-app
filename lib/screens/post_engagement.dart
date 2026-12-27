@@ -27,6 +27,8 @@ class PostEngagement extends StatefulWidget {
     this.overlayHeader,
     this.allowComments = true,
     this.locked = false,
+    this.floatingBottomLeft,
+    this.floatingBottomRight,
   });
 
   final String postId;
@@ -38,6 +40,8 @@ class PostEngagement extends StatefulWidget {
   final Widget? overlayHeader;
   final bool allowComments;
   final bool locked;
+  final Widget? floatingBottomLeft;
+  final Widget? floatingBottomRight;
 
   @override
   State<PostEngagement> createState() => _PostEngagementState();
@@ -469,6 +473,7 @@ class _PostEngagementState extends State<PostEngagement> {
 
   @override
   Widget build(BuildContext context) {
+    final floatBottom = widget.overlayHeader != null ? 60.0 : 34.0;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (widget.urls.isNotEmpty)
         Stack(
@@ -476,6 +481,18 @@ class _PostEngagementState extends State<PostEngagement> {
           children: [
             widget.mediaBuilder(_wrap),
             _countsOverlay(),
+            if (widget.floatingBottomLeft != null)
+              Positioned(
+                left: 16,
+                bottom: floatBottom,
+                child: IgnorePointer(child: widget.floatingBottomLeft!),
+              ),
+            if (widget.floatingBottomRight != null)
+              Positioned(
+                right: 16,
+                bottom: floatBottom,
+                child: widget.floatingBottomRight!,
+              ),
             for (final b in _bursts)
               Positioned(
                 key: ValueKey(b.id),
@@ -499,6 +516,19 @@ class _PostEngagementState extends State<PostEngagement> {
               if (widget.overlayHeader != null) ...[
                 widget.overlayHeader!,
                 const SizedBox(height: 4),
+              ],
+              if (widget.floatingBottomLeft != null ||
+                  widget.floatingBottomRight != null) ...[
+                Row(
+                  children: [
+                    if (widget.floatingBottomLeft != null)
+                      IgnorePointer(child: widget.floatingBottomLeft!),
+                    const Spacer(),
+                    if (widget.floatingBottomRight != null)
+                      widget.floatingBottomRight!,
+                  ],
+                ),
+                const SizedBox(height: 6),
               ],
               Text(
                 !widget.allowComments
