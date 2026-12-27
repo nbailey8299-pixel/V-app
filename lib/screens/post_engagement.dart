@@ -684,3 +684,4 @@ class _SharedPostState extends State<SharedPost> {
       ),
     );
   }
+}
