@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../v_links.dart';
 import '../widgets/v_logo.dart';
 import 'home_widgets.dart' show vToast;
+import 'profile_parts.dart' show linkUri;
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -22,6 +24,46 @@ String _fmt(int n) {
     return '${v.endsWith('.0') ? v.substring(0, v.length - 2) : v}K';
   }
   return '$n';
+}
+
+Widget _officialLinkIcon(String url, {Color color = Colors.white70}) {
+  final host = linkUri(url)?.host.toLowerCase() ?? '';
+  bool on(String d) => host == d || host.endsWith('.$d');
+
+  if (on('v.com') || on('v.app')) {
+    return SizedBox(
+      width: 22,
+      height: 22,
+      child: Center(child: VLogo(width: 18, color: color)),
+    );
+  }
+
+  FaIconData? icon;
+  if (on('twitch.tv')) icon = FontAwesomeIcons.twitch;
+  if (on('youtube.com') || on('youtu.be')) icon = FontAwesomeIcons.youtube;
+  if (on('discord.gg') || on('discord.com')) icon = FontAwesomeIcons.discord;
+  if (on('tiktok.com')) icon = FontAwesomeIcons.tiktok;
+  if (on('instagram.com')) icon = FontAwesomeIcons.instagram;
+  if (on('x.com') || on('twitter.com')) icon = FontAwesomeIcons.xTwitter;
+  if (on('facebook.com')) icon = FontAwesomeIcons.facebook;
+  if (icon != null) return FaIcon(icon, size: 21, color: color);
+
+  if (on('kick.com')) {
+    return SizedBox(
+      width: 22,
+      child: Text(
+        'K',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: color,
+          fontSize: 21,
+          height: 1,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+    );
+  }
+  return Icon(Icons.link_rounded, size: 22, color: color);
 }
 
 class OfficialProfileHeader extends StatefulWidget {
@@ -117,6 +159,20 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
     );
   }
 
+  Future<void> _openLink(String raw) async {
+    final u = linkUri(raw);
+    if (u == null) {
+      if (mounted) vToast(context, 'Invalid link');
+      return;
+    }
+    try {
+      final ok = await launchUrl(u, mode: LaunchMode.externalApplication);
+      if (!ok && mounted) vToast(context, 'Could not open link');
+    } catch (_) {
+      if (mounted) vToast(context, 'Could not open link');
+    }
+  }
+
   Widget _followButton() {
     return GestureDetector(
       onTap: _toggle,
@@ -135,30 +191,6 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
         child: Text(
           _following ? 'Following' : 'Follow',
           style: const TextStyle(
-            color: Colors.white,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _editButton() {
-    return GestureDetector(
-      onTap: widget.onEdit,
-      child: Container(
-        height: 36,
-        padding: const EdgeInsets.symmetric(horizontal: 22),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: const Color(0xFF34343A)),
-        ),
-        child: const Text(
-          'Edit profile',
-          style: TextStyle(
             color: Colors.white,
             fontSize: 14,
             fontWeight: FontWeight.w600,
@@ -194,14 +226,30 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
     return const VLogo(width: 62);
   }
 
+  List<String> _linksOf(Map<String, dynamic> p) {
+    final rawList = p['links'];
+    final out = <String>[];
+    if (rawList is List) {
+      for (final l in rawList) {
+        final s = l?.toString().trim() ?? '';
+        if (s.isNotEmpty && linkUri(s) != null) out.add(s);
+      }
+    }
+    final site = (p['website'] ?? '').toString().trim();
+    if (site.isNotEmpty && linkUri(site) != null) {
+      if (!out.contains(site)) out.add(site);
+    }
+    return out.take(5).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.profile;
     final name = (p['display_name'] ?? p['username'] ?? 'V user').toString();
     final username = (p['username'] ?? '').toString();
     final bio = (p['bio'] ?? '').toString().trim();
-    final site = (p['website'] ?? '').toString().trim();
     final avatar = (p['avatar_url'] ?? '').toString().trim();
+    final links = _linksOf(p);
 
     final top = MediaQuery.of(context).padding.top;
 
@@ -244,60 +292,63 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
                       ),
                     ],
                     const SizedBox(height: 14),
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: widget.onFollowers,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.people_alt_rounded,
-                              color: Colors.white,
-                              size: 17,
-                            ),
-                            const SizedBox(width: 6),
-                            Text.rich(
-                              TextSpan(
-                                children: [
+                    Row(
+                      children: [
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.onFollowers,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.people_alt_rounded,
+                                  color: Colors.white,
+                                  size: 17,
+                                ),
+                                const SizedBox(width: 6),
+                                Text.rich(
                                   TextSpan(
-                                    text: _fmt(_followers),
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                    children: [
+                                      TextSpan(
+                                        text: _fmt(_followers),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      TextSpan(
+                                        text: _followers == 1
+                                            ? ' Follower'
+                                            : ' Followers',
+                                        style: const TextStyle(
+                                            color: Colors.white70),
+                                      ),
+                                    ],
                                   ),
-                                  TextSpan(
-                                    text: _followers == 1
-                                        ? ' Follower'
-                                        : ' Followers',
-                                    style:
-                                        const TextStyle(color: Colors.white70),
-                                  ),
-                                ],
-                              ),
-                              style: const TextStyle(fontSize: 14),
+                                  style: const TextStyle(fontSize: 14),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 10),
+                        _plainIcon(Icons.share_outlined, _shareProfile),
+                      ],
                     ),
                     const SizedBox(height: 12),
                     Row(
                       children: [
-                        if (widget.isMe)
-                          _editButton()
-                        else ...[
+                        if (!widget.isMe) ...[
                           _followButton(),
                           const SizedBox(width: 10),
+                          if (widget.onMessage != null)
+                            _plainIcon(
+                              Icons.mail_outline_rounded,
+                              widget.onMessage!,
+                            ),
                         ],
-                        if (!widget.isMe && widget.onMessage != null)
-                          _plainIcon(
-                            Icons.mail_outline_rounded,
-                            widget.onMessage!,
-                          ),
-                        _plainIcon(Icons.share_outlined, _shareProfile),
                       ],
                     ),
                   ],
@@ -326,30 +377,23 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
             ),
           ),
         ],
-        if (site.isNotEmpty) ...[
+        if (links.isNotEmpty) ...[
           const SizedBox(height: 10),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: GestureDetector(
-              onTap: () async {
-                await Clipboard.setData(ClipboardData(text: site));
-                if (context.mounted) vToast(context, 'Link copied');
-              },
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.link_rounded, color: _linkBlue, size: 18),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      site,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: _linkBlue, fontSize: 14),
+            child: Row(
+              children: [
+                for (final l in links)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _openLink(l),
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                          right: 20, top: 6, bottom: 6),
+                      child: _officialLinkIcon(l),
                     ),
                   ),
-                ],
-              ),
+              ],
             ),
           ),
         ],
