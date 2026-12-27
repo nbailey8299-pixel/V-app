@@ -156,6 +156,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_index == i) return;
     HapticFeedback.selectionClick();
     VideoPostPlayer.pauseAll();
+    PostAudioPlayer.pauseAll();
     setState(() => _index = i);
   }
 
@@ -456,58 +457,6 @@ class _ThinStorePainter extends CustomPainter {
       old.color != color;
 }
 
-class _ThinBellIcon extends StatelessWidget {
-  const _ThinBellIcon({this.size = 25, this.color = Colors.white});
-  final double size;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        width: size,
-        height: size,
-        child: CustomPaint(painter: _ThinBellPainter(color)),
-      );
-}
-
-class _ThinBellPainter extends CustomPainter {
-  const _ThinBellPainter(this.color);
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = size.width;
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = s * 0.058
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..isAntiAlias = true;
-    final bell = Path()
-      ..moveTo(s * 0.17, s * 0.73)
-      ..cubicTo(s * 0.26, s * 0.65, s * 0.27, s * 0.54, s * 0.27, s * 0.43)
-      ..cubicTo(s * 0.27, s * 0.30, s * 0.37, s * 0.22, s * 0.50, s * 0.22)
-      ..cubicTo(s * 0.63, s * 0.22, s * 0.73, s * 0.30, s * 0.73, s * 0.43)
-      ..cubicTo(s * 0.73, s * 0.54, s * 0.74, s * 0.65, s * 0.83, s * 0.73)
-      ..close();
-    final extras = Path()
-      ..moveTo(s * 0.50, s * 0.22)
-      ..lineTo(s * 0.50, s * 0.14)
-      ..moveTo(s * 0.41, s * 0.83)
-      ..arcToPoint(
-        Offset(s * 0.59, s * 0.83),
-        radius: Radius.circular(s * 0.09),
-        clockwise: false,
-      );
-    canvas.drawPath(bell, paint);
-    canvas.drawPath(extras, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _ThinBellPainter old) =>
-      old.color != color;
-}
-
 class _OfflineNotice extends StatelessWidget {
   const _OfflineNotice();
   @override
@@ -583,6 +532,7 @@ class _HomeFeedState extends State<_HomeFeed>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.active && !widget.active) {
       VideoPostPlayer.pauseAll();
+      PostAudioPlayer.pauseAll();
     }
   }
 
@@ -765,15 +715,17 @@ class _HomeFeedState extends State<_HomeFeed>
     }
   }
 
-  Future<void> _loadInitial() async {
-    final cached = await OfflineCache.loadList('home_posts');
-    if (mounted && cached.isNotEmpty && _posts.isEmpty) {
-      setState(() {
-        _posts = cached;
-        _initialLoading = false;
-        _hasMore = cached.length >= 30;
-      });
-      _prefetchPostMedia(cached);
+  Future<void> _loadInitial({bool skipCache = false}) async {
+    if (!skipCache) {
+      final cached = await OfflineCache.loadList('home_posts');
+      if (mounted && cached.isNotEmpty && _posts.isEmpty) {
+        setState(() {
+          _posts = cached;
+          _initialLoading = false;
+          _hasMore = cached.length >= 30;
+        });
+        _prefetchPostMedia(cached);
+      }
     }
 
     if (mounted && _posts.isEmpty) {
@@ -909,7 +861,8 @@ class _HomeFeedState extends State<_HomeFeed>
           .select(
             'id, author_id, community_id, body, image_urls, image_ratios, '
             'video_url, video_trim_start_ms, video_trim_end_ms, created_at, game_tags, '
-            'post_type, poll_options, poll_ends_at, challenge_target_community_id, tournament_id',
+            'post_type, poll_options, poll_ends_at, challenge_target_community_id, tournament_id, '
+            'audio_url, audio_name, link, is_sponsored, sponsor_type, sponsor_official_id, sponsor_status, sponsor_note',
           )
           .order('created_at', ascending: false)
           .range(offset, offset + 29);
@@ -926,7 +879,9 @@ class _HomeFeedState extends State<_HomeFeed>
           .from('posts')
           .select(
             'id, community_id, post_type, poll_options, poll_ends_at, '
-            'challenge_target_community_id, tournament_id',
+            'challenge_target_community_id, tournament_id, '
+            'audio_url, audio_name, link, is_sponsored, sponsor_type, '
+            'sponsor_official_id, sponsor_status, sponsor_note, image_ratios',
           )
           .inFilter('id', ids);
       final metaMap = {
@@ -942,6 +897,15 @@ class _HomeFeedState extends State<_HomeFeed>
         p['challenge_target_community_id'] ??=
             meta['challenge_target_community_id'];
         p['tournament_id'] ??= meta['tournament_id'];
+        p['audio_url'] ??= meta['audio_url'];
+        p['audio_name'] ??= meta['audio_name'];
+        p['link'] ??= meta['link'];
+        p['is_sponsored'] ??= meta['is_sponsored'];
+        p['sponsor_type'] ??= meta['sponsor_type'];
+        p['sponsor_official_id'] ??= meta['sponsor_official_id'];
+        p['sponsor_status'] ??= meta['sponsor_status'];
+        p['sponsor_note'] ??= meta['sponsor_note'];
+        p['image_ratios'] ??= meta['image_ratios'];
       }
     } catch (_) {}
 
@@ -1168,10 +1132,11 @@ class _HomeFeedState extends State<_HomeFeed>
     final rows = await _sb
         .from('statuses')
         .select(
-          'author_id, created_at, '
+          'author_id, created_at, expires_at, '
           'profiles(username, display_name, avatar_url, is_verified, '
           'account_type, paid_verified_until)',
         )
+        .gt('expires_at', DateTime.now().toUtc().toIso8601String())
         .order('created_at', ascending: false)
         .limit(30);
     final seen = <String>{};
@@ -1199,15 +1164,17 @@ class _HomeFeedState extends State<_HomeFeed>
   }
 
   Future<List<Map<String, dynamic>>> _loadStatuses() async {
+    final now = DateTime.now().toUtc();
     final saved = await OfflineCache.load('home_statuses');
     if (saved is List) {
-      final since = DateTime.now().subtract(const Duration(hours: 24));
-      final cached = [
-        for (final s in saved)
-          if ((DateTime.tryParse('${(s as Map)['created_at']}') ?? since)
-              .isAfter(since))
-            Map<String, dynamic>.from(s),
-      ];
+      final cached = <Map<String, dynamic>>[];
+      for (final s in saved) {
+        if (s is! Map) continue;
+        final exp = DateTime.tryParse('${s['expires_at'] ?? ''}')?.toUtc();
+        if (exp != null && exp.isAfter(now)) {
+          cached.add(Map<String, dynamic>.from(s));
+        }
+      }
       if (cached.isNotEmpty) {
         unawaited(_refreshStatusesInBackground());
         return cached;
@@ -1216,10 +1183,6 @@ class _HomeFeedState extends State<_HomeFeed>
     try {
       return await _fetchStatusesNetwork();
     } catch (_) {
-      final saved = await OfflineCache.load('home_statuses');
-      if (saved is List) {
-        return [for (final s in saved) Map<String, dynamic>.from(s as Map)];
-      }
       return [];
     }
   }
@@ -1283,7 +1246,13 @@ class _HomeFeedState extends State<_HomeFeed>
     } catch (_) {}
     await Future.delayed(const Duration(milliseconds: 350));
     _seed = math.Random().nextInt(1000000) + 1;
-    await _reload();
+    if (mounted) {
+      setState(() {
+        _statuses = _loadStatuses();
+        _me = _loadMe();
+      });
+    }
+    await _loadInitial(skipCache: true);
     await Future.delayed(const Duration(milliseconds: 500));
     if (mounted) {
       _shimmer.stop();
@@ -1334,9 +1303,9 @@ class _HomeFeedState extends State<_HomeFeed>
                 begin: Alignment(-1.5 + t * 3, 0),
                 end: Alignment(-0.5 + t * 3, 0),
                 colors: const [
-                  Color(0xFF4DA3FF),
+                  Color(0xFF7A7A7A),
                   Colors.white,
-                  Color(0xFF4DA3FF),
+                  Color(0xFF7A7A7A),
                 ],
                 stops: const [0.25, 0.5, 0.75],
               ).createShader(rect),
@@ -1368,7 +1337,11 @@ class _HomeFeedState extends State<_HomeFeed>
                     child: Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        const _ThinBellIcon(size: 25, color: Colors.white),
+                        const Icon(
+                          Icons.notifications_none_rounded,
+                          size: 25,
+                          color: Colors.white,
+                        ),
                         if (widget.hasUnread)
                           Positioned(
                             right: 1,

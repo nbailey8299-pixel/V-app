@@ -189,48 +189,9 @@ class _PostEngagementState extends State<PostEngagement> {
     if (mounted) _loadCounts();
   }
 
-  Future<void> _share() async {
-    HapticFeedback.selectionClick();
-    final uid = _sb.auth.currentUser?.id;
-    var reposted = false;
-    try {
-      if (uid != null) {
-        final r = await _sb
-            .from('reposts')
-            .select('post_id')
-            .eq('post_id', widget.postId)
-            .eq('user_id', uid)
-            .maybeSingle();
-        reposted = r != null;
-      }
-    } catch (_) {}
-    if (!mounted) return;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF111111),
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _shareTile(sheet, Icons.sync, reposted ? 'Undo repost' : 'Repost',
-              () => _setReposted(!reposted)),
-          _shareTile(sheet, Icons.send_outlined, 'Send to a friend',
-              _sendToFriend),
-          _shareTile(
-            sheet,
-            Icons.ios_share_rounded,
-            'Share',
-            () => vShareLink(
-              context,
-              vPostLink(widget.postId),
-              subject: 'Check this post on V',
-            ),
-          ),
-        ]),
-      ),
-    );
-  }
-
   Future<List<Map<String, dynamic>>> _friends() async {
-    final me = _sb.auth.currentUser!.id;
+    final me = _sb.auth.currentUser?.id;
+    if (me == null) return [];
     final rows = await _sb
         .from('connections')
         .select('requester, addressee')
@@ -244,58 +205,14 @@ class _PostEngagementState extends State<PostEngagement> {
     final people = await _sb
         .from('profiles')
         .select('id, username, display_name, avatar_url')
-        .inFilter('id', ids);
+        .inFilter('id', ids)
+        .limit(6);
     return List<Map<String, dynamic>>.from(people);
   }
 
-  Future<void> _sendToFriend() async {
-    final friends = _friends();
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: const Color(0xFF111111),
-      builder: (sheet) => SafeArea(
-        child: FutureBuilder<List<Map<String, dynamic>>>(
-          future: friends,
-          builder: (context, snap) {
-            final people = snap.data;
-            if (people == null || people.isEmpty) {
-              return SizedBox(
-                height: 160,
-                child: Center(
-                  child: Text(
-                    snap.hasError
-                        ? 'Could not load your connections.'
-                        : people == null
-                            ? 'Loading...'
-                            : 'No connections yet.',
-                    style: const TextStyle(color: Color(0xFF8A8A8A)),
-                  ),
-                ),
-              );
-            }
-            return ListView(shrinkWrap: true, children: [
-              for (final p in people)
-                ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: const Color(0xFF1C1C1C),
-                    backgroundImage:
-                        (p['avatar_url'] ?? '').toString().isEmpty
-                            ? null
-                            : NetworkImage(p['avatar_url'].toString()),
-                  ),
-                  title: Text(
-                      '${p['display_name'] ?? p['username'] ?? 'V user'}',
-                      style: const TextStyle(color: Colors.white)),
-                  onTap: () => Navigator.of(sheet).pop(p['id'].toString()),
-                ),
-            ]);
-          },
-        ),
-      ),
-    );
-    if (picked == null) return;
+  Future<void> _sendPostToFriend(String friendId) async {
     try {
-      final cid = await _sb.rpc('start_chat', params: {'other': picked});
+      final cid = await _sb.rpc('start_chat', params: {'other': friendId});
       await _sb.from('messages').insert({
         'conversation_id': cid.toString(),
         'sender_id': _sb.auth.currentUser!.id,
@@ -307,39 +224,147 @@ class _PostEngagementState extends State<PostEngagement> {
     }
   }
 
-  Future<void> _setReposted(bool want) async {
-    final uid = _sb.auth.currentUser?.id;
-    if (uid == null) {
-      _toast('Sign in to repost.');
-      return;
-    }
-    try {
-      if (want) {
-        await _sb
-            .from('reposts')
-            .insert({'post_id': widget.postId, 'user_id': uid});
-      } else {
-        await _sb
-            .from('reposts')
-            .delete()
-            .eq('post_id', widget.postId)
-            .eq('user_id', uid);
-      }
-      if (mounted) _toast(want ? 'Reposted' : 'Repost removed');
-    } catch (_) {
-      if (mounted) _toast('Could not update your repost.');
-    }
-  }
+  Future<void> _share() async {
+    HapticFeedback.selectionClick();
+    final friendsFuture = _friends();
+    if (!mounted) return;
 
-  Widget _shareTile(
-      BuildContext sheet, IconData icon, String label, VoidCallback onTap) {
-    return ListTile(
-      leading: Icon(icon, color: Colors.white),
-      title: Text(label, style: const TextStyle(color: Colors.white)),
-      onTap: () {
-        Navigator.of(sheet).pop();
-        onTap();
-      },
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF333333),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Share to friends',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              FutureBuilder<List<Map<String, dynamic>>>(
+                future: friendsFuture,
+                builder: (context, snap) {
+                  if (snap.connectionState == ConnectionState.waiting) {
+                    return const SizedBox(
+                      height: 74,
+                      child: Center(
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white54,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                  final people = snap.data ?? const [];
+                  if (people.isEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        'No connections yet.',
+                        style: TextStyle(color: Color(0xFF8A8A8A), fontSize: 13),
+                      ),
+                    );
+                  }
+                  return SizedBox(
+                    height: 82,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: people.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 14),
+                      itemBuilder: (_, i) {
+                        final p = people[i];
+                        final av = (p['avatar_url'] ?? '').toString();
+                        final nm = (p['display_name'] ??
+                                p['username'] ??
+                                'V user')
+                            .toString();
+                        return GestureDetector(
+                          onTap: () {
+                            Navigator.of(sheet).pop();
+                            _sendPostToFriend(p['id'].toString());
+                          },
+                          child: SizedBox(
+                            width: 60,
+                            child: Column(
+                              children: [
+                                CircleAvatar(
+                                  radius: 24,
+                                  backgroundColor: const Color(0xFF1C1C1C),
+                                  backgroundImage:
+                                      av.isEmpty ? null : NetworkImage(av),
+                                  child: av.isEmpty
+                                      ? const Icon(Icons.person,
+                                          color: Color(0xFF8A8A8A), size: 22)
+                                      : null,
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  nm,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 8),
+              const Divider(color: Color(0xFF242424), height: 1),
+              const SizedBox(height: 6),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.ios_share_rounded,
+                    color: Colors.white, size: 22),
+                title: const Text(
+                  'Other apps',
+                  style: TextStyle(color: Colors.white, fontSize: 14.5),
+                ),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  vShareLink(
+                    context,
+                    vPostLink(widget.postId),
+                    subject: 'Check this post on V',
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -426,7 +451,7 @@ class _PostEngagementState extends State<PostEngagement> {
       child: Icon(
         _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
         key: ValueKey(_liked),
-        size: 28,
+        size: 24,
         color: _liked ? _red : _iconWhite,
       ),
     );
@@ -490,7 +515,7 @@ class _PostEngagementState extends State<PostEngagement> {
               padding: EdgeInsets.symmetric(vertical: 8, horizontal: 4),
               child: Icon(
                 Icons.reply_rounded,
-                size: 28,
+                size: 24,
                 color: _iconWhite,
               ),
             ),

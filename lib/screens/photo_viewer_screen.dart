@@ -12,10 +12,8 @@ Future<void> openPhotoViewer(
   return Navigator.of(context).push(PhotoViewerScreen.route(urls, index: index));
 }
 
-/// Photos shown inside the app (never edge to edge): the whole photo is
-/// visible in a rounded frame with space around it. Swipe left or right
-/// between photos, pinch to zoom, and drag down (or up) to close. The photo
-/// follows your finger and goes back to its place if you let go too early.
+/// Edge-to-edge full screen photo viewer.
+/// Swipe left or right between photos, pinch to zoom, drag down/up to close.
 class PhotoViewerScreen extends StatefulWidget {
   const PhotoViewerScreen({
     super.key,
@@ -43,7 +41,7 @@ class PhotoViewerScreen extends StatefulWidget {
         return FadeTransition(
           opacity: curved,
           child: ScaleTransition(
-            scale: Tween<double>(begin: 0.93, end: 1.0).animate(curved),
+            scale: Tween<double>(begin: 0.95, end: 1.0).animate(curved),
             child: child,
           ),
         );
@@ -165,10 +163,6 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
     final h = size.height;
-    // The photo sits in a frame: side space, and never more than about two
-    // thirds of the screen height.
-    final maxW = size.width - 24;
-    final maxH = h * 0.68;
     final progress = (_dy.abs() / (h * 0.35)).clamp(0.0, 1.0);
     final bg = 1.0 - progress * 0.85;
     final scale = 1.0 - progress * 0.18;
@@ -201,29 +195,19 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen>
                   minScale: 1,
                   maxScale: 4,
                   panEnabled: _zoomed[i],
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints:
-                          BoxConstraints(maxWidth: maxW, maxHeight: maxH),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: Image.network(
-                          widget.urls[i],
-                          fit: BoxFit.contain,
-                          loadingBuilder: (context, child, p) => p == null
-                              ? child
-                              : const SizedBox(
-                                  height: 200,
-                                  child: Center(
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2, color: Colors.white),
-                                  ),
-                                ),
-                          errorBuilder: (context, error, stack) => const Icon(
-                              Icons.broken_image_outlined,
-                              color: Color(0xFF8A8A8A),
-                              size: 48),
-                        ),
+                  child: SizedBox.expand(
+                    child: Image.network(
+                      widget.urls[i],
+                      fit: BoxFit.contain,
+                      loadingBuilder: (context, child, p) => p == null
+                          ? child
+                          : const Center(
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white),
+                            ),
+                      errorBuilder: (context, error, stack) => const Center(
+                        child: Icon(Icons.broken_image_outlined,
+                            color: Color(0xFF8A8A8A), size: 48),
                       ),
                     ),
                   ),
