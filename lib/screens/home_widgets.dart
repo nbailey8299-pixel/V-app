@@ -17,7 +17,6 @@ import 'community_screen.dart';
 import 'community_widgets.dart' show CommunityAvatar, fmtCount;
 import 'create_status_screen.dart';
 import 'post_engagement.dart';
-import 'post_view_screen.dart';
 import 'profile_screen.dart';
 import 'status_viewer_screen.dart';
 import 'tournament_screen.dart';
@@ -335,9 +334,19 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
   bool _playing = false;
   bool _userPaused = false;
   bool _offScreen = false;
+  bool _visible = false;
   Duration _pos = Duration.zero;
   Duration _dur = Duration.zero;
   String? _lastUrl;
+
+  bool _isAudioFile(String path) {
+    final p = path.toLowerCase();
+    return p.endsWith('.mp3') ||
+        p.endsWith('.m4a') ||
+        p.endsWith('.aac') ||
+        p.endsWith('.wav') ||
+        p.endsWith('.ogg');
+  }
 
   @override
   void initState() {
@@ -345,7 +354,7 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
     WidgetsBinding.instance.addObserver(this);
     PostAudioPlayer._instances.add(this);
     _init();
-    _visTimer = Timer.periodic(const Duration(milliseconds: 550), (_) {
+    _visTimer = Timer.periodic(const Duration(milliseconds: 350), (_) {
       _checkVisibility();
     });
   }
@@ -354,6 +363,8 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
   void didUpdateWidget(covariant PostAudioPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
+      _ready = false;
+      _playing = false;
       _init();
     }
   }
@@ -365,13 +376,22 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
       _posSub?.cancel();
 
       final raw = widget.url;
-      final local = VMediaCache.localPath(raw);
       Duration? d;
-      if (local != null && File(local).existsSync()) {
-        d = await _player.setFilePath(local);
+      final local = VMediaCache.localPath(raw);
+      final useLocal = local != null &&
+          File(local).existsSync() &&
+          _isAudioFile(local);
+
+      if (useLocal) {
+        try {
+          d = await _player.setFilePath(local);
+        } catch (_) {
+          d = await _player.setUrl(raw);
+        }
       } else {
         d = await _player.setUrl(raw);
       }
+
       if (!mounted) return;
       final total = d;
       if (total != null && total.inMilliseconds > 0) {
@@ -420,22 +440,30 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
     final route = ModalRoute.of(context);
     final routeActive = route == null || route.isCurrent;
     final visible = _onScreen() && routeActive;
+    _visible = visible;
 
     if (!visible) {
       _offScreen = true;
-      if (_playing) await _pause();
+      if (_playing) {
+        await _pause();
+      } else if (PostAudioPlayer._active == this) {
+        PostAudioPlayer._active = null;
+      }
       return;
     }
 
     _offScreen = false;
     if (!_userPaused && !_playing) {
-      if (PostAudioPlayer._active != null &&
-          PostAudioPlayer._active != this) {
-        await PostAudioPlayer._active!._pause();
+      final active = PostAudioPlayer._active;
+      if (active != null && active != this && active._visible) {
+        return;
+      }
+      if (active != null && active != this) {
+        await active._pause();
       }
       PostAudioPlayer._active = this;
       try {
-        await _player.play();
+        unawaited(_player.play());
       } catch (_) {}
     }
   }
@@ -460,7 +488,7 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
       PostAudioPlayer.pauseAll();
       PostAudioPlayer._active = this;
       try {
-        await _player.play();
+        unawaited(_player.play());
       } catch (_) {}
     }
   }
@@ -1531,13 +1559,13 @@ class PostCard extends StatelessWidget {
     }
     final pid = post['id'].toString();
     try {
-      final existing = await sb
+      final rows = await sb
           .from('saved_posts')
           .select('post_id')
           .eq('post_id', pid)
           .eq('user_id', uid)
-          .maybeSingle();
-      if (existing != null) {
+          .limit(1);
+      if (rows.isNotEmpty) {
         await sb
             .from('saved_posts')
             .delete()
@@ -1698,10 +1726,36 @@ class PostCard extends StatelessWidget {
     );
   }
 
+  Widget _visitButton(BuildContext context, String link) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _launchExternalLink(context, link),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        decoration: BoxDecoration(
+          color: _vBlue,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: const [
+            BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 3)),
+          ],
+        ),
+        child: const Text(
+          'Visit',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pending = post['_pending'] == true;
     final sponsored = _isSponsoredPost(post);
+    final locked = sponsored;
     final profileMap = post['profiles'] as Map?;
     final profile = profileMap == null
         ? null
@@ -1865,11 +1919,14 @@ class PostCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 2),
-              _CommunityJoinButton(
-                communityId: communityId ?? '',
-                isPrivate: isPrivate,
-                initialMember: post['community_is_member'] == true,
-                initialPending: post['community_request_pending'] == true,
+              IgnorePointer(
+                ignoring: locked,
+                child: _CommunityJoinButton(
+                  communityId: communityId ?? '',
+                  isPrivate: isPrivate,
+                  initialMember: post['community_is_member'] == true,
+                  initialPending: post['community_request_pending'] == true,
+                ),
               ),
             ],
           ),
@@ -1881,29 +1938,26 @@ class PostCard extends StatelessWidget {
       return Row(
         children: [
           GestureDetector(
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) =>
-                  ProfileScreen(userId: post['author_id'].toString()),
-            )),
+            onTap: locked
+                ? null
+                : () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) =>
+                          ProfileScreen(userId: post['author_id'].toString()),
+                    )),
             child: VAvatar(url: avatarUrl, size: 40),
           ),
           const SizedBox(width: 11),
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () {
-                if (sponsored) {
-                  Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) =>
-                        PostViewScreen(postId: post['id'].toString()),
-                  ));
-                } else {
-                  Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) =>
-                        ProfileScreen(userId: post['author_id'].toString()),
-                  ));
-                }
-              },
+              onTap: locked
+                  ? null
+                  : () {
+                      Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) =>
+                            ProfileScreen(userId: post['author_id'].toString()),
+                      ));
+                    },
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1974,40 +2028,6 @@ class PostCard extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (sponsored && link.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: GestureDetector(
-                  onTap: () => _launchExternalLink(context, link),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: _vBlue,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Visit',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        SizedBox(width: 4),
-                        Icon(Icons.north_east_rounded,
-                            color: Colors.white, size: 14),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
           if (body.isNotEmpty)
             Padding(
               padding: EdgeInsets.fromLTRB(16, hideHeader ? 8 : 0, 16, 8),
@@ -2107,6 +2127,8 @@ class PostCard extends StatelessWidget {
               initialComments: (post['comment_count'] as num?)?.toInt(),
               overlayHeader: profileOverlayHeader,
               mediaBuilder: mediaContent,
+              allowComments: post['allow_comments'] != false,
+              locked: locked,
             ),
           )
         else
@@ -2120,6 +2142,8 @@ class PostCard extends StatelessWidget {
               initialComments: (post['comment_count'] as num?)?.toInt(),
               overlayHeader: profileOverlayHeader,
               mediaBuilder: mediaContent,
+              allowComments: post['allow_comments'] != false,
+              locked: locked,
             ),
           ),
         if (sponsored)
@@ -2152,6 +2176,19 @@ class PostCard extends StatelessWidget {
         const _FadeDivider(),
       ],
     );
+
+    if (sponsored && link.isNotEmpty) {
+      content = Stack(
+        children: [
+          content,
+          Positioned(
+            right: 16,
+            bottom: 22,
+            child: _visitButton(context, link),
+          ),
+        ],
+      );
+    }
 
     if (hideHeader) {
       content = GestureDetector(
@@ -2212,9 +2249,8 @@ class _PostMedia extends StatelessWidget {
       );
 
   double get _singleRatio {
-    if (ratios.isEmpty) return 4 / 5; // Large default
+    if (ratios.isEmpty) return 4 / 5;
     final r = ratios.first;
-    // Allow 4:5 (0.8), 1:1 (1.0), 4:3 (1.33), 16:9 (1.77); avoid thin strips
     return r.clamp(0.8, 1.78);
   }
 

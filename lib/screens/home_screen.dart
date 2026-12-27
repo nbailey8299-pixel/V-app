@@ -862,7 +862,7 @@ class _HomeFeedState extends State<_HomeFeed>
             'id, author_id, community_id, body, image_urls, image_ratios, '
             'video_url, video_trim_start_ms, video_trim_end_ms, created_at, game_tags, '
             'post_type, poll_options, poll_ends_at, challenge_target_community_id, tournament_id, '
-            'audio_url, audio_name, link, is_sponsored, sponsor_type, sponsor_official_id, sponsor_status, sponsor_note',
+            'audio_url, audio_name, link, is_sponsored, sponsor_type, sponsor_official_id, sponsor_status, sponsor_note, allow_comments',
           )
           .order('created_at', ascending: false)
           .range(offset, offset + 29);
@@ -881,7 +881,7 @@ class _HomeFeedState extends State<_HomeFeed>
             'id, community_id, post_type, poll_options, poll_ends_at, '
             'challenge_target_community_id, tournament_id, '
             'audio_url, audio_name, link, is_sponsored, sponsor_type, '
-            'sponsor_official_id, sponsor_status, sponsor_note, image_ratios',
+            'sponsor_official_id, sponsor_status, sponsor_note, image_ratios, allow_comments',
           )
           .inFilter('id', ids);
       final metaMap = {
@@ -906,6 +906,7 @@ class _HomeFeedState extends State<_HomeFeed>
         p['sponsor_status'] ??= meta['sponsor_status'];
         p['sponsor_note'] ??= meta['sponsor_note'];
         p['image_ratios'] ??= meta['image_ratios'];
+        p['allow_comments'] ??= meta['allow_comments'];
       }
     } catch (_) {}
 

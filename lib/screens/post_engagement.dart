@@ -25,6 +25,8 @@ class PostEngagement extends StatefulWidget {
     this.initialLikes,
     this.initialComments,
     this.overlayHeader,
+    this.allowComments = true,
+    this.locked = false,
   });
 
   final String postId;
@@ -34,6 +36,8 @@ class PostEngagement extends StatefulWidget {
   final int? initialLikes;
   final int? initialComments;
   final Widget? overlayHeader;
+  final bool allowComments;
+  final bool locked;
 
   @override
   State<PostEngagement> createState() => _PostEngagementState();
@@ -116,6 +120,7 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 
   Future<void> _setLiked(bool want) async {
+    if (widget.locked) return;
     if (_busy || want == _liked) return;
     final uid = _sb.auth.currentUser?.id;
     if (uid == null) {
@@ -165,6 +170,7 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 
   void _doubleTap() {
+    if (widget.locked) return;
     HapticFeedback.mediumImpact();
     _setLiked(true);
     final box = _mediaKey.currentContext?.findRenderObject() as RenderBox?;
@@ -184,6 +190,11 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 
   Future<void> _openComments() async {
+    if (widget.locked) return;
+    if (!widget.allowComments) {
+      _toast('Comment turned off');
+      return;
+    }
     HapticFeedback.selectionClick();
     await showCommentsSheet(context, widget.postId);
     if (mounted) _loadCounts();
@@ -225,6 +236,7 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 
   Future<void> _share() async {
+    if (widget.locked) return;
     HapticFeedback.selectionClick();
     final friendsFuture = _friends();
     if (!mounted) return;
@@ -369,6 +381,7 @@ class _PostEngagementState extends State<PostEngagement> {
   }
 
   Widget _wrap(int index, Widget tile) {
+    if (widget.locked) return tile;
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: () {
@@ -402,8 +415,9 @@ class _PostEngagementState extends State<PostEngagement> {
 
   Widget _countsOverlay() {
     final likes = '${_fmt(_likes)} ${_likes == 1 ? 'Like' : 'Likes'}';
-    final comments =
-        '${_fmt(_comments)} ${_comments == 1 ? 'Comment' : 'Comments'}';
+    final commentsText = !widget.allowComments
+        ? 'Comment turned off'
+        : '${_fmt(_comments)} ${_comments == 1 ? 'Comment' : 'Comments'}';
 
     return Positioned(
       left: 0,
@@ -428,7 +442,7 @@ class _PostEngagementState extends State<PostEngagement> {
                 const SizedBox(height: 4),
               ],
               Text(
-                '$likes  •  $comments',
+                '$likes  •  $commentsText',
                 style: const TextStyle(
                   color: Color(0xE6FFFFFF),
                   fontSize: 11,
@@ -491,8 +505,10 @@ class _PostEngagementState extends State<PostEngagement> {
                 const SizedBox(height: 4),
               ],
               Text(
-                '${_fmt(_likes)} ${_likes == 1 ? 'Like' : 'Likes'}  •  '
-                '${_fmt(_comments)} ${_comments == 1 ? 'Comment' : 'Comments'}',
+                !widget.allowComments
+                    ? '${_fmt(_likes)} ${_likes == 1 ? 'Like' : 'Likes'}  •  Comment turned off'
+                    : '${_fmt(_likes)} ${_likes == 1 ? 'Like' : 'Likes'}  •  '
+                        '${_fmt(_comments)} ${_comments == 1 ? 'Comment' : 'Comments'}',
                 style: const TextStyle(
                   color: Color(0xFF8A8A8A),
                   fontSize: 12.5,
@@ -668,4 +684,3 @@ class _SharedPostState extends State<SharedPost> {
       ),
     );
   }
-}
