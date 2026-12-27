@@ -33,6 +33,7 @@ class OfficialProfileHeader extends StatefulWidget {
     this.onFollowers,
     this.onCommunity,
     this.onMessage,
+    this.onEdit,
   });
 
   final String userId;
@@ -41,6 +42,7 @@ class OfficialProfileHeader extends StatefulWidget {
   final VoidCallback? onFollowers;
   final VoidCallback? onCommunity;
   final VoidCallback? onMessage;
+  final VoidCallback? onEdit;
 
   @override
   State<OfficialProfileHeader> createState() => _OfficialProfileHeaderState();
@@ -142,6 +144,30 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
     );
   }
 
+  Widget _editButton() {
+    return GestureDetector(
+      onTap: widget.onEdit,
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 22),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFF34343A)),
+        ),
+        child: const Text(
+          'Edit profile',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _plainIcon(IconData icon, VoidCallback onTap) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -153,6 +179,21 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
     );
   }
 
+  Widget _topAvatar(String url) {
+    if (url.isNotEmpty) {
+      return ClipOval(
+        child: Image.network(
+          url,
+          width: 64,
+          height: 64,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const VLogo(width: 62),
+        ),
+      );
+    }
+    return const VLogo(width: 62);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.profile;
@@ -160,6 +201,7 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
     final username = (p['username'] ?? '').toString();
     final bio = (p['bio'] ?? '').toString().trim();
     final site = (p['website'] ?? '').toString().trim();
+    final avatar = (p['avatar_url'] ?? '').toString().trim();
 
     final top = MediaQuery.of(context).padding.top;
 
@@ -244,11 +286,13 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
                     const SizedBox(height: 12),
                     Row(
                       children: [
-                        if (!widget.isMe) ...[
+                        if (widget.isMe)
+                          _editButton()
+                        else ...[
                           _followButton(),
                           const SizedBox(width: 10),
                         ],
-                        if (widget.onMessage != null)
+                        if (!widget.isMe && widget.onMessage != null)
                           _plainIcon(
                             Icons.mail_outline_rounded,
                             widget.onMessage!,
@@ -260,9 +304,9 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
                 ),
               ),
               const SizedBox(width: 12),
-              const Padding(
-                padding: EdgeInsets.only(top: 2),
-                child: VLogo(width: 62),
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: _topAvatar(avatar),
               ),
             ],
           ),

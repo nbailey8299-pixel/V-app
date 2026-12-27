@@ -36,9 +36,7 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
       text: (widget.profile['website'] ?? '').toString());
 
   String? _avatarUrl;
-  String? _bannerUrl;
   Uint8List? _avatarBytes;
-  Uint8List? _bannerBytes;
   bool _saving = false;
 
   static final _userRe = RegExp(r'^[a-z0-9_.]{3,20}$');
@@ -47,7 +45,6 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
   void initState() {
     super.initState();
     _avatarUrl = widget.profile['avatar_url']?.toString();
-    _bannerUrl = widget.profile['banner_url']?.toString();
   }
 
   @override
@@ -69,32 +66,26 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
       ));
   }
 
-  Future<void> _pick(bool avatar) async {
+  Future<void> _pickAvatar() async {
     final f = await _picker.pickImage(
       source: ImageSource.gallery,
-      maxWidth: avatar ? 512 : 1280,
-      imageQuality: 80,
+      maxWidth: 640,
+      imageQuality: 85,
     );
     if (f == null) return;
     final bytes = await f.readAsBytes();
-    setState(() {
-      if (avatar) {
-        _avatarBytes = bytes;
-      } else {
-        _bannerBytes = bytes;
-      }
-    });
+    setState(() => _avatarBytes = bytes);
   }
 
-  Future<String> _upload(String bucket, String name, Uint8List bytes) async {
-    final path = '${_sb.auth.currentUser!.id}/$name';
-    await _sb.storage.from(bucket).uploadBinary(
+  Future<String> _uploadAvatar(Uint8List bytes) async {
+    final path = '${_sb.auth.currentUser!.id}/avatar.jpg';
+    await _sb.storage.from('avatars').uploadBinary(
           path,
           bytes,
           fileOptions:
               const FileOptions(upsert: true, contentType: 'image/jpeg'),
         );
-    final url = _sb.storage.from(bucket).getPublicUrl(path);
+    final url = _sb.storage.from('avatars').getPublicUrl(path);
     return '$url?v=${DateTime.now().millisecondsSinceEpoch}';
   }
 
@@ -112,12 +103,8 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
     setState(() => _saving = true);
     try {
       var avatar = _avatarUrl;
-      var banner = _bannerUrl;
       if (_avatarBytes != null) {
-        avatar = await _upload('avatars', 'avatar.jpg', _avatarBytes!);
-      }
-      if (_bannerBytes != null) {
-        banner = await _upload('banners', 'banner.jpg', _bannerBytes!);
+        avatar = await _uploadAvatar(_avatarBytes!);
       }
 
       await _sb.from('profiles').update({
@@ -126,7 +113,6 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
         'bio': _bio.text.trim(),
         'website': _website.text.trim().isEmpty ? null : _website.text.trim(),
         'avatar_url': avatar,
-        'banner_url': banner,
       }).eq('id', _sb.auth.currentUser!.id);
 
       if (!mounted) return;
@@ -179,67 +165,56 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
     );
   }
 
-  Widget _banner() {
-    if (_bannerBytes != null) {
-      return Image.memory(_bannerBytes!, fit: BoxFit.cover);
-    }
-    if (_bannerUrl != null && _bannerUrl!.isNotEmpty) {
-      return Image.network(_bannerUrl!, fit: BoxFit.cover);
-    }
-    return Container(color: const Color(0xFF1C1C1C));
-  }
-
-  Widget _avatar() {
+  Widget _avatarPicker() {
     Widget img;
     if (_avatarBytes != null) {
       img = Image.memory(_avatarBytes!, fit: BoxFit.cover);
     } else if (_avatarUrl != null && _avatarUrl!.isNotEmpty) {
-      img = Image.network(_avatarUrl!, fit: BoxFit.cover);
+      img = Image.network(
+        _avatarUrl!,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => const Center(child: VLogo(width: 46)),
+      );
     } else {
-      img = const Center(child: VLogo(width: 40));
+      img = const Center(child: VLogo(width: 46));
     }
-    return GestureDetector(
-      onTap: () => _pick(true),
-      child: Stack(clipBehavior: Clip.none, children: [
-        Container(
-          width: 82,
-          height: 82,
-          padding: const EdgeInsets.all(1.5),
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            color: Color(0xFF8A8A8A),
-          ),
-          child: Container(
-            padding: const EdgeInsets.all(3),
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.black,
+
+    return Center(
+      child: GestureDetector(
+        onTap: _pickAvatar,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            ClipOval(
+              child: SizedBox(
+                width: 88,
+                height: 88,
+                child: img,
+              ),
             ),
-            child: ClipOval(child: SizedBox.expand(child: img)),
-          ),
-        ),
-        Positioned(
-          right: 0,
-          bottom: 2,
-          child: Container(
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: const Color(0xFF2A2A2A),
-              border: Border.all(color: Colors.black, width: 2),
+            Positioned(
+              right: -2,
+              bottom: -2,
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF1F1F22),
+                  border: Border.all(color: Colors.black, width: 2),
+                ),
+                child: const Icon(Icons.camera_alt,
+                    size: 14, color: Colors.white),
+              ),
             ),
-            child:
-                const Icon(Icons.camera_alt, size: 13, color: Colors.white),
-          ),
+          ],
         ),
-      ]),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final top = MediaQuery.of(context).padding.top;
-    const bannerH = 126.0;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -288,37 +263,14 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
               ),
             ]),
           ),
-          SizedBox(
-            height: bannerH + 42,
-            child: Stack(clipBehavior: Clip.none, children: [
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                height: bannerH,
-                child: GestureDetector(
-                  onTap: () => _pick(false),
-                  child: Stack(fit: StackFit.expand, children: [
-                    _banner(),
-                    Positioned(
-                      right: 12,
-                      bottom: 10,
-                      child: Container(
-                        padding: const EdgeInsets.all(7),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.black.withAlpha(150),
-                          border: Border.all(color: _line),
-                        ),
-                        child: const Icon(Icons.add_a_photo_outlined,
-                            size: 15, color: Colors.white),
-                      ),
-                    ),
-                  ]),
-                ),
-              ),
-              Positioned(left: 19, top: bannerH - 41, child: _avatar()),
-            ]),
+          const SizedBox(height: 18),
+          _avatarPicker(),
+          const SizedBox(height: 10),
+          const Center(
+            child: Text(
+              'Tap to change profile picture',
+              style: TextStyle(color: _grey, fontSize: 12),
+            ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 40),

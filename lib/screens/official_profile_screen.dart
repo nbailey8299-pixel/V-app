@@ -170,7 +170,6 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
                 MaterialPageRoute(builder: (_) => const SettingsScreen()),
               )
         ],
-        ['Verification', Icons.verified_outlined, () => soon('Verification')],
       ] else ...[
         [
           _blocked ? 'Unblock' : 'Block',
@@ -414,6 +413,7 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
             isMe: _isMe,
             onFollowers: _openFollowers,
             onCommunity: _openCommunity,
+            onEdit: _isMe ? _edit : null,
             onMessage: (!_isMe && !_blocked && p['allow_messages'] != false)
                 ? _message
                 : null,
