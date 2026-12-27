@@ -36,11 +36,97 @@ String chatAgo(DateTime t) {
   return '${(d.inDays / 7).floor()}w';
 }
 
+class _ThemePreset {
+  const _ThemePreset(
+    this.name,
+    this.bubble,
+    this.bg,
+    this.primary,
+    this.secondary,
+    this.stars,
+  );
+  final String name;
+  final Color bubble;
+  final Color bg;
+  final Color primary;
+  final Color secondary;
+  final bool stars;
+}
+
+const _presets = <_ThemePreset>[
+  _ThemePreset('Midnight', Color(0xFF1D3B66), Color(0xFF060B14),
+      Color(0xFF14284B), Color(0xFF0B3D66), true),
+  _ThemePreset('Aurora', Color(0xFF0E5A4A), Color(0xFF04120F),
+      Color(0xFF0B4F40), Color(0xFF145C6B), true),
+  _ThemePreset('Nebula', Color(0xFF4B2A7A), Color(0xFF0B0616),
+      Color(0xFF3B1A66), Color(0xFF6A1B9A), true),
+  _ThemePreset('Solar', Color(0xFF7A3B1A), Color(0xFF120904),
+      Color(0xFF6B2D0E), Color(0xFF4A1C05), false),
+  _ThemePreset('Earth', Color(0xFF1B4D8C), Color(0xFF020A14),
+      Color(0xFF0A2547), Color(0xFF14532D), true),
+];
+
+class _PresetBackground extends StatelessWidget {
+  const _PresetBackground({required this.preset, required this.opacity});
+  final _ThemePreset preset;
+  final double opacity;
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: opacity.clamp(0.0, 1.0),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(-0.4, -0.5),
+            radius: 1.4,
+            colors: [
+              preset.primary,
+              preset.bg,
+              Colors.black,
+            ],
+            stops: const [0.0, 0.55, 1.0],
+          ),
+        ),
+        child: preset.stars ? const CustomPaint(painter: _StarsPainter()) : null,
+      ),
+    );
+  }
+}
+
+class _StarsPainter extends CustomPainter {
+  const _StarsPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = Colors.white.withOpacity(0.55);
+    final rnd = [
+      const Offset(0.12, 0.15), const Offset(0.32, 0.08),
+      const Offset(0.55, 0.22), const Offset(0.78, 0.12),
+      const Offset(0.9, 0.35), const Offset(0.18, 0.42),
+      const Offset(0.48, 0.48), const Offset(0.72, 0.55),
+      const Offset(0.08, 0.68), const Offset(0.36, 0.74),
+      const Offset(0.62, 0.82), const Offset(0.86, 0.72),
+      const Offset(0.25, 0.92), const Offset(0.52, 0.95),
+    ];
+    for (var i = 0; i < rnd.length; i++) {
+      final o = rnd[i];
+      final radius = i % 3 == 0 ? 1.6 : 1.0;
+      canvas.drawCircle(Offset(o.dx * size.width, o.dy * size.height),
+          radius, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 class ChatAvatar extends StatelessWidget {
-  const ChatAvatar({super.key, this.url, this.size = 52});
+  const ChatAvatar({super.key, this.url, this.size = 52, this.opacity = 1});
 
   final String? url;
   final double size;
+  final double opacity;
 
   @override
   Widget build(BuildContext context) {
@@ -56,13 +142,16 @@ class ChatAvatar extends StatelessWidget {
       );
     }
     return ClipOval(
-      child: VMediaImage(
-        u,
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        backgroundColor: _bubble,
-        errorIcon: Icons.person,
+      child: Opacity(
+        opacity: opacity.clamp(0.0, 1.0),
+        child: VMediaImage(
+          u,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          backgroundColor: _bubble,
+          errorIcon: Icons.person,
+        ),
       ),
     );
   }
@@ -125,6 +214,11 @@ class _ChatScreenState extends State<ChatScreen> {
   Color? _bubbleColor;
   Color? _bgColor;
   String? _bgImageUrl;
+  double _bubbleOpacity = 1.0;
+  double _bgOpacity = 1.0;
+  double _avatarOpacity = 1.0;
+
+  int _presetIndex = -1;
 
   bool _searching = false;
   String _searchQuery = '';
@@ -204,7 +298,8 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final r = await _sb
           .from('chat_prefs')
-          .select('bubble_color, bg_color, bg_image_url')
+          .select(
+              'bubble_color, bg_color, bg_image_url, bubble_opacity, bg_opacity, avatar_opacity')
           .eq('user_id', _me)
           .eq('conversation_id', widget.conversationId)
           .maybeSingle();
@@ -213,6 +308,12 @@ class _ChatScreenState extends State<ChatScreen> {
           _bubbleColor = _parseColor(r['bubble_color']?.toString());
           _bgColor = _parseColor(r['bg_color']?.toString());
           _bgImageUrl = r['bg_image_url']?.toString();
+          _bubbleOpacity =
+              (r['bubble_opacity'] as num?)?.toDouble() ?? 1.0;
+          _bgOpacity = (r['bg_opacity'] as num?)?.toDouble() ?? 1.0;
+          _avatarOpacity =
+              (r['avatar_opacity'] as num?)?.toDouble() ?? 1.0;
+          _presetIndex = -1;
         });
       }
     } catch (_) {}
@@ -231,16 +332,29 @@ class _ChatScreenState extends State<ChatScreen> {
       '#${c.value.toRadixString(16).padLeft(8, '0').substring(2)}';
 
   Future<void> _saveChatPrefs() async {
+    final base = <String, dynamic>{
+      'user_id': _me,
+      'conversation_id': widget.conversationId,
+      'bubble_color': _bubbleColor != null ? _colorHex(_bubbleColor!) : null,
+      'bg_color': _bgColor != null ? _colorHex(_bgColor!) : null,
+      'bg_image_url': _bgImageUrl,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
     try {
       await _sb.from('chat_prefs').upsert({
-        'user_id': _me,
-        'conversation_id': widget.conversationId,
-        'bubble_color': _bubbleColor != null ? _colorHex(_bubbleColor!) : null,
-        'bg_color': _bgColor != null ? _colorHex(_bgColor!) : null,
-        'bg_image_url': _bgImageUrl,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        ...base,
+        'bubble_opacity': _bubbleOpacity,
+        'bg_opacity': _bgOpacity,
+        'avatar_opacity': _avatarOpacity,
       }, onConflict: 'user_id,conversation_id');
-    } catch (_) {}
+    } catch (_) {
+      try {
+        await _sb.from('chat_prefs').upsert(
+              base,
+              onConflict: 'user_id,conversation_id',
+            );
+      } catch (_) {}
+    }
   }
 
   void _initTypingChannel() {
@@ -1113,126 +1227,276 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _showChatMenu() async {
-    await showModalBottomSheet<void>(
+    final items = <List<dynamic>>[
+      [
+        'Chat theme & background',
+        Icons.palette_outlined,
+        Colors.white,
+        () => _showThemeSheet(),
+      ],
+      [
+        'Search in chat',
+        Icons.search_rounded,
+        Colors.white,
+        () => setState(() => _searching = true),
+      ],
+      [
+        'Mute notifications',
+        Icons.notifications_off_outlined,
+        Colors.white,
+        () async {
+          try {
+            await _sb.rpc('mute_chat', params: {
+              'p_cid': widget.conversationId,
+              'p_muted': true,
+            });
+            _toast('Chat muted');
+          } catch (_) {}
+        },
+      ],
+      [
+        _blocked ? 'Unblock user' : 'Block user',
+        _blocked ? Icons.lock_open_rounded : Icons.block_outlined,
+        Colors.white,
+        () async {
+          await vToggleBlock(context, widget.otherId, onChanged: () {
+            _loadBlock();
+          });
+        },
+      ],
+      [
+        'Clear chat',
+        Icons.delete_outline_rounded,
+        const Color(0xFFE5484D),
+        () async {
+          try {
+            await _sb.rpc('delete_chat_for_me',
+                params: {'p_cid': widget.conversationId});
+            if (mounted) Navigator.of(context).pop();
+          } catch (_) {}
+        },
+      ],
+    ];
+
+    final selected = await showGeneralDialog<int>(
       context: context,
-      backgroundColor: _dark,
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(
-            leading:
-                const Icon(Icons.palette_outlined, color: Colors.white, size: 21),
-            title: const Text('Chat theme & background',
-                style: TextStyle(color: Colors.white)),
-            onTap: () {
-              Navigator.pop(sheet);
-              _showThemeSheet();
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.search, color: Colors.white, size: 21),
-            title: const Text('Search in chat',
-                style: TextStyle(color: Colors.white)),
-            onTap: () {
-              Navigator.pop(sheet);
-              setState(() => _searching = true);
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.notifications_off_outlined,
-                color: Colors.white, size: 21),
-            title: const Text('Mute notifications',
-                style: TextStyle(color: Colors.white)),
-            onTap: () async {
-              Navigator.pop(sheet);
-              try {
-                await _sb.rpc('mute_chat', params: {
-                  'p_cid': widget.conversationId,
-                  'p_muted': true,
-                });
-                _toast('Chat muted');
-              } catch (_) {}
-            },
-          ),
-          ListTile(
-            leading: Icon(
-                _blocked ? Icons.lock_open_rounded : Icons.block_outlined,
-                color: Colors.white,
-                size: 21),
-            title: Text(_blocked ? 'Unblock user' : 'Block user',
-                style: const TextStyle(color: Colors.white)),
-            onTap: () async {
-              Navigator.pop(sheet);
-              await vToggleBlock(context, widget.otherId, onChanged: () {
-                _loadBlock();
-              });
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.delete_outline,
-                color: Colors.white70, size: 21),
-            title: const Text('Clear chat',
-                style: TextStyle(color: Colors.white70)),
-            onTap: () async {
-              Navigator.pop(sheet);
-              try {
-                await _sb.rpc('delete_chat_for_me',
-                    params: {'p_cid': widget.conversationId});
-                if (mounted) Navigator.of(context).pop();
-              } catch (_) {}
-            },
-          ),
-          const SizedBox(height: 8),
-        ]),
+      barrierDismissible: true,
+      barrierLabel: 'Close menu',
+      barrierColor: Colors.black26,
+      transitionDuration: const Duration(milliseconds: 140),
+      pageBuilder: (ctx, _, __) {
+        final top = MediaQuery.of(ctx).padding.top;
+        return Stack(
+          children: [
+            Positioned(
+              top: top + 46,
+              right: 14,
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  width: 232,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1B1B1E),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFF2E2E33)),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Colors.black87,
+                        blurRadius: 18,
+                        offset: Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < items.length; i++) ...[
+                        if (i > 0)
+                          const Divider(
+                            color: Color(0xFF2A2A2E),
+                            height: 1,
+                            indent: 12,
+                            endIndent: 12,
+                          ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => Navigator.of(ctx).pop(i),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 13),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  items[i][1] as IconData,
+                                  color: items[i][2] as Color,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    items[i][0] as String,
+                                    style: TextStyle(
+                                      color: items[i][2] as Color,
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+      transitionBuilder: (_, anim, __, child) => FadeTransition(
+        opacity: anim,
+        child: ScaleTransition(
+          scale: Tween(begin: 0.96, end: 1.0).animate(anim),
+          alignment: Alignment.topRight,
+          child: child,
+        ),
       ),
     );
+    if (selected != null) {
+      final fn = items[selected][3] as Future<void> Function();
+      await fn();
+    }
   }
 
   Future<void> _showThemeSheet() async {
-    const bubbleColors = [
-      Color(0xFF232748),
-      Color(0xFF2E7D32),
-      Color(0xFF6D5DF6),
-      Color(0xFFB71C1C),
-      Color(0xFF00695C),
-      Color(0xFF4A148C),
-    ];
-    const bgColors = [
-      Colors.black,
-      Color(0xFF0B0F14),
-      Color(0xFF111827),
-      Color(0xFF1A1A1A),
-      Color(0xFF0F172A),
+    const swatches = [
+      Color(0xFF1D3B66),
+      Color(0xFF0E5A4A),
+      Color(0xFF4B2A7A),
+      Color(0xFF7A3B1A),
+      Color(0xFF1B4D8C),
+      Color(0xFF37474F),
+      Color(0xFF5D2A42),
+      Color(0xFF2E4638),
     ];
 
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: _dark,
+      backgroundColor: const Color(0xFF101014),
       isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (sheet) => StatefulBuilder(
         builder: (ctx, set) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Chat theme',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600)),
-                const SizedBox(height: 12),
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF333333),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Chat theme',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text('Themes',
+                    style: TextStyle(color: _grey, fontSize: 12)),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 76,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _presets.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 10),
+                    itemBuilder: (_, i) {
+                      final p = _presets[i];
+                      final active = _presetIndex == i;
+                      return GestureDetector(
+                        onTap: () {
+                          setState(() {
+                            _presetIndex = i;
+                            _bubbleColor = p.bubble;
+                            _bgColor = p.bg;
+                            _bgImageUrl = null;
+                          });
+                          set(() {});
+                          _saveChatPrefs();
+                        },
+                        child: Container(
+                          width: 74,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: active
+                                  ? Colors.white
+                                  : const Color(0xFF2A2A30),
+                              width: active ? 1.6 : 1,
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(13)),
+                                  child: _PresetBackground(
+                                    preset: p,
+                                    opacity: 1,
+                                  ),
+                                ),
+                              ),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 4),
+                                child: Text(
+                                  p.name,
+                                  style: TextStyle(
+                                    color: active ? Colors.white : _grey,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 16),
                 const Text('Bubble color',
-                    style: TextStyle(color: _grey, fontSize: 12.5)),
+                    style: TextStyle(color: _grey, fontSize: 12)),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 10,
                   runSpacing: 10,
                   children: [
-                    for (final c in bubbleColors)
+                    for (final c in swatches)
                       GestureDetector(
                         onTap: () {
-                          setState(() => _bubbleColor = c);
+                          setState(() {
+                            _bubbleColor = c;
+                            _presetIndex = -1;
+                          });
                           set(() {});
                           _saveChatPrefs();
                         },
@@ -1240,7 +1504,14 @@ class _ChatScreenState extends State<ChatScreen> {
                           width: 34,
                           height: 34,
                           decoration: BoxDecoration(
-                            color: c,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                c.withOpacity(0.95),
+                                Color.lerp(c, Colors.black, 0.35)!,
+                              ],
+                            ),
                             shape: BoxShape.circle,
                             border: Border.all(
                               color: _bubbleColor == c
@@ -1270,42 +1541,74 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 18),
-                const Text('Background color',
-                    style: TextStyle(color: _grey, fontSize: 12.5)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
+                const SizedBox(height: 14),
+                Row(
                   children: [
-                    for (final c in bgColors)
-                      GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _bgColor = c;
-                            _bgImageUrl = null;
-                          });
-                          set(() {});
-                          _saveChatPrefs();
-                        },
-                        child: Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: c,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: _bgColor == c && _bgImageUrl == null
-                                  ? Colors.white
-                                  : Colors.transparent,
-                              width: 2,
-                            ),
-                          ),
-                        ),
-                      ),
+                    const Text('Bubble opacity',
+                        style: TextStyle(color: _grey, fontSize: 12)),
+                    const Spacer(),
+                    Text('${(_bubbleOpacity * 100).round()}%',
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 12)),
                   ],
                 ),
-                const SizedBox(height: 16),
+                Slider(
+                  value: _bubbleOpacity,
+                  min: 0.35,
+                  max: 1.0,
+                  activeColor: Colors.white,
+                  inactiveColor: const Color(0xFF2A2A30),
+                  onChanged: (v) {
+                    setState(() => _bubbleOpacity = v);
+                    set(() {});
+                  },
+                  onChangeEnd: (_) => _saveChatPrefs(),
+                ),
+                Row(
+                  children: [
+                    const Text('Background opacity',
+                        style: TextStyle(color: _grey, fontSize: 12)),
+                    const Spacer(),
+                    Text('${(_bgOpacity * 100).round()}%',
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 12)),
+                  ],
+                ),
+                Slider(
+                  value: _bgOpacity,
+                  min: 0.1,
+                  max: 1.0,
+                  activeColor: Colors.white,
+                  inactiveColor: const Color(0xFF2A2A30),
+                  onChanged: (v) {
+                    setState(() => _bgOpacity = v);
+                    set(() {});
+                  },
+                  onChangeEnd: (_) => _saveChatPrefs(),
+                ),
+                Row(
+                  children: [
+                    const Text('Profile picture opacity',
+                        style: TextStyle(color: _grey, fontSize: 12)),
+                    const Spacer(),
+                    Text('${(_avatarOpacity * 100).round()}%',
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 12)),
+                  ],
+                ),
+                Slider(
+                  value: _avatarOpacity,
+                  min: 0.2,
+                  max: 1.0,
+                  activeColor: Colors.white,
+                  inactiveColor: const Color(0xFF2A2A30),
+                  onChanged: (v) {
+                    setState(() => _avatarOpacity = v);
+                    set(() {});
+                  },
+                  onChangeEnd: (_) => _saveChatPrefs(),
+                ),
+                const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
@@ -1331,6 +1634,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         setState(() {
                           _bgImageUrl = url;
                           _bgColor = null;
+                          _presetIndex = -1;
                         });
                         set(() {});
                         _saveChatPrefs();
@@ -1344,6 +1648,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         style: TextStyle(color: Colors.white)),
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: Color(0xFF2A2F3D)),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
                     ),
                   ),
                 ),
@@ -1379,7 +1684,11 @@ class _ChatScreenState extends State<ChatScreen> {
                 Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    ChatAvatar(url: avatar, size: 40),
+                    ChatAvatar(
+                      url: avatar,
+                      size: 40,
+                      opacity: _avatarOpacity,
+                    ),
                     if (online)
                       Positioned(
                         right: -1,
@@ -1818,6 +2127,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 mine,
                 customMine: _bubbleColor,
                 customOther: _bubbleColor,
+                opacity: _bubbleOpacity,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1858,12 +2168,13 @@ class _ChatScreenState extends State<ChatScreen> {
                   padding: const EdgeInsets.fromLTRB(12, 8, 10, 7),
                   decoration: deleted
                       ? BoxDecoration(
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(18),
                           border: Border.all(color: const Color(0xFF2A2A2A)))
                       : vBubbleDecoration(
                           mine,
                           customMine: _bubbleColor,
                           customOther: _bubbleColor,
+                          opacity: _bubbleOpacity,
                         ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1969,6 +2280,7 @@ class _ChatScreenState extends State<ChatScreen> {
           true,
           customMine: _bubbleColor,
           customOther: _bubbleColor,
+          opacity: _bubbleOpacity,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -2149,6 +2461,51 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  Widget _backgroundLayer() {
+    if (_bgImageUrl != null && _bgImageUrl!.isNotEmpty) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(color: _bgColor ?? Colors.black),
+          Opacity(
+            opacity: _bgOpacity.clamp(0.0, 1.0),
+            child: Image.network(
+              _bgImageUrl!,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          ),
+          const ColoredBox(color: Color(0x55000000)),
+        ],
+      );
+    }
+    if (_presetIndex >= 0 && _presetIndex < _presets.length) {
+      return _PresetBackground(
+        preset: _presets[_presetIndex],
+        opacity: _bgOpacity,
+      );
+    }
+    final base = _bgColor ?? Colors.black;
+    if (base == Colors.black) return const ColoredBox(color: Colors.black);
+    return Opacity(
+      opacity: _bgOpacity.clamp(0.0, 1.0),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(-0.4, -0.6),
+            radius: 1.5,
+            colors: [
+              Color.lerp(base, Colors.white, 0.12)!,
+              base,
+              Colors.black,
+            ],
+            stops: const [0.0, 0.55, 1.0],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pendingAll = [..._pendingMedia, ..._pendingLocal];
@@ -2163,135 +2520,134 @@ class _ChatScreenState extends State<ChatScreen> {
         pendingAll.length + visibleMsgs.length + (_loadingOlder ? 1 : 0);
 
     return Scaffold(
-      backgroundColor: _bgColor ?? Colors.black,
-      body: Container(
-        decoration: BoxDecoration(
-          color: _bgColor ?? Colors.black,
-          image: (_bgImageUrl != null && _bgImageUrl!.isNotEmpty)
-              ? DecorationImage(
-                  image: NetworkImage(_bgImageUrl!),
-                  fit: BoxFit.cover,
-                  opacity: 0.35,
-                )
-              : null,
-        ),
-        child: Column(children: [
-          _header(),
-          if (_searching)
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              child: Row(children: [
-                Expanded(
-                  child: TextField(
-                    controller: _searchCtrl,
-                    onChanged: (v) => setState(() => _searchQuery = v),
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      hintText: 'Search messages',
-                      hintStyle: const TextStyle(color: _grey),
-                      filled: true,
-                      fillColor: const Color(0xFF121215),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide.none,
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(child: _backgroundLayer()),
+          Column(children: [
+            _header(),
+            if (_searching)
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Row(children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchCtrl,
+                      onChanged: (v) => setState(() => _searchQuery = v),
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        hintText: 'Search messages',
+                        hintStyle: const TextStyle(color: _grey),
+                        filled: true,
+                        fillColor: const Color(0xFF121215),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
                       ),
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 10),
                     ),
                   ),
-                ),
-                IconButton(
-                  onPressed: () {
-                    setState(() {
-                      _searching = false;
-                      _searchQuery = '';
-                      _searchCtrl.clear();
-                    });
-                  },
-                  icon: const Icon(Icons.close, color: Colors.white),
-                ),
-              ]),
-            ),
-          Container(height: 1, color: const Color(0xFF161923)),
-          if (_offline && (_msgs.isNotEmpty || pendingAll.isNotEmpty))
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-              color: const Color(0xFF101216),
-              child: const Row(children: [
-                Icon(Icons.cloud_off_rounded, size: 14, color: _grey),
-                SizedBox(width: 8),
-                Text("You're offline. Showing saved messages.",
-                    style: TextStyle(color: _grey, fontSize: 12)),
-              ]),
-            ),
-          Expanded(
-            child: _loading
-                ? const SingleChildScrollView(
-                    child: Column(
-                      children: [VSkeletonRow(), VSkeletonRow(), VSkeletonRow()],
-                    ),
-                  )
-                : (visibleMsgs.isEmpty && pendingAll.isEmpty)
-                    ? Center(
-                        child: Text(
-                          _offline
-                              ? "You're offline.\nNo saved messages yet."
-                              : 'Say hi',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                              color: _grey, fontSize: 16, height: 1.4),
-                        ),
-                      )
-                    : ListView.builder(
-                        controller: _scroll,
-                        reverse: true,
-                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
-                        itemCount: total,
-                        itemBuilder: (context, i) {
-                          if (i < pendingAll.length) {
-                            final p = pendingAll[i];
-                            final keyId = (p['id'] ?? p['_local_id'] ?? 'p_$i')
-                                .toString();
-                            if (p.containsKey('attachment_url') ||
-                                p.containsKey('audio_url')) {
+                  IconButton(
+                    onPressed: () {
+                      setState(() {
+                        _searching = false;
+                        _searchQuery = '';
+                        _searchCtrl.clear();
+                      });
+                    },
+                    icon: const Icon(Icons.close, color: Colors.white),
+                  ),
+                ]),
+              ),
+            Container(height: 1, color: const Color(0xFF161923)),
+            if (_offline && (_msgs.isNotEmpty || pendingAll.isNotEmpty))
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                color: const Color(0xFF101216),
+                child: const Row(children: [
+                  Icon(Icons.cloud_off_rounded, size: 14, color: _grey),
+                  SizedBox(width: 8),
+                  Text("You're offline. Showing saved messages.",
+                      style: TextStyle(color: _grey, fontSize: 12)),
+                ]),
+              ),
+            Expanded(
+              child: _loading
+                  ? const SingleChildScrollView(
+                      child: Column(
+                        children: [
+                          VSkeletonRow(),
+                          VSkeletonRow(),
+                          VSkeletonRow()
+                        ],
+                      ),
+                    )
+                  : (visibleMsgs.isEmpty && pendingAll.isEmpty)
+                      ? Center(
+                          child: Text(
+                            _offline
+                                ? "You're offline.\nNo saved messages yet."
+                                : 'Say hi',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                color: _grey, fontSize: 16, height: 1.4),
+                          ),
+                        )
+                      : ListView.builder(
+                          controller: _scroll,
+                          reverse: true,
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
+                          itemCount: total,
+                          itemBuilder: (context, i) {
+                            if (i < pendingAll.length) {
+                              final p = pendingAll[i];
+                              final keyId =
+                                  (p['id'] ?? p['_local_id'] ?? 'p_$i')
+                                      .toString();
+                              if (p.containsKey('attachment_url') ||
+                                  p.containsKey('audio_url')) {
+                                return KeyedSubtree(
+                                  key: ValueKey('p_$keyId'),
+                                  child: _bubbleFor(p),
+                                );
+                              }
                               return KeyedSubtree(
                                 key: ValueKey('p_$keyId'),
-                                child: _bubbleFor(p),
+                                child: _pendingBubble(p),
                               );
                             }
-                            return KeyedSubtree(
-                              key: ValueKey('p_$keyId'),
-                              child: _pendingBubble(p),
-                            );
-                          }
-                          final mi = i - pendingAll.length;
-                          if (mi < visibleMsgs.length) {
-                            final m = visibleMsgs[mi];
-                            if (_hidden.contains(m['id'].toString())) {
-                              return const SizedBox.shrink();
+                            final mi = i - pendingAll.length;
+                            if (mi < visibleMsgs.length) {
+                              final m = visibleMsgs[mi];
+                              if (_hidden.contains(m['id'].toString())) {
+                                return const SizedBox.shrink();
+                              }
+                              return KeyedSubtree(
+                                key: ValueKey('m_${m['id']}'),
+                                child: _bubbleFor(m),
+                              );
                             }
-                            return KeyedSubtree(
-                              key: ValueKey('m_${m['id']}'),
-                              child: _bubbleFor(m),
-                            );
-                          }
-                          return const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: Center(
-                              child: SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.white70),
+                            return const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: Center(
+                                child: SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Colors.white70),
+                                ),
                               ),
-                            ),
-                          );
-                        },
-                      ),
-          ),
-          _inputBar(),
-        ]),
+                            );
+                          },
+                        ),
+            ),
+            _inputBar(),
+          ]),
+        ],
       ),
     );
   }
