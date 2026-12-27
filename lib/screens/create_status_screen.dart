@@ -19,6 +19,18 @@ const _line = Color(0xFF262626);
 const _maxVideoSeconds = 30;
 const _maxBytes = 25 * 1024 * 1024;
 
+class _BlurSpot {
+  _BlurSpot({
+    required this.pos,
+    this.radius = 0.16,
+    this.strength = 45,
+  });
+
+  Offset pos; // normalized 0..1
+  double radius; // fraction of preview width
+  double strength; // 1..100
+}
+
 class CreateStatusScreen extends StatefulWidget {
   const CreateStatusScreen({super.key});
 
@@ -46,10 +58,13 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   double _trimEndMs = 1000;
 
   bool _editMode = false;
+  String _activeTool = 'none'; // none | text | sticker | blur
   bool _posting = false;
 
   double _zoom = 1.0;
-  double _blurSigma = 0;
+
+  final List<_BlurSpot> _blurSpots = [];
+  int? _selectedBlur;
 
   String _overlayText = '';
   Offset _textPos = const Offset(0.5, 0.72);
@@ -106,25 +121,18 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     return r;
   }
 
-  void _clearEdits({bool keepMedia = false}) {
+  void _clearEdits() {
     _editMode = false;
+    _activeTool = 'none';
     _zoom = 1.0;
-    _blurSigma = 0;
+    _blurSpots.clear();
+    _selectedBlur = null;
     _overlayText = '';
     _textPos = const Offset(0.5, 0.72);
     _stickerPath = null;
     _stickerIsVideo = false;
     _stickerPos = const Offset(0.5, 0.5);
     _stickerScale = 0.28;
-    if (!keepMedia) {
-      _file = null;
-      _origBytes = null;
-      _bytes = null;
-      _origRatio = null;
-      _ratio = null;
-      _isVideo = false;
-      _videoFile = null;
-    }
   }
 
   Future<void> _pickPhoto() async {
@@ -215,7 +223,8 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   void _resetEdits() {
     setState(() {
       _zoom = 1.0;
-      _blurSigma = 0;
+      _blurSpots.clear();
+      _selectedBlur = null;
       _overlayText = '';
       _textPos = const Offset(0.5, 0.72);
       _stickerPath = null;
@@ -236,6 +245,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   }
 
   Future<void> _editText() async {
+    setState(() => _activeTool = 'text');
     final ctrl = TextEditingController(text: _overlayText);
     final result = await showModalBottomSheet<String>(
       context: context,
@@ -313,6 +323,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   }
 
   Future<void> _pickSticker() async {
+    setState(() => _activeTool = 'sticker');
     final res = await showStickerPicker(context);
     if (res == null) return;
     setState(() {
@@ -323,85 +334,25 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     });
   }
 
-  Future<void> _openBlurSheet() async {
-    double temp = _blurSigma;
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: _panel,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF3A3A3A),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('Background blur',
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w600)),
-                    Text(
-                      temp <= 0 ? 'Off' : temp.round().toString(),
-                      style: const TextStyle(color: _grey, fontSize: 13),
-                    ),
-                  ],
-                ),
-                SliderTheme(
-                  data: SliderThemeData(
-                    trackHeight: 4,
-                    activeTrackColor: Colors.white,
-                    inactiveTrackColor: _line,
-                    thumbColor: Colors.white,
-                    overlayColor: const Color(0x22FFFFFF),
-                  ),
-                  child: Slider(
-                    value: temp.clamp(0, 25),
-                    min: 0,
-                    max: 25,
-                    divisions: 25,
-                    onChanged: (v) {
-                      setSheet(() => temp = v);
-                      setState(() => _blurSigma = v);
-                    },
-                  ),
-                ),
-                SizedBox(
-                  width: double.infinity,
-                  height: 44,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Colors.white,
-                      foregroundColor: Colors.black,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    child: const Text('Done',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+  void _toggleBlurTool() {
+    setState(() {
+      if (_activeTool == 'blur') {
+        _activeTool = 'none';
+      } else {
+        _activeTool = 'blur';
+        _selectedBlur = _blurSpots.isEmpty ? null : 0;
+      }
+    });
+  }
+
+  void _addBlurSpotAt(Offset local, double w, double h) {
+    if (_activeTool != 'blur' || w <= 0 || h <= 0) return;
+    final nx = (local.dx / w).clamp(0.05, 0.95);
+    final ny = (local.dy / h).clamp(0.05, 0.95);
+    setState(() {
+      _blurSpots.add(_BlurSpot(pos: Offset(nx, ny)));
+      _selectedBlur = _blurSpots.length - 1;
+    });
   }
 
   Future<void> _openCrop() async {
@@ -536,7 +487,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   Future<Uint8List?> _bakePhotoIfNeeded() async {
     final needsBake = _overlayText.trim().isNotEmpty ||
         _stickerPath != null ||
-        _blurSigma > 0 ||
+        _blurSpots.isNotEmpty ||
         (_zoom - 1.0).abs() > 0.01;
     if (!needsBake) return _bytes;
     try {
@@ -562,7 +513,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     if (_stickerPath == null) return null;
     final f = File(_stickerPath!);
     if (!f.existsSync()) return null;
-    var ext = _stickerIsVideo ? 'mp4' : 'png';
+    final ext = _stickerIsVideo ? 'mp4' : 'png';
     final mime = _stickerIsVideo ? 'video/mp4' : 'image/png';
     final path = '$me/sticker_${DateTime.now().millisecondsSinceEpoch}.$ext';
     await _sb.storage.from('status-media').upload(
@@ -604,7 +555,17 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
         }
 
         final overlay = <String, dynamic>{};
-        if (_blurSigma > 0) overlay['blur'] = _blurSigma;
+        if (_blurSpots.isNotEmpty) {
+          overlay['blur_spots'] = [
+            for (final s in _blurSpots)
+              {
+                'x': s.pos.dx,
+                'y': s.pos.dy,
+                'r': s.radius,
+                's': s.strength,
+              }
+          ];
+        }
         if (_overlayText.trim().isNotEmpty) {
           overlay['text'] = _overlayText.trim();
           overlay['text_pos'] = [_textPos.dx, _textPos.dy];
@@ -662,34 +623,6 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     }
   }
 
-  Widget _pickCard(IconData icon, String label, VoidCallback onTap) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          height: 132,
-          decoration: BoxDecoration(
-            color: _dark,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: _line),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: Colors.white, size: 34),
-              const SizedBox(height: 10),
-              Text(label,
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _textOverlay(double w, double h) {
     if (_overlayText.trim().isEmpty) return const SizedBox.shrink();
     return Align(
@@ -704,9 +637,8 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
             );
           });
         },
-        child: Container(
+        child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          color: Colors.transparent,
           child: Text(
             _overlayText.trim(),
             textAlign: TextAlign.center,
@@ -745,73 +677,203 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     );
   }
 
-  Widget _mediaPreview() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final w = constraints.maxWidth;
-        final h = constraints.maxHeight;
-        return RepaintBoundary(
-          key: _previewKey,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(24),
-            child: Container(
-              color: Colors.black,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (_blurSigma > 0)
-                    Positioned.fill(
-                      child: ImageFiltered(
-                        imageFilter: ui.ImageFilter.blur(
-                            sigmaX: _blurSigma, sigmaY: _blurSigma),
-                        child: _isVideo && _video != null
-                            ? FittedBox(
-                                fit: BoxFit.cover,
-                                clipBehavior: Clip.hardEdge,
-                                child: SizedBox(
-                                  width: _video!.value.size.width,
-                                  height: _video!.value.size.height,
-                                  child: VideoPlayer(_video!),
-                                ),
-                              )
-                            : Image.memory(_bytes!, fit: BoxFit.cover),
+  Widget _blurOverlays(double w, double h) {
+    if (_blurSpots.isEmpty) return const SizedBox.shrink();
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < _blurSpots.length; i++)
+          Builder(builder: (context) {
+            final spot = _blurSpots[i];
+            final r = spot.radius * w;
+            final cx = spot.pos.dx * w;
+            final cy = spot.pos.dy * h;
+            final sigma = math.max(0.5, spot.strength * 0.28);
+            final selected = _editMode &&
+                _activeTool == 'blur' &&
+                _selectedBlur == i;
+
+            return Positioned(
+              left: cx - r,
+              top: cy - r,
+              width: r * 2,
+              height: r * 2,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  if (_editMode && _activeTool == 'blur') {
+                    setState(() => _selectedBlur = i);
+                  }
+                },
+                onPanUpdate: (d) {
+                  if (!_editMode) return;
+                  setState(() {
+                    spot.pos = Offset(
+                      (spot.pos.dx + d.delta.dx / w).clamp(0.05, 0.95),
+                      (spot.pos.dy + d.delta.dy / h).clamp(0.05, 0.95),
+                    );
+                    _selectedBlur = i;
+                  });
+                },
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ClipOval(
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(
+                          sigmaX: sigma,
+                          sigmaY: sigma,
+                        ),
+                        child: const SizedBox.expand(),
                       ),
                     ),
-                  if (_isVideo && _video != null)
-                    Center(
-                      child: FittedBox(
-                        fit: BoxFit.contain,
-                        child: SizedBox(
-                          width: _video!.value.size.width,
-                          height: _video!.value.size.height,
-                          child: VideoPlayer(_video!),
+                    if (selected)
+                      IgnorePointer(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white.withOpacity(0.9),
+                              width: 1.6,
+                            ),
+                          ),
                         ),
                       ),
-                    )
-                  else if (_bytes != null)
-                    Center(
-                      child: Transform.scale(
-                        scale: _zoom,
-                        child: Image.memory(
-                          _bytes!,
-                          fit: BoxFit.contain,
-                          filterQuality: FilterQuality.high,
-                        ),
-                      ),
+                  ],
+                ),
+              ),
+            );
+          }),
+        if (_editMode && _activeTool == 'blur' && _selectedBlur != null)
+          Builder(builder: (context) {
+            final idx = _selectedBlur!;
+            if (idx < 0 || idx >= _blurSpots.length) {
+              return const SizedBox.shrink();
+            }
+            final spot = _blurSpots[idx];
+            final r = spot.radius * w;
+            final cx = spot.pos.dx * w;
+            final cy = spot.pos.dy * h;
+            return Positioned(
+              left: (cx + r * 0.72 - 14).clamp(0, w - 28),
+              top: (cy - r * 0.72 - 14).clamp(0, h - 28),
+              child: GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _blurSpots.removeAt(idx);
+                    _selectedBlur =
+                        _blurSpots.isEmpty ? null : _blurSpots.length - 1;
+                  });
+                },
+                child: Container(
+                  width: 28,
+                  height: 28,
+                  decoration: const BoxDecoration(
+                    color: Color(0xCC000000),
+                    shape: BoxShape.circle,
+                    border: Border.fromBorderSide(
+                      BorderSide(color: Colors.white54),
                     ),
-                  _textOverlay(w, h),
-                  _stickerOverlay(w, h),
-                ],
+                  ),
+                  child: const Icon(Icons.close,
+                      color: Colors.white, size: 16),
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Widget _blurIntensityRail() {
+    if (!(_editMode && _activeTool == 'blur')) {
+      return const SizedBox.shrink();
+    }
+    final hasSelection = _selectedBlur != null &&
+        _selectedBlur! >= 0 &&
+        _selectedBlur! < _blurSpots.length;
+    final value = hasSelection ? _blurSpots[_selectedBlur!].strength : 45.0;
+
+    return Positioned(
+      right: 10,
+      top: 60,
+      bottom: 70,
+      child: Container(
+        width: 42,
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.55),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: Column(
+          children: [
+            const Text(
+              '100',
+              style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            Expanded(
+              child: RotatedBox(
+                quarterTurns: 3,
+                child: SliderTheme(
+                  data: SliderThemeData(
+                    trackHeight: 3,
+                    activeTrackColor: Colors.white,
+                    inactiveTrackColor: Colors.white24,
+                    thumbColor: Colors.white,
+                    thumbShape:
+                        const RoundSliderThumbShape(enabledThumbRadius: 8),
+                    overlayColor: const Color(0x22FFFFFF),
+                  ),
+                  child: Slider(
+                    value: value.clamp(1, 100),
+                    min: 1,
+                    max: 100,
+                    divisions: 99,
+                    onChanged: hasSelection
+                        ? (v) {
+                            setState(() {
+                              _blurSpots[_selectedBlur!].strength = v;
+                            });
+                          }
+                        : null,
+                  ),
+                ),
               ),
             ),
-          ),
-        );
-      },
+            const SizedBox(height: 4),
+            const Text(
+              '1',
+              style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              '${value.round()}',
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   Widget _editToolbar() {
-    Widget item(IconData icon, String label, VoidCallback onTap) {
+    Widget item(
+      IconData icon,
+      String label,
+      VoidCallback onTap, {
+      bool active = false,
+    }) {
       return Expanded(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -819,13 +881,18 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, color: Colors.white, size: 21),
+              Icon(icon,
+                  color: active ? Colors.white : Colors.white70, size: 21),
               const SizedBox(height: 4),
-              Text(label,
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w500)),
+              Text(
+                label,
+                style: TextStyle(
+                  color: active ? Colors.white : Colors.white70,
+                  fontSize: 11.5,
+                  fontWeight:
+                      active ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
             ],
           ),
         ),
@@ -833,7 +900,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     }
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+      margin: const EdgeInsets.all(10),
       padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
       decoration: BoxDecoration(
         color: Colors.black.withOpacity(0.62),
@@ -842,15 +909,268 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
       ),
       child: Row(
         children: [
-          item(Icons.text_fields_rounded, 'Text', _editText),
-          item(Icons.emoji_emotions_outlined, 'Sticker', _pickSticker),
-          item(Icons.blur_on_rounded, 'Blur', _openBlurSheet),
+          item(Icons.text_fields_rounded, 'Text', _editText,
+              active: _activeTool == 'text'),
+          item(Icons.emoji_emotions_outlined, 'Sticker', _pickSticker,
+              active: _activeTool == 'sticker'),
+          item(Icons.blur_on_rounded, 'Blur', _toggleBlurTool,
+              active: _activeTool == 'blur'),
           if (_isVideo)
             item(Icons.content_cut_rounded, 'Trim', _openTrim)
           else
             item(Icons.crop_rounded, 'Crop', _openCrop),
           item(Icons.restart_alt_rounded, 'Reset', _resetEdits),
         ],
+      ),
+    );
+  }
+
+  Widget _previewFrame() {
+    final hasFile = _file != null;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF0D0D0D),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: Colors.white12),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: hasFile
+            ? LayoutBuilder(
+                builder: (context, constraints) {
+                  final w = constraints.maxWidth;
+                  final h = constraints.maxHeight;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTapDown: (d) {
+                          if (_editMode && _activeTool == 'blur') {
+                            _addBlurSpotAt(d.localPosition, w, h);
+                          }
+                        },
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(24),
+                          child: RepaintBoundary(
+                            key: _previewKey,
+                            child: ClipRect(
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  if (_isVideo && _video != null)
+                                    Center(
+                                      child: FittedBox(
+                                        fit: BoxFit.cover,
+                                        clipBehavior: Clip.hardEdge,
+                                        child: SizedBox(
+                                          width: _video!.value.size.width,
+                                          height: _video!.value.size.height,
+                                          child: VideoPlayer(_video!),
+                                        ),
+                                      ),
+                                    )
+                                  else if (_bytes != null)
+                                    Center(
+                                      child: Transform.scale(
+                                        scale: _zoom,
+                                        child: Image.memory(
+                                          _bytes!,
+                                          fit: BoxFit.cover,
+                                          width: w,
+                                          height: h,
+                                          filterQuality: FilterQuality.high,
+                                        ),
+                                      ),
+                                    ),
+                                  _blurOverlays(w, h),
+                                  _textOverlay(w, h),
+                                  _stickerOverlay(w, h),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (_isVideo)
+                        Center(
+                          child: GestureDetector(
+                            onTap: () {
+                              final v = _video;
+                              if (v == null) return;
+                              setState(() {
+                                if (v.value.isPlaying) {
+                                  v.pause();
+                                } else {
+                                  v.seekTo(Duration(
+                                      milliseconds: _trimStartMs.round()));
+                                  v.play();
+                                }
+                              });
+                            },
+                            child: Container(
+                              width: 58,
+                              height: 58,
+                              decoration: const BoxDecoration(
+                                color: Color(0x88000000),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                (_video?.value.isPlaying ?? false)
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                                color: Colors.white,
+                                size: 34,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (_isVideo)
+                        Positioned(
+                          right: 12,
+                          top: 12,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Text(
+                              _fmtMs(_trimEndMs - _trimStartMs),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (!_isVideo && _editMode)
+                        Positioned(
+                          right: 12,
+                          top: 12,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Text(
+                              '${_zoom.toStringAsFixed(1)}×',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (!_isVideo && !_editMode)
+                        Positioned(
+                          right: 12,
+                          top: 0,
+                          bottom: 0,
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 6, horizontal: 5),
+                              decoration: BoxDecoration(
+                                color: Colors.black54,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: Colors.white24),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  GestureDetector(
+                                    onTap: () => setState(() => _zoom =
+                                        (_zoom + 0.2).clamp(0.8, 2.5)),
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(4),
+                                      child: Icon(Icons.add,
+                                          color: Colors.white, size: 18),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${_zoom.toStringAsFixed(1)}×',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  GestureDetector(
+                                    onTap: () => setState(() => _zoom =
+                                        (_zoom - 0.2).clamp(0.8, 2.5)),
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(4),
+                                      child: Icon(Icons.remove,
+                                          color: Colors.white, size: 18),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (_editMode && _activeTool == 'blur')
+                        Positioned(
+                          left: 12,
+                          top: 12,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Text(
+                              'Tap to blur',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      _blurIntensityRail(),
+                      if (_editMode)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: _editToolbar(),
+                        ),
+                    ],
+                  );
+                },
+              )
+            : Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.image_outlined,
+                      color: Colors.white.withOpacity(0.35), size: 42),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Tap Photo or Video below',
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.45),
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Your status disappears after 24 hours.\nVideos can be up to 30 seconds.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: _grey, fontSize: 12, height: 1.4),
+                  ),
+                ],
+              ),
       ),
     );
   }
@@ -865,7 +1185,8 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
             color: active ? Colors.white : const Color(0xFF141414),
             borderRadius: BorderRadius.circular(21),
             border: Border.all(
-                color: active ? Colors.white : const Color(0xFF2C2C2C)),
+              color: active ? Colors.white : const Color(0xFF2C2C2C),
+            ),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -873,11 +1194,14 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
               Icon(icon,
                   size: 17, color: active ? Colors.black : Colors.white),
               const SizedBox(width: 6),
-              Text(label,
-                  style: TextStyle(
-                      color: active ? Colors.black : Colors.white,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600)),
+              Text(
+                label,
+                style: TextStyle(
+                  color: active ? Colors.black : Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ],
           ),
         ),
@@ -888,7 +1212,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   @override
   Widget build(BuildContext context) {
     final hasFile = _file != null;
-    final canPost = hasFile && !_posting && !_editMode;
+    final canPost = hasFile && !_posting;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -896,14 +1220,15 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(6, 6, 14, 8),
+              padding: const EdgeInsets.fromLTRB(6, 6, 14, 10),
               child: Row(
                 children: [
                   IconButton(
                     onPressed: _posting
                         ? null
                         : () => Navigator.of(context).pop(false),
-                    icon: const Icon(Icons.close, color: Colors.white, size: 26),
+                    icon: const Icon(Icons.close,
+                        color: Colors.white, size: 26),
                   ),
                   const Expanded(
                     child: Center(
@@ -951,163 +1276,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
                 ],
               ),
             ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: hasFile
-                    ? Stack(
-                        children: [
-                          Positioned.fill(child: _mediaPreview()),
-                          if (_isVideo)
-                            Positioned(
-                              right: 12,
-                              top: 12,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: Colors.black54,
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Text(
-                                  _fmtMs(_trimEndMs - _trimStartMs),
-                                  style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                            ),
-                          if (!_isVideo && !_editMode)
-                            Positioned(
-                              right: 12,
-                              top: 80,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    vertical: 6, horizontal: 5),
-                                decoration: BoxDecoration(
-                                  color: Colors.black54,
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(color: Colors.white24),
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    GestureDetector(
-                                      onTap: () => setState(() => _zoom =
-                                          (_zoom + 0.2).clamp(0.8, 2.5)),
-                                      child: const Padding(
-                                        padding: EdgeInsets.all(4),
-                                        child: Icon(Icons.add,
-                                            color: Colors.white, size: 18),
-                                      ),
-                                    ),
-                                    Text(
-                                      '${_zoom.toStringAsFixed(1)}x',
-                                      style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w600),
-                                    ),
-                                    GestureDetector(
-                                      onTap: () => setState(() => _zoom =
-                                          (_zoom - 0.2).clamp(0.8, 2.5)),
-                                      child: const Padding(
-                                        padding: EdgeInsets.all(4),
-                                        child: Icon(Icons.remove,
-                                            color: Colors.white, size: 18),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          if (!_isVideo && _editMode)
-                            Positioned(
-                              right: 12,
-                              top: 12,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: Colors.black54,
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Text(
-                                  '${_zoom.toStringAsFixed(1)}x',
-                                  style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                            ),
-                          if (_isVideo)
-                            Center(
-                              child: GestureDetector(
-                                onTap: () {
-                                  final v = _video;
-                                  if (v == null) return;
-                                  setState(() {
-                                    if (v.value.isPlaying) {
-                                      v.pause();
-                                    } else {
-                                      v.seekTo(Duration(
-                                          milliseconds:
-                                              _trimStartMs.round()));
-                                      v.play();
-                                    }
-                                  });
-                                },
-                                child: Container(
-                                  width: 58,
-                                  height: 58,
-                                  decoration: const BoxDecoration(
-                                    color: Color(0x88000000),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    (_video?.value.isPlaying ?? false)
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
-                                    color: Colors.white,
-                                    size: 34,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (_editMode)
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              bottom: 0,
-                              child: _editToolbar(),
-                            ),
-                        ],
-                      )
-                    : Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Row(
-                            children: [
-                              _pickCard(Icons.photo_outlined, 'Photo',
-                                  _pickPhoto),
-                              const SizedBox(width: 14),
-                              _pickCard(Icons.videocam_outlined, 'Video',
-                                  _pickVideo),
-                            ],
-                          ),
-                          const SizedBox(height: 18),
-                          const Text(
-                            'Your status disappears after 24 hours.\nVideos can be up to 30 seconds.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                                color: _grey, fontSize: 13, height: 1.45),
-                          ),
-                        ],
-                      ),
-              ),
-            ),
+            Expanded(child: _previewFrame()),
             const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -1133,13 +1302,18 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
                     _editMode,
                     () {
                       if (!hasFile) return;
-                      setState(() => _editMode = !_editMode);
+                      setState(() {
+                        _editMode = !_editMode;
+                        if (!_editMode) {
+                          _activeTool = 'none';
+                        }
+                      });
                     },
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Container(
@@ -1158,7 +1332,8 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
                       maxLines: 3,
                       minLines: 1,
                       cursorColor: Colors.white,
-                      style: const TextStyle(color: Colors.white, fontSize: 14.5),
+                      style: const TextStyle(
+                          color: Colors.white, fontSize: 14.5),
                       decoration: const InputDecoration(
                         hintText: 'Add a caption...',
                         hintStyle: TextStyle(color: _grey),
@@ -1198,7 +1373,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
 }
 
 // =========================================================================
-// ADJUSTABLE CROP SCREEN
+// ADJUSTABLE CROP SCREEN (safe margins from Android gesture edges)
 // =========================================================================
 
 class _CropResult {
@@ -1224,7 +1399,7 @@ class _StatusCropScreenState extends State<_StatusCropScreen> {
 
   Rect _dispRect = Rect.zero;
   Rect _crop = Rect.zero;
-  double? _lockedAspect; // null = free
+  double? _lockedAspect;
 
   @override
   void initState() {
@@ -1268,16 +1443,20 @@ class _StatusCropScreenState extends State<_StatusCropScreen> {
     if (_saving || _dispRect.isEmpty || _crop.isEmpty) return;
     setState(() => _saving = true);
     try {
-      final nx1 = ((_crop.left - _dispRect.left) / _dispRect.width).clamp(0.0, 1.0);
-      final ny1 = ((_crop.top - _dispRect.top) / _dispRect.height).clamp(0.0, 1.0);
-      final nx2 = ((_crop.right - _dispRect.left) / _dispRect.width).clamp(0.0, 1.0);
-      final ny2 = ((_crop.bottom - _dispRect.top) / _dispRect.height).clamp(0.0, 1.0);
+      final nx1 =
+          ((_crop.left - _dispRect.left) / _dispRect.width).clamp(0.0, 1.0);
+      final ny1 =
+          ((_crop.top - _dispRect.top) / _dispRect.height).clamp(0.0, 1.0);
+      final nx2 =
+          ((_crop.right - _dispRect.left) / _dispRect.width).clamp(0.0, 1.0);
+      final ny2 =
+          ((_crop.bottom - _dispRect.top) / _dispRect.height).clamp(0.0, 1.0);
 
       final src = Rect.fromLTWH(
         nx1 * _imgW,
         ny1 * _imgH,
-        (nx2 - nx1) * _imgW,
-        (ny2 - ny1) * _imgH,
+        math.max(1, (nx2 - nx1) * _imgW),
+        math.max(1, (ny2 - ny1) * _imgH),
       );
       final outW = math.max(1, src.width.round());
       final outH = math.max(1, src.height.round());
@@ -1314,49 +1493,104 @@ class _StatusCropScreenState extends State<_StatusCropScreen> {
     }
   }
 
-  void _dragCorner(int corner, DragUpdateDetails d, Rect bounds) {
-    const minSize = 64.0;
+  Rect _dragCorner(int corner, Offset delta, Rect bounds) {
+    const minSize = 72.0;
     var l = _crop.left;
     var t = _crop.top;
     var r = _crop.right;
     var b = _crop.bottom;
 
-    if (corner == 0) {
-      l = (l + d.delta.dx).clamp(bounds.left, r - minSize);
-      t = (t + d.delta.dy).clamp(bounds.top, b - minSize);
-    } else if (corner == 1) {
-      r = (r + d.delta.dx).clamp(l + minSize, bounds.right);
-      t = (t + d.delta.dy).clamp(bounds.top, b - minSize);
-    } else if (corner == 2) {
-      l = (l + d.delta.dx).clamp(bounds.left, r - minSize);
-      b = (b + d.delta.dy).clamp(t + minSize, bounds.bottom);
-    } else {
-      r = (r + d.delta.dx).clamp(l + minSize, bounds.right);
-      b = (b + d.delta.dy).clamp(t + minSize, bounds.bottom);
+    final aspect = _lockedAspect;
+
+    if (aspect == null) {
+      if (corner == 0) {
+        l = (l + delta.dx).clamp(bounds.left, r - minSize);
+        t = (t + delta.dy).clamp(bounds.top, b - minSize);
+      } else if (corner == 1) {
+        r = (r + delta.dx).clamp(l + minSize, bounds.right);
+        t = (t + delta.dy).clamp(bounds.top, b - minSize);
+      } else if (corner == 2) {
+        l = (l + delta.dx).clamp(bounds.left, r - minSize);
+        b = (b + delta.dy).clamp(t + minSize, bounds.bottom);
+      } else {
+        r = (r + delta.dx).clamp(l + minSize, bounds.right);
+        b = (b + delta.dy).clamp(t + minSize, bounds.bottom);
+      }
+      return Rect.fromLTRB(l, t, r, b);
     }
 
-    var next = Rect.fromLTRB(l, t, r, b);
-    if (_lockedAspect != null) {
-      final aspect = _lockedAspect!;
-      if (corner == 0) {
-        next = Rect.fromLTRB(next.right - next.height * aspect, next.bottom - next.height, next.right, next.bottom);
-      } else if (corner == 1) {
-        next = Rect.fromLTRB(next.left, next.bottom - next.width / aspect, next.left + next.width, next.bottom);
-      } else if (corner == 2) {
-        next = Rect.fromLTRB(next.right - next.height * aspect, next.top, next.right, next.top + next.height);
-      } else {
-        next = Rect.fromLTRB(next.left, next.top, next.left + next.height * aspect, next.top + next.height);
-      }
-      if (next.left < bounds.left ||
-          next.top < bounds.top ||
-          next.right > bounds.right ||
-          next.bottom > bounds.bottom ||
-          next.width < minSize ||
-          next.height < minSize) {
-        return;
-      }
+    Offset anchor;
+    if (corner == 0) {
+      anchor = Offset(r, b);
+    } else if (corner == 1) {
+      anchor = Offset(l, b);
+    } else if (corner == 2) {
+      anchor = Offset(r, t);
+    } else {
+      anchor = Offset(l, t);
     }
-    setState(() => _crop = next);
+
+    final pointer = [
+          _crop.topLeft,
+          _crop.topRight,
+          _crop.bottomLeft,
+          _crop.bottomRight,
+        ][corner] +
+        delta;
+
+    var w = math.max(minSize, (pointer.dx - anchor.dx).abs());
+    var h = w / aspect;
+    if (h < minSize) {
+      h = minSize;
+      w = h * aspect;
+    }
+
+    final maxW = math.min(
+      (anchor.dx - bounds.left).abs(),
+      (bounds.right - anchor.dx).abs(),
+    );
+    final maxH = math.min(
+      (anchor.dy - bounds.top).abs(),
+      (bounds.bottom - anchor.dy).abs(),
+    );
+
+    if (w > maxW) {
+      w = maxW;
+      h = w / aspect;
+    }
+    if (h > maxH) {
+      h = maxH;
+      w = h * aspect;
+    }
+
+    double left, top, right, bottom;
+    if (corner == 0) {
+      right = anchor.dx;
+      bottom = anchor.dy;
+      left = right - w;
+      top = bottom - h;
+    } else if (corner == 1) {
+      left = anchor.dx;
+      bottom = anchor.dy;
+      right = left + w;
+      top = bottom - h;
+    } else if (corner == 2) {
+      right = anchor.dx;
+      top = anchor.dy;
+      left = right - w;
+      bottom = top + h;
+    } else {
+      left = anchor.dx;
+      top = anchor.dy;
+      right = left + w;
+      bottom = top + h;
+    }
+
+    left = left.clamp(bounds.left, bounds.right - minSize);
+    top = top.clamp(bounds.top, bounds.bottom - minSize);
+    right = right.clamp(left + minSize, bounds.right);
+    bottom = bottom.clamp(top + minSize, bounds.bottom);
+    return Rect.fromLTRB(left, top, right, bottom);
   }
 
   @override
@@ -1396,13 +1630,12 @@ class _StatusCropScreenState extends State<_StatusCropScreen> {
               children: [
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.fromLTRB(26, 22, 26, 16),
                     child: LayoutBuilder(
                       builder: (context, constraints) {
                         final cw = constraints.maxWidth;
                         final ch = constraints.maxHeight;
-                        final scale =
-                            math.min(cw / _imgW, ch / _imgH);
+                        final scale = math.min(cw / _imgW, ch / _imgH);
                         final dw = _imgW * scale;
                         final dh = _imgH * scale;
                         final dx = (cw - dw) / 2;
@@ -1413,15 +1646,20 @@ class _StatusCropScreenState extends State<_StatusCropScreen> {
                           _crop = _dispRect;
                         } else {
                           _crop = Rect.fromLTRB(
-                            _crop.left.clamp(_dispRect.left, _dispRect.right - 64),
-                            _crop.top.clamp(_dispRect.top, _dispRect.bottom - 64),
-                            _crop.right.clamp(_dispRect.left + 64, _dispRect.right),
-                            _crop.bottom.clamp(_dispRect.top + 64, _dispRect.bottom),
+                            _crop.left
+                                .clamp(_dispRect.left, _dispRect.right - 72),
+                            _crop.top
+                                .clamp(_dispRect.top, _dispRect.bottom - 72),
+                            _crop.right
+                                .clamp(_dispRect.left + 72, _dispRect.right),
+                            _crop.bottom
+                                .clamp(_dispRect.top + 72, _dispRect.bottom),
                           );
                         }
 
                         Widget handle(int corner) {
-                          const s = 34.0;
+                          const hit = 46.0;
+                          const knob = 18.0;
                           final pos = [
                             _crop.topLeft,
                             _crop.topRight,
@@ -1429,24 +1667,30 @@ class _StatusCropScreenState extends State<_StatusCropScreen> {
                             _crop.bottomRight,
                           ][corner];
                           return Positioned(
-                            left: pos.dx - s / 2,
-                            top: pos.dy - s / 2,
-                            width: s,
-                            height: s,
+                            left: pos.dx - hit / 2,
+                            top: pos.dy - hit / 2,
+                            width: hit,
+                            height: hit,
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onPanUpdate: (d) =>
-                                  _dragCorner(corner, d, _dispRect),
+                              onPanUpdate: (d) {
+                                setState(() {
+                                  _crop = _dragCorner(
+                                      corner, d.delta, _dispRect);
+                                });
+                              },
                               child: Center(
                                 child: Container(
-                                  width: 16,
-                                  height: 16,
+                                  width: knob,
+                                  height: knob,
                                   decoration: BoxDecoration(
                                     color: Colors.white,
-                                    borderRadius: BorderRadius.circular(4),
+                                    borderRadius: BorderRadius.circular(5),
                                     boxShadow: const [
                                       BoxShadow(
-                                          color: Colors.black54, blurRadius: 4)
+                                        color: Colors.black54,
+                                        blurRadius: 6,
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -1456,6 +1700,7 @@ class _StatusCropScreenState extends State<_StatusCropScreen> {
                         }
 
                         return Stack(
+                          clipBehavior: Clip.none,
                           children: [
                             Positioned(
                               left: dx,
@@ -1482,15 +1727,13 @@ class _StatusCropScreenState extends State<_StatusCropScreen> {
                                 onPanUpdate: (d) {
                                   var nx = _crop.left + d.delta.dx;
                                   var ny = _crop.top + d.delta.dy;
-                                  nx = nx.clamp(
-                                      _dispRect.left,
+                                  nx = nx.clamp(_dispRect.left,
                                       _dispRect.right - _crop.width);
-                                  ny = ny.clamp(
-                                      _dispRect.top,
+                                  ny = ny.clamp(_dispRect.top,
                                       _dispRect.bottom - _crop.height);
                                   setState(() {
-                                    _crop = Rect.fromLTWH(
-                                        nx, ny, _crop.width, _crop.height);
+                                    _crop = Rect.fromLTWH(nx, ny,
+                                        _crop.width, _crop.height);
                                   });
                                 },
                               ),

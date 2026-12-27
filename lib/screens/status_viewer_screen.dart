@@ -839,6 +839,98 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     return (p?['display_name'] ?? p?['username'] ?? widget.name).toString();
   }
 
+  Widget _overlaysFor(
+    Map<String, dynamic> overlay,
+    double w,
+    double h,
+  ) {
+    final children = <Widget>[];
+
+    final spots = overlay['blur_spots'];
+    if (spots is List && spots.isNotEmpty) {
+      for (final raw in spots) {
+        if (raw is! Map) continue;
+        final x = (raw['x'] as num?)?.toDouble() ?? 0.5;
+        final y = (raw['y'] as num?)?.toDouble() ?? 0.5;
+        final rFrac = (raw['r'] as num?)?.toDouble() ?? 0.16;
+        final strength = (raw['s'] as num?)?.toDouble() ?? 45;
+        final rPx = rFrac * w;
+        final sigma = math.max(0.5, strength * 0.28);
+        children.add(
+          Positioned(
+            left: x * w - rPx,
+            top: y * h - rPx,
+            width: rPx * 2,
+            height: rPx * 2,
+            child: ClipOval(
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+
+    final text = (overlay['text'] ?? '').toString().trim();
+    if (text.isNotEmpty) {
+      final tp = overlay['text_pos'];
+      double dx = 0.5;
+      double dy = 0.72;
+      if (tp is List && tp.length >= 2) {
+        dx = (tp[0] as num).toDouble().clamp(0.05, 0.95);
+        dy = (tp[1] as num).toDouble().clamp(0.05, 0.95);
+      }
+      children.add(
+        Align(
+          alignment: Alignment(dx * 2 - 1, dy * 2 - 1),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              text,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                shadows: [Shadow(blurRadius: 8, color: Colors.black)],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final stickerUrl = overlay['sticker_url']?.toString();
+    if (stickerUrl != null && stickerUrl.isNotEmpty) {
+      final sp = overlay['sticker_pos'];
+      double dx = 0.5;
+      double dy = 0.5;
+      if (sp is List && sp.length >= 2) {
+        dx = (sp[0] as num).toDouble().clamp(0.05, 0.95);
+        dy = (sp[1] as num).toDouble().clamp(0.05, 0.95);
+      }
+      final scale =
+          (overlay['sticker_scale'] as num?)?.toDouble().clamp(0.08, 0.7) ??
+              0.28;
+      final stickerVideo = overlay['sticker_video'] == true;
+      children.add(
+        Align(
+          alignment: Alignment(dx * 2 - 1, dy * 2 - 1),
+          child: VStickerView(
+            url: stickerUrl,
+            video: stickerVideo,
+            size: w * scale,
+          ),
+        ),
+      );
+    }
+
+    if (children.isEmpty) return const SizedBox.shrink();
+    return IgnorePointer(child: Stack(children: children));
+  }
+
   Widget _media() {
     if (!_ready) {
       return const Center(
@@ -848,6 +940,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     final item = _items[_index];
     final screenSize = MediaQuery.of(context).size;
     final w = screenSize.width;
+    final h = screenSize.height;
     final dpr = MediaQuery.of(context).devicePixelRatio;
     final cacheW = (w * dpr).clamp(360, 1440).round();
 
@@ -855,64 +948,6 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     final overlay = rawOverlay is Map
         ? Map<String, dynamic>.from(rawOverlay)
         : const <String, dynamic>{};
-
-    Widget buildOverlays() {
-      final children = <Widget>[];
-      final text = (overlay['text'] ?? '').toString().trim();
-      if (text.isNotEmpty) {
-        final tp = overlay['text_pos'];
-        double dx = 0.5;
-        double dy = 0.72;
-        if (tp is List && tp.length >= 2) {
-          dx = (tp[0] as num).toDouble().clamp(0.05, 0.95);
-          dy = (tp[1] as num).toDouble().clamp(0.05, 0.95);
-        }
-        children.add(
-          Align(
-            alignment: Alignment(dx * 2 - 1, dy * 2 - 1),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                text,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  shadows: [Shadow(blurRadius: 8, color: Colors.black)],
-                ),
-              ),
-            ),
-          ),
-        );
-      }
-      final stickerUrl = overlay['sticker_url']?.toString();
-      if (stickerUrl != null && stickerUrl.isNotEmpty) {
-        final sp = overlay['sticker_pos'];
-        double dx = 0.5;
-        double dy = 0.5;
-        if (sp is List && sp.length >= 2) {
-          dx = (sp[0] as num).toDouble().clamp(0.05, 0.95);
-          dy = (sp[1] as num).toDouble().clamp(0.05, 0.95);
-        }
-        final scale =
-            (overlay['sticker_scale'] as num?)?.toDouble().clamp(0.08, 0.7) ??
-                0.28;
-        final stickerVideo = overlay['sticker_video'] == true;
-        children.add(
-          Align(
-            alignment: Alignment(dx * 2 - 1, dy * 2 - 1),
-            child: VStickerView(
-              url: stickerUrl,
-              video: stickerVideo,
-              size: w * scale,
-            ),
-          ),
-        );
-      }
-      if (children.isEmpty) return const SizedBox.shrink();
-      return IgnorePointer(child: Stack(children: children));
-    }
 
     if (item['media_type'] == 'video') {
       final v = _video;
@@ -922,9 +957,6 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
         );
       }
       final ar = v.value.aspectRatio;
-      final blurSigma =
-          (overlay['blur'] as num?)?.toDouble().clamp(0.0, 25.0) ?? 0.0;
-
       Widget sharp;
       if (ar <= 0.85) {
         sharp = SizedBox.expand(
@@ -938,11 +970,10 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
           ),
         );
       } else {
-        final mw = MediaQuery.of(context).size.width;
-        final mh = mw / ar;
+        final mh = w / ar;
         sharp = Center(
           child: SizedBox(
-            width: mw,
+            width: w,
             height: mh,
             child: VideoPlayer(v),
           ),
@@ -952,34 +983,36 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       return Stack(
         fit: StackFit.expand,
         children: [
-          if (blurSigma > 0)
-            Positioned.fill(
-              child: ImageFiltered(
-                imageFilter:
-                    ui.ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-                child: FittedBox(
-                  fit: BoxFit.cover,
-                  clipBehavior: Clip.hardEdge,
-                  child: SizedBox(
-                    width: v.value.size.width,
-                    height: v.value.size.height,
-                    child: VideoPlayer(v),
-                  ),
-                ),
-              ),
-            ),
           sharp,
-          buildOverlays(),
+          _overlaysFor(overlay, w, h),
         ],
       );
     }
 
     final url = item['media_url'].toString();
     final ratio = double.tryParse(item['media_ratio']?.toString() ?? '');
-    if (ratio != null && ratio > 0.85) {
-      return Center(
+    Widget img;
+    if (ratio != null && ratio <= 0.85) {
+      img = SizedBox.expand(
+        child: Image.network(
+          url,
+          fit: BoxFit.cover,
+          cacheWidth: cacheW,
+          loadingBuilder: (c, child, p) => p == null
+              ? child
+              : const Center(
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white54),
+                ),
+          errorBuilder: (c, e, s) => const Center(
+            child: Icon(Icons.broken_image_outlined, color: _grey, size: 40),
+          ),
+        ),
+      );
+    } else {
+      img = Center(
         child: AspectRatio(
-          aspectRatio: ratio,
+          aspectRatio: ratio ?? 1,
           child: Image.network(
             url,
             fit: BoxFit.contain,
@@ -998,15 +1031,13 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
         ),
       );
     }
-    return SizedBox.expand(
-      child: Image.network(
-        url,
-        fit: BoxFit.cover,
-        cacheWidth: cacheW,
-        errorBuilder: (c, e, s) => const Center(
-          child: Icon(Icons.broken_image_outlined, color: _grey, size: 40),
-        ),
-      ),
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        img,
+        _overlaysFor(overlay, w, h),
+      ],
     );
   }
 
@@ -1047,21 +1078,21 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       );
 
   Widget _circleBtn({
-    required IconData icon,
+    required Widget iconChild,
     required VoidCallback onTap,
-    Color color = Colors.white,
   }) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
         width: 44,
         height: 44,
+        alignment: Alignment.center,
         decoration: BoxDecoration(
           color: Colors.black45,
           shape: BoxShape.circle,
           border: Border.all(color: Colors.white24),
         ),
-        child: Icon(icon, color: color, size: 23),
+        child: iconChild,
       ),
     );
   }
@@ -1343,16 +1374,26 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
                               children: [
                                 if (!widget.mine) ...[
                                   _circleBtn(
-                                    icon: liked
-                                        ? Icons.favorite_rounded
-                                        : Icons.favorite_border_rounded,
-                                    color: liked ? _blue : Colors.white,
+                                    iconChild: Icon(
+                                      liked
+                                          ? Icons.favorite_rounded
+                                          : Icons.favorite_border_rounded,
+                                      color: liked ? _blue : Colors.white,
+                                      size: 23,
+                                    ),
                                     onTap: () => _toggleLike(),
                                   ),
                                   const SizedBox(width: 10),
                                 ],
                                 _circleBtn(
-                                  icon: Icons.north_east_rounded,
+                                  iconChild: Transform.flip(
+                                    flipX: true,
+                                    child: const Icon(
+                                      Icons.reply_rounded,
+                                      color: Colors.white,
+                                      size: 23,
+                                    ),
+                                  ),
                                   onTap: _showFriendsSheet,
                                 ),
                               ],
