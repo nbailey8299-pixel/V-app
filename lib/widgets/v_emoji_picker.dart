@@ -1,6 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+Future<List<String>> vPrefList(String key) async {
+  final prefs = await SharedPreferences.getInstance();
+  return prefs.getStringList(key) ?? const [];
+}
+
+Future<void> vSaveList(String key, Iterable<String> values) async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setStringList(key, values.toList());
+}
+
 class _Emoji {
   const _Emoji(this.char, this.keywords);
   final String char;
@@ -230,6 +240,51 @@ final List<_EmojiCat> _emojiCats = [
   ]),
 ];
 
+Widget vEmojiRow(
+  List<String> favs,
+  void Function(String emoji) onPick,
+  VoidCallback onMore,
+) {
+  final shown = favs.isEmpty ? const ['❤️', '😂', '👍', '🔥', '😮'] : favs;
+  return Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        for (final e in shown.take(5))
+          GestureDetector(
+            onTap: () => onPick(e),
+            child: Container(
+              width: 38,
+              height: 38,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFF1C202B),
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFF2C3344)),
+              ),
+              child: Text(e, style: const TextStyle(fontSize: 19)),
+            ),
+          ),
+        GestureDetector(
+          onTap: onMore,
+          child: Container(
+            width: 38,
+            height: 38,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: const Color(0xFF1C202B),
+              shape: BoxShape.circle,
+              border: Border.all(color: const Color(0xFF2C3344)),
+            ),
+            child: const Icon(Icons.add_rounded, color: Colors.white70, size: 20),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 Future<String?> vAskEmoji(BuildContext context) async {
   return showModalBottomSheet<String>(
     context: context,
@@ -281,16 +336,6 @@ class _EmojiPickerSheetState extends State<_EmojiPickerSheet> {
     list.insert(0, emoji);
     await prefs.setStringList('v_recent_emojis', list.take(24).toList());
     if (mounted) Navigator.of(context).pop(emoji);
-  }
-
-  List<String> _allEmojis() {
-    final out = <String>[];
-    for (final c in _emojiCats) {
-      for (final e in c.items) {
-        out.add(e.char);
-      }
-    }
-    return out;
   }
 
   List<String> _searchResults() {
