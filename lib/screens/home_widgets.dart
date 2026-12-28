@@ -530,7 +530,6 @@ class _PostAudioPlayerState extends State<PostAudioPlayer>
         j++;
       });
       if (slot < 0) {
-        // fallback: check if slotChild is ancestor of target inside raw
         raw.visitChildren((c) {
           if (slot < 0 && _isDescendant(c, target)) slot = j;
           j++;
@@ -1844,21 +1843,25 @@ class PostCard extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: () => _launchExternalLink(context, link),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7),
         decoration: BoxDecoration(
-          color: _vBlue,
+          color: _vBlue.withOpacity(0.92),
           borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.white.withOpacity(0.18), width: 1),
           boxShadow: const [
             BoxShadow(
-                color: Colors.black54, blurRadius: 8, offset: Offset(0, 3)),
+              color: Color(0x33000000),
+              blurRadius: 6,
+              offset: Offset(0, 2),
+            ),
           ],
         ),
         child: const Text(
           'Visit',
           style: TextStyle(
             color: Colors.white,
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),
@@ -1867,23 +1870,24 @@ class PostCard extends StatelessWidget {
 
   Widget _sponsoredTag() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: const Color(0xCC171717),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF2A2A2A)),
+        color: Colors.black.withOpacity(0.55),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withOpacity(0.14), width: 0.8),
       ),
       child: const Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.campaign_rounded, color: _grey, size: 13),
+          Icon(Icons.campaign_rounded, color: Colors.white70, size: 13),
           SizedBox(width: 5),
           Text(
             'Sponsored',
             style: TextStyle(
-              color: _grey,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
+              color: Colors.white70,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w500,
+              letterSpacing: 0.2,
             ),
           ),
         ],
