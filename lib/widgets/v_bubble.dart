@@ -56,30 +56,83 @@ Widget vQuoteBox({required String name, required String text}) {
   );
 }
 
-class VHold extends StatelessWidget {
+class VHold extends StatefulWidget {
   const VHold({
     super.key,
     required this.child,
     this.onHold,
     this.onSwipe,
+    this.fullWidth = false,
   });
 
   final Widget child;
   final VoidCallback? onHold;
   final VoidCallback? onSwipe;
+  final bool fullWidth;
+
+  @override
+  State<VHold> createState() => _VHoldState();
+}
+
+class _VHoldState extends State<VHold> with SingleTickerProviderStateMixin {
+  double _dx = 0;
+  bool _dragging = false;
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 160),
+  );
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _onDragStart(DragStartDetails d) {
+    if (widget.onSwipe == null) return;
+    _dragging = true;
+    _ctrl.stop();
+  }
+
+  void _onDragUpdate(DragUpdateDetails d) {
+    if (!_dragging || widget.onSwipe == null) return;
+    final next = (_dx + d.delta.dx).clamp(-90.0, 90.0);
+    setState(() => _dx = next);
+  }
+
+  void _onDragEnd(DragEndDetails d) {
+    if (!_dragging) return;
+    _dragging = false;
+    final v = d.primaryVelocity ?? 0;
+    final triggered = _dx.abs() > 48 || v.abs() > 420;
+    if (triggered && widget.onSwipe != null) {
+      widget.onSwipe!();
+    }
+    _ctrl.forward(from: 0).then((_) {
+      if (mounted) setState(() => _dx = 0);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final content = Transform.translate(
+      offset: Offset(_dx, 0),
+      child: widget.child,
+    );
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onLongPress: onHold,
-      onHorizontalDragEnd: onSwipe == null
-          ? null
-          : (d) {
-              final v = d.primaryVelocity ?? 0;
-              if (v.abs() > 250) onSwipe!();
-            },
-      child: child,
+      onLongPress: widget.onHold,
+      onHorizontalDragStart: _onDragStart,
+      onHorizontalDragUpdate: _onDragUpdate,
+      onHorizontalDragEnd: _onDragEnd,
+      onHorizontalDragCancel: () {
+        _dragging = false;
+        setState(() => _dx = 0);
+      },
+      child: widget.fullWidth
+          ? SizedBox(width: double.infinity, child: content)
+          : content,
     );
   }
 }

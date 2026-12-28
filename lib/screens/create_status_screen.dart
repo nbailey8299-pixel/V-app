@@ -5,8 +5,10 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:video_compress/video_compress.dart';
 import 'package:video_player/video_player.dart';
 
 import '../v_media_fast.dart';
@@ -67,6 +69,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   int? _selectedBlur;
 
   String _overlayText = '';
+  double _textScale = 1.0;
   Offset _textPos = const Offset(0.5, 0.72);
 
   String? _stickerPath;
@@ -128,11 +131,46 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     _blurSpots.clear();
     _selectedBlur = null;
     _overlayText = '';
+    _textScale = 1.0;
     _textPos = const Offset(0.5, 0.72);
     _stickerPath = null;
     _stickerIsVideo = false;
     _stickerPos = const Offset(0.5, 0.5);
     _stickerScale = 0.28;
+  }
+
+  /// Fast WhatsApp-style image compression -> JPEG
+  Future<Uint8List> _compressImageBytes(Uint8List bytes) async {
+    try {
+      final tempDir = VMediaCache.userMediaDir();
+      final inFile = File(
+          '${tempDir.path}/in_${DateTime.now().microsecondsSinceEpoch}.jpg');
+      await inFile.writeAsBytes(bytes, flush: false);
+      final outPath =
+          '${tempDir.path}/st_${DateTime.now().microsecondsSinceEpoch}.jpg';
+      final res = await FlutterImageCompress.compressAndGetFile(
+        inFile.path,
+        outPath,
+        quality: 72,
+        minWidth: 1080,
+        minHeight: 1080,
+      );
+      try {
+        await inFile.delete();
+      } catch (_) {}
+      if (res != null && File(res.path).existsSync()) {
+        final out = await File(res.path).readAsBytes();
+        try {
+          await File(res.path).delete();
+        } catch (_) {}
+        if (out.isNotEmpty) return out;
+      }
+    } catch (_) {}
+    try {
+      return await VMediaCache.resizeImageBytes(bytes, maxDim: 1080);
+    } catch (_) {
+      return bytes;
+    }
   }
 
   Future<void> _pickPhoto() async {
@@ -226,6 +264,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
       _blurSpots.clear();
       _selectedBlur = null;
       _overlayText = '';
+      _textScale = 1.0;
       _textPos = const Offset(0.5, 0.72);
       _stickerPath = null;
       _stickerIsVideo = false;
@@ -318,6 +357,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
       _overlayText = result;
       if (result.isNotEmpty) {
         _textPos = const Offset(0.5, 0.72);
+        _textScale = 1.0;
       }
     });
   }
@@ -351,6 +391,16 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     final ny = (local.dy / h).clamp(0.05, 0.95);
     setState(() {
       _blurSpots.add(_BlurSpot(pos: Offset(nx, ny)));
+      _selectedBlur = _blurSpots.length - 1;
+    });
+  }
+
+  void _paintBlurAt(Offset local, double w, double h) {
+    if (_activeTool != 'blur' || w <= 0 || h <= 0) return;
+    final nx = (local.dx / w).clamp(0.05, 0.95);
+    final ny = (local.dy / h).clamp(0.05, 0.95);
+    setState(() {
+      _blurSpots.add(_BlurSpot(pos: Offset(nx, ny), radius: 0.12));
       _selectedBlur = _blurSpots.length - 1;
     });
   }
@@ -501,7 +551,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
       var out = data?.buffer.asUint8List();
       if (out == null || out.isEmpty) return _bytes;
       if (out.length > 1200 * 1024) {
-        out = await VMediaCache.resizeImageBytes(out, maxDim: 1440);
+        out = await _compressImageBytes(out);
       }
       return out;
     } catch (_) {
@@ -539,12 +589,30 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
           _snack('Video file missing.');
           return;
         }
-        final ext = VMediaCache.extFromName(vf.path);
-        final mime = VMediaCache.mimeFromName(vf.path);
+
+        // Fast native compression before upload
+        File uploadFile = vf;
+        try {
+          final info = await VideoCompress.compressVideo(
+            vf.path,
+            quality: VideoQuality.MediumQuality,
+            deleteOrigin: false,
+            includeAudio: true,
+          );
+          if (info != null &&
+              info.file != null &&
+              info.file!.existsSync() &&
+              info.file!.lengthSync() < vf.lengthSync()) {
+            uploadFile = info.file!;
+          }
+        } catch (_) {}
+
+        final ext = VMediaCache.extFromName(uploadFile.path);
+        final mime = VMediaCache.mimeFromName(uploadFile.path);
         final path = '$me/status_$stamp.${ext == 'bin' ? 'mp4' : ext}';
         await _sb.storage.from('status-media').upload(
               path,
-              vf,
+              uploadFile,
               fileOptions: FileOptions(contentType: mime),
             );
         final url = _sb.storage.from('status-media').getPublicUrl(path);
@@ -569,6 +637,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
         if (_overlayText.trim().isNotEmpty) {
           overlay['text'] = _overlayText.trim();
           overlay['text_pos'] = [_textPos.dx, _textPos.dy];
+          overlay['text_scale'] = _textScale;
         }
         if (stickerUrl != null) {
           overlay['sticker_url'] = stickerUrl;
@@ -588,17 +657,19 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
           'overlay_json': overlay.isEmpty ? null : overlay,
         });
       } else {
-        final baked = await _bakePhotoIfNeeded();
-        final bytes = baked ?? _bytes!;
+        var bytes = await _bakePhotoIfNeeded() ?? _bytes!;
+        if (bytes.length > 700 * 1024) {
+          bytes = await _compressImageBytes(bytes);
+        }
         if (bytes.length > _maxBytes) {
           _snack('That file is too big.');
           return;
         }
-        final path = '$me/status_$stamp.png';
+        final path = '$me/status_$stamp.jpg';
         await _sb.storage.from('status-media').uploadBinary(
               path,
               bytes,
-              fileOptions: FileOptions(contentType: 'image/png'),
+              fileOptions: FileOptions(contentType: 'image/jpeg'),
             );
         final url = _sb.storage.from('status-media').getPublicUrl(path);
         final ratio = await _ratioOf(bytes);
@@ -628,25 +699,30 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     return Align(
       alignment: Alignment(_textPos.dx * 2 - 1, _textPos.dy * 2 - 1),
       child: GestureDetector(
-        onPanUpdate: (d) {
+        onScaleStart: (_) {},
+        onScaleUpdate: (d) {
           if (!_editMode) return;
           setState(() {
             _textPos = Offset(
-              (_textPos.dx + d.delta.dx / w).clamp(0.08, 0.92),
-              (_textPos.dy + d.delta.dy / h).clamp(0.08, 0.92),
+              (_textPos.dx + d.focalPointDelta.dx / w).clamp(0.08, 0.92),
+              (_textPos.dy + d.focalPointDelta.dy / h).clamp(0.08, 0.92),
             );
+            _textScale = (_textScale * d.scale).clamp(0.5, 3.0);
           });
         },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          child: Text(
-            _overlayText.trim(),
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
-              shadows: [Shadow(blurRadius: 8, color: Colors.black)],
+        child: Transform.scale(
+          scale: _textScale,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Text(
+              _overlayText.trim(),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                shadows: [Shadow(blurRadius: 8, color: Colors.black)],
+              ),
             ),
           ),
         ),
@@ -659,13 +735,15 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     return Align(
       alignment: Alignment(_stickerPos.dx * 2 - 1, _stickerPos.dy * 2 - 1),
       child: GestureDetector(
-        onPanUpdate: (d) {
+        onScaleStart: (_) {},
+        onScaleUpdate: (d) {
           if (!_editMode) return;
           setState(() {
             _stickerPos = Offset(
-              (_stickerPos.dx + d.delta.dx / w).clamp(0.08, 0.92),
-              (_stickerPos.dy + d.delta.dy / h).clamp(0.08, 0.92),
+              (_stickerPos.dx + d.focalPointDelta.dx / w).clamp(0.08, 0.92),
+              (_stickerPos.dy + d.focalPointDelta.dy / h).clamp(0.08, 0.92),
             );
+            _stickerScale = (_stickerScale * d.scale).clamp(0.1, 1.5);
           });
         },
         child: VStickerView(
@@ -713,6 +791,13 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
                       (spot.pos.dy + d.delta.dy / h).clamp(0.05, 0.95),
                     );
                     _selectedBlur = i;
+                  });
+                },
+                onScaleUpdate: (d) {
+                  if (!_editMode) return;
+                  setState(() {
+                    spot.radius =
+                        (spot.radius * d.scale).clamp(0.05, 0.45);
                   });
                 },
                 child: Stack(
@@ -952,6 +1037,11 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
                             _addBlurSpotAt(d.localPosition, w, h);
                           }
                         },
+                        onPanUpdate: (d) {
+                          if (_editMode && _activeTool == 'blur') {
+                            _paintBlurAt(d.localPosition, w, h);
+                          }
+                        },
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(24),
                           child: RepaintBoundary(
@@ -1129,7 +1219,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
                               borderRadius: BorderRadius.circular(14),
                             ),
                             child: const Text(
-                              'Tap to blur',
+                              'Drag to blur',
                               style: TextStyle(
                                 color: Colors.white,
                                 fontSize: 11.5,
@@ -1373,7 +1463,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
 }
 
 // =========================================================================
-// ADJUSTABLE CROP SCREEN (safe margins from Android gesture edges)
+// ADJUSTABLE CROP SCREEN (looser drag, big handles)
 // =========================================================================
 
 class _CropResult {
@@ -1494,7 +1584,7 @@ class _StatusCropScreenState extends State<_StatusCropScreen> {
   }
 
   Rect _dragCorner(int corner, Offset delta, Rect bounds) {
-    const minSize = 72.0;
+    const minSize = 64.0;
     var l = _crop.left;
     var t = _crop.top;
     var r = _crop.right;
@@ -1647,19 +1737,19 @@ class _StatusCropScreenState extends State<_StatusCropScreen> {
                         } else {
                           _crop = Rect.fromLTRB(
                             _crop.left
-                                .clamp(_dispRect.left, _dispRect.right - 72),
+                                .clamp(_dispRect.left, _dispRect.right - 64),
                             _crop.top
-                                .clamp(_dispRect.top, _dispRect.bottom - 72),
+                                .clamp(_dispRect.top, _dispRect.bottom - 64),
                             _crop.right
-                                .clamp(_dispRect.left + 72, _dispRect.right),
+                                .clamp(_dispRect.left + 64, _dispRect.right),
                             _crop.bottom
-                                .clamp(_dispRect.top + 72, _dispRect.bottom),
+                                .clamp(_dispRect.top + 64, _dispRect.bottom),
                           );
                         }
 
                         Widget handle(int corner) {
-                          const hit = 46.0;
-                          const knob = 18.0;
+                          const hit = 52.0;
+                          const knob = 20.0;
                           final pos = [
                             _crop.topLeft,
                             _crop.topRight,
@@ -1676,7 +1766,7 @@ class _StatusCropScreenState extends State<_StatusCropScreen> {
                               onPanUpdate: (d) {
                                 setState(() {
                                   _crop = _dragCorner(
-                                      corner, d.delta, _dispRect);
+                                      corner, d.delta * 1.15, _dispRect);
                                 });
                               },
                               child: Center(
@@ -1685,7 +1775,7 @@ class _StatusCropScreenState extends State<_StatusCropScreen> {
                                   height: knob,
                                   decoration: BoxDecoration(
                                     color: Colors.white,
-                                    borderRadius: BorderRadius.circular(5),
+                                    borderRadius: BorderRadius.circular(6),
                                     boxShadow: const [
                                       BoxShadow(
                                         color: Colors.black54,

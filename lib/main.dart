@@ -50,10 +50,26 @@ class VApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final base = buildVTheme();
     return MaterialApp(
       title: 'V',
       debugShowCheckedModeBanner: false,
-      theme: buildVTheme(),
+      theme: base.copyWith(
+        snackBarTheme: SnackBarThemeData(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF1A1A1A),
+          contentTextStyle: const TextStyle(
+            color: Colors.white,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w500,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Color(0xFF2A2A2A)),
+          ),
+          insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        ),
+      ),
       home: SplashScreen(signedIn: signedIn),
     );
   }

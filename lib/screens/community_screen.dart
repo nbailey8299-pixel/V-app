@@ -86,6 +86,20 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   String _k(String prefix) => 'comm_${prefix}_$_cid';
 
+  List<Map<String, dynamic>> _dedupe(List<Map<String, dynamic>> raw) {
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+    for (final m in raw) {
+      final id = (m['id'] ?? '').toString();
+      if (id.isEmpty) {
+        out.add(m);
+        continue;
+      }
+      if (seen.add(id)) out.add(m);
+    }
+    return out;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -170,7 +184,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           ..clear()
           ..addAll(cachedAdmins.map((e) => e.toString()));
       }
-      if (cachedMsgs.isNotEmpty) _messages = cachedMsgs;
+      if (cachedMsgs.isNotEmpty) _messages = _dedupe(cachedMsgs);
       if (cachedReacts.isNotEmpty) _reactions = cachedReacts;
       if (cachedProfs is Map) {
         for (final e in cachedProfs.entries) {
@@ -224,7 +238,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           .eq('community_id', _cid)
           .order('created_at', ascending: false)
           .listen((rows) {
-        final list = List<Map<String, dynamic>>.from(rows);
+        final list = _dedupe(List<Map<String, dynamic>>.from(rows));
         list.sort((a, b) =>
             b['created_at'].toString().compareTo(a['created_at'].toString()));
         if (!mounted) return;
@@ -539,7 +553,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final res = await showStickerPicker(context);
     if (res == null) return;
     try {
-      final ext = res.name.split('.').last;
       final path =
           'community/$_cid/${DateTime.now().millisecondsSinceEpoch}_${res.name}';
       await _sb.storage.from('chat-media').upload(
@@ -633,6 +646,19 @@ class _CommunityScreenState extends State<CommunityScreen> {
     }
   }
 
+  Future<void> _deleteMessage(String id) async {
+    final backup = List<Map<String, dynamic>>.from(_messages);
+    setState(() {
+      _messages = _messages.where((m) => m['id'].toString() != id).toList();
+    });
+    try {
+      await _sb.from('community_messages').delete().eq('id', id);
+    } catch (_) {
+      if (mounted) setState(() => _messages = backup);
+      _toast('Could not delete.');
+    }
+  }
+
   Future<void> _toggleMute() async {
     final next = !_muted;
     try {
@@ -666,8 +692,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.of(d).pop(true),
-            child: const Text('Delete',
-                style: TextStyle(color: _soft)),
+            child: const Text('Delete', style: TextStyle(color: _soft)),
           ),
         ],
       ),
@@ -803,7 +828,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                     style: TextStyle(color: _soft)),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _sb.from('community_messages').delete().eq('id', id);
+                  _deleteMessage(id);
                 },
               ),
             if (!mine)
@@ -859,8 +884,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
   }
 
   Widget _pinnedBar() {
-    final p = _messages.firstWhere(
-      (x) => x['is_pinned'] == true,
+    final all = [..._optimistic, ..._messages];
+    final p = all.firstWhere(
+      (x) => x['is_pinned'] == true && x['deleted_at'] == null,
       orElse: () => <String, dynamic>{},
     );
     if (p.isEmpty) return const SizedBox.shrink();
@@ -1075,231 +1101,195 @@ class _CommunityScreenState extends State<CommunityScreen> {
           ],
         );
 
+    Widget rowWrap(Widget inner) {
+      return VHold(
+        fullWidth: true,
+        onHold: () => _actions(m),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
+          child: Row(
+            mainAxisAlignment:
+                mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (!mine) ...[avatarWidget!, const SizedBox(width: 7)],
+              inner,
+            ],
+          ),
+        ),
+      );
+    }
+
     if (isSticker) {
       final url = (m['attachment_url'] ?? '').toString();
       final video = url.contains('.mp4');
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
-        child: Row(
-          mainAxisAlignment:
-              mine ? MainAxisAlignment.end : MainAxisAlignment.start,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            if (!mine) ...[avatarWidget!, const SizedBox(width: 7)],
-            VHold(
-              onHold: () => _actions(m),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!mine)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 4, left: 2),
-                          child: senderLine(),
-                        ),
-                      VStickerView(url: url, video: video, size: 132),
-                    ],
-                  ),
-                  if (hasBadge)
-                    Positioned(
-                      right: 6,
-                      bottom: -9,
-                      child: VWhatsAppReactionBadge(
-                        counts: counts,
-                        mine: myR,
-                        onTap: (e) => _toggleReact(mid, e),
-                      ),
-                    ),
-                ],
+      return rowWrap(Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!mine)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4, left: 2),
+                  child: senderLine(),
+                ),
+              VStickerView(url: url, video: video, size: 132),
+            ],
+          ),
+          if (hasBadge)
+            Positioned(
+              right: 6,
+              bottom: -9,
+              child: VWhatsAppReactionBadge(
+                counts: counts,
+                mine: myR,
+                onTap: (e) => _toggleReact(mid, e),
               ),
             ),
-          ],
-        ),
-      );
+        ],
+      ));
     }
 
     if (mediaOnly) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
-        child: Row(
-          mainAxisAlignment:
-              mine ? MainAxisAlignment.end : MainAxisAlignment.start,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            if (!mine) ...[avatarWidget!, const SizedBox(width: 7)],
-            VHold(
-              onHold: () => _actions(m),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!mine)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 4, left: 2),
-                          child: senderLine(),
-                        ),
-                      _mediaWidget(m, overlayTime: true),
-                    ],
-                  ),
-                  if (hasBadge)
-                    Positioned(
-                      right: 6,
-                      bottom: -9,
-                      child: VWhatsAppReactionBadge(
-                        counts: counts,
-                        mine: myR,
-                        onTap: (e) => _toggleReact(mid, e),
-                      ),
-                    ),
-                ],
+      return rowWrap(Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!mine)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4, left: 2),
+                  child: senderLine(),
+                ),
+              _mediaWidget(m, overlayTime: true),
+            ],
+          ),
+          if (hasBadge)
+            Positioned(
+              right: 6,
+              bottom: -9,
+              child: VWhatsAppReactionBadge(
+                counts: counts,
+                mine: myR,
+                onTap: (e) => _toggleReact(mid, e),
               ),
             ),
-          ],
-        ),
-      );
+        ],
+      ));
     }
 
     if (hasVoice && !showCaption) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 5, 12, 5),
-        child: Row(
-          mainAxisAlignment:
-              mine ? MainAxisAlignment.end : MainAxisAlignment.start,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            if (!mine) ...[avatarWidget!, const SizedBox(width: 7)],
-            VHold(
-              onHold: () => _actions(m),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!mine)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 4, left: 2),
-                          child: senderLine(),
-                        ),
-                      VVoicePlayer(
-                        key: ValueKey('voice_$mid'),
-                        url: m['audio_url'].toString(),
-                        ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
-                        trailing: timestampRow(),
-                      ),
-                    ],
-                  ),
-                  if (hasBadge)
-                    Positioned(
-                      right: 6,
-                      bottom: -9,
-                      child: VWhatsAppReactionBadge(
-                        counts: counts,
-                        mine: myR,
-                        onTap: (e) => _toggleReact(mid, e),
-                      ),
-                    ),
-                ],
+      return rowWrap(Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!mine)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4, left: 2),
+                  child: senderLine(),
+                ),
+              VVoicePlayer(
+                key: ValueKey('voice_$mid'),
+                url: m['audio_url'].toString(),
+                ms: (m['audio_ms'] as num?)?.toInt() ?? 0,
+                trailing: timestampRow(),
+              ),
+            ],
+          ),
+          if (hasBadge)
+            Positioned(
+              right: 6,
+              bottom: -9,
+              child: VWhatsAppReactionBadge(
+                counts: counts,
+                mine: myR,
+                onTap: (e) => _toggleReact(mid, e),
               ),
             ),
-          ],
-        ),
-      );
+        ],
+      ));
     }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-      child: Row(
-        mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.end,
+    return rowWrap(Container(
+      margin: EdgeInsets.only(bottom: hasBadge ? 10 : 0),
+      constraints: BoxConstraints(maxWidth: maxW),
+      child: Stack(
+        clipBehavior: Clip.none,
         children: [
-          if (!mine) ...[avatarWidget!, const SizedBox(width: 7)],
-          VHold(
-            onHold: () => _actions(m),
-            child: Container(
-              margin: EdgeInsets.only(bottom: hasBadge ? 10 : 0),
-              constraints: BoxConstraints(maxWidth: maxW),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 10, 7),
-                    decoration: vBubbleDecoration(mine).copyWith(
-                      border: Border.all(
-                        color: highlight
-                            ? Colors.white
-                            : (mine
-                                ? const Color(0xFF323642)
-                                : const Color(0xFF23262E)),
-                        width: highlight ? 2 : 0.9,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!mine)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 3),
-                            child: senderLine(),
-                          ),
-                        if (hasMedia)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 6),
-                            child: _mediaWidget(m),
-                          ),
-                        if (showCaption || !hasMedia)
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  rawBody,
-                                  style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14.5,
-                                      height: 1.3),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              timestampRow(),
-                            ],
-                          )
-                        else ...[
-                          const SizedBox(height: 3),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [timestampRow()],
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (hasBadge)
-                    Positioned(
-                      right: 5,
-                      bottom: -9,
-                      child: VWhatsAppReactionBadge(
-                        counts: counts,
-                        mine: myR,
-                        onTap: (e) => _toggleReact(mid, e),
-                      ),
-                    ),
-                ],
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 8, 10, 7),
+            decoration: vBubbleDecoration(mine).copyWith(
+              border: Border.all(
+                color: highlight
+                    ? Colors.white
+                    : (mine
+                        ? const Color(0xFF323642)
+                        : const Color(0xFF23262E)),
+                width: highlight ? 2 : 0.9,
               ),
             ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!mine)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: senderLine(),
+                  ),
+                if (hasMedia)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: _mediaWidget(m),
+                  ),
+                if (showCaption || !hasMedia)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          rawBody,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14.5,
+                              height: 1.3),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      timestampRow(),
+                    ],
+                  )
+                else ...[
+                  const SizedBox(height: 3),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [timestampRow()],
+                  ),
+                ],
+              ],
+            ),
           ),
+          if (hasBadge)
+            Positioned(
+              right: 5,
+              bottom: -9,
+              child: VWhatsAppReactionBadge(
+                counts: counts,
+                mine: myR,
+                onTap: (e) => _toggleReact(mid, e),
+              ),
+            ),
         ],
       ),
-    );
+    ));
   }
 
   Future<void> _showAttachMenu() async {
@@ -1425,6 +1415,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   Widget _composer() {
     if (!_isAdmin) return const SizedBox.shrink();
+    final has = _ctrl.text.trim().isNotEmpty;
     return SafeArea(
       top: false,
       child: Container(
@@ -1495,14 +1486,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
                             ),
                           ),
                           IconButton(
-                            onPressed: () {
-                              FocusScope.of(context).unfocus();
-                              setState(() => _recording = true);
-                            },
-                            icon: const Icon(Icons.mic_none_rounded,
-                                color: Colors.white70, size: 22),
-                          ),
-                          IconButton(
                             onPressed: _sendSticker,
                             icon: const Icon(Icons.emoji_emotions_outlined,
                                 color: Colors.white70, size: 21),
@@ -1522,16 +1505,24 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   ),
                   const SizedBox(width: 8),
                   GestureDetector(
-                    onTap: _send,
+                    onTap: has
+                        ? _send
+                        : () {
+                            FocusScope.of(context).unfocus();
+                            setState(() => _recording = true);
+                          },
                     child: Container(
                       width: 44,
                       height: 44,
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
+                      decoration: BoxDecoration(
+                        color: has ? Colors.white : const Color(0xFF1A1D28),
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(Icons.arrow_upward_rounded,
-                          color: Colors.black, size: 21),
+                      child: Icon(
+                        has ? Icons.arrow_upward_rounded : Icons.mic_none_rounded,
+                        color: has ? Colors.black : Colors.white70,
+                        size: 21,
+                      ),
                     ),
                   ),
                 ],
@@ -1558,8 +1549,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       child: Stack(
         children: [
           const Center(
-            child: Icon(Icons.emoji_events_rounded,
-                color: _soft, size: 22),
+            child: Icon(Icons.emoji_events_rounded, color: _soft, size: 22),
           ),
           Positioned(
             top: 8,
@@ -1600,9 +1590,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
   @override
   Widget build(BuildContext context) {
     final combined = [..._optimistic, ..._messages];
-    final roots = combined
+    final roots = _dedupe(combined
         .where((m) => !_hidden.contains(m['id'].toString()))
-        .toList()
+        .toList())
       ..sort((a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'));
     final c = _community;
 
@@ -1650,6 +1640,12 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ]),
               ),
         actions: [
+          if (_isAdmin)
+            IconButton(
+              tooltip: 'New post',
+              onPressed: _openCreatePost,
+              icon: const Icon(Icons.add_circle_outline, color: Colors.white),
+            ),
           PopupMenuButton<String>(
             color: const Color(0xFF14171B),
             icon: const Icon(Icons.more_vert, color: Colors.white),
@@ -1657,7 +1653,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
               if (v == 'info') _openInfo();
               if (v == 'mute') _toggleMute();
               if (v == 'clear') _clearChat();
-              if (v == 'post') _openCreatePost();
               if (v == 'tournament') _openTournament(tab: 0);
               if (v == 'spin_board') _openSpinBoard();
               if (v == 'leave') {
@@ -1684,12 +1679,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 child: Text('Clear chat',
                     style: TextStyle(color: Colors.white)),
               ),
-              if (_isAdmin)
-                const PopupMenuItem(
-                  value: 'post',
-                  child: Text('New post',
-                      style: TextStyle(color: Colors.white)),
-                ),
               const PopupMenuItem(
                 value: 'tournament',
                 child:

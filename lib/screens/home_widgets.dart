@@ -35,8 +35,33 @@ void vToast(BuildContext context, String msg) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(
-      content: Text(msg),
+      content: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.info_outline_rounded,
+              color: Colors.white70, size: 16),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              msg,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+      behavior: SnackBarBehavior.floating,
       backgroundColor: const Color(0xFF1A1A1A),
+      elevation: 8,
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: Color(0xFF2A2A2A)),
+      ),
       duration: const Duration(seconds: 2),
     ));
 }
@@ -1839,7 +1864,7 @@ class PostCard extends StatelessWidget {
     );
   }
 
-  Widget _visitButton(BuildContext context, String link) {
+  Widget _visitButton(BuildContext context, String link, String cta) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => _launchExternalLink(context, link),
@@ -1857,9 +1882,9 @@ class PostCard extends StatelessWidget {
             ),
           ],
         ),
-        child: const Text(
-          'Visit',
-          style: TextStyle(
+        child: Text(
+          cta.isEmpty ? 'Visit' : cta,
+          style: const TextStyle(
             color: Colors.white,
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
@@ -1934,6 +1959,7 @@ class PostCard extends StatelessWidget {
     final videoUrl = (post['video_url'] ?? '').toString();
     final audioUrl = (post['audio_url'] ?? '').toString().trim();
     final link = (post['link'] ?? '').toString().trim();
+    final sponsorCta = (post['sponsor_cta'] ?? 'Visit').toString();
     final gameTags = [
       for (final t in (post['game_tags'] as List? ?? const [])) t.toString()
     ];
@@ -2250,8 +2276,9 @@ class PostCard extends StatelessWidget {
     }
 
     final Widget? sponsoredBadge = sponsored ? _sponsoredTag() : null;
-    final Widget? visitBtn =
-        (sponsored && link.isNotEmpty) ? _visitButton(context, link) : null;
+    final Widget? visitBtn = (sponsored && link.isNotEmpty)
+        ? _visitButton(context, link, sponsorCta)
+        : null;
 
     Widget content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,

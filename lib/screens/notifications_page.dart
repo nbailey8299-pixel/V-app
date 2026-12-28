@@ -16,7 +16,6 @@ const _dot = Color(0xFF4DA3FF);
 String _ago(String iso) {
   final t = DateTime.tryParse(iso)?.toLocal();
   if (t == null) return '';
-
   final d = DateTime.now().difference(t);
   if (d.inMinutes < 1) return 'now';
   if (d.inMinutes < 60) return '${d.inMinutes}m';
@@ -77,7 +76,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
   List<Map<String, dynamic>> _list = [];
   Map<String, Map<String, dynamic>> _posts = {};
   Map<String, String> _comments = {};
-  int _tab = 0; // 0 = All, 1 = Mentions
+  int _tab = 0;
   final Set<String> _expanded = {};
 
   @override
@@ -114,7 +113,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
           )
           .eq('user_id', uid)
           .order('created_at', ascending: false)
-          .limit(80);
+          .limit(100);
       return [for (final r in rows) Map<String, dynamic>.from(r as Map)];
     } catch (_) {
       final rows = await _sb
@@ -122,7 +121,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
           .select('id, actor_id, type, post_id, read, created_at')
           .eq('user_id', uid)
           .order('created_at', ascending: false)
-          .limit(80);
+          .limit(100);
       final list = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
       final actorIds = {
         for (final n in list)
@@ -694,19 +693,41 @@ class _NotificationsPageState extends State<NotificationsPage> {
       onTap: () => _open(n),
       child: Row(
         children: [
-          _avatarBadge(n),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              final actor = n['actor_id']?.toString();
+              if (actor != null && actor.isNotEmpty) _openProfile(actor);
+            },
+            child: _avatarBadge(n),
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    final actor = n['actor_id']?.toString();
+                    if (actor != null && actor.isNotEmpty) {
+                      _openProfile(actor);
+                    }
+                  },
+                  child: Text.rich(
+                    TextSpan(children: [
+                      TextSpan(
+                        text: _name(n),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      ..._badgeSpan(n),
+                    ]),
+                    style: const TextStyle(
+                        color: Colors.white, fontSize: 14.8, height: 1.3),
+                  ),
+                ),
                 Text.rich(
                   TextSpan(children: [
-                    TextSpan(
-                      text: _name(n),
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    ..._badgeSpan(n),
                     TextSpan(text: action),
                     if (sub == null) timeSpan,
                   ]),
@@ -788,12 +809,12 @@ class _NotificationsPageState extends State<NotificationsPage> {
     );
   }
 
-  Widget _groupCard(List<Map<String, dynamic>> g, String type) {
+  Widget _groupCard(List<Map<String, dynamic>> g, String kind) {
     final first = g.first;
     final actor = first['actor_id'].toString();
     final open = _expanded.contains(actor);
     final ago = _ago((first['created_at'] ?? '').toString());
-    final verb = type == 'like' ? 'liked' : 'reposted';
+    final verb = kind == 'like' ? 'liked' : 'commented on';
     final noun = g.length == 1 ? 'post' : 'posts';
 
     final row = _shell(
@@ -804,19 +825,33 @@ class _NotificationsPageState extends State<NotificationsPage> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _avatarBadge(first),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _openProfile(actor),
+                child: _avatarBadge(first),
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _openProfile(actor),
+                      child: Text.rich(
+                        TextSpan(children: [
+                          TextSpan(
+                            text: _name(first),
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          ..._badgeSpan(first),
+                        ]),
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 14.8, height: 1.3),
+                      ),
+                    ),
                     Text.rich(
                       TextSpan(children: [
-                        TextSpan(
-                          text: _name(first),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        ..._badgeSpan(first),
                         TextSpan(text: ' $verb ${g.length} of your $noun'),
                       ]),
                       style: const TextStyle(
@@ -824,7 +859,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '$ago',
+                      ago,
                       style: const TextStyle(color: _grey, fontSize: 12.5),
                     ),
                   ],
@@ -839,7 +874,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
             alignment: Alignment.centerLeft,
             child: GestureDetector(
               onTap: () => setState(() {
-                open ? _expanded.remove(actor) : _expanded.add(actor);
+                final k = '$actor|$kind|${g.first['id']}';
+                open ? _expanded.remove(k) : _expanded.add(k);
               }),
               child: Container(
                 padding:
@@ -882,30 +918,56 @@ class _NotificationsPageState extends State<NotificationsPage> {
     );
 
     return _dismissible(
-      key: 'g_${actor}_${type}_${first['id']}',
+      key: 'g_${actor}_${kind}_${first['id']}',
       ids: [for (final n in g) n['id'].toString()],
       child: row,
     );
   }
 
-  List<Widget> _grouped(List<Map<String, dynamic>> items) {
+  List<Widget> _grouped24h(List<Map<String, dynamic>> items) {
     final out = <Widget>[];
-    final used = <String>{};
+    final buckets = <String, List<Map<String, dynamic>>>{};
+
     for (final n in items) {
       final type = (n['type'] ?? '').toString();
-      if (type == 'like' || type == 'repost') {
-        final actor = n['actor_id'].toString();
-        final key = '${type}_$actor';
-        if (used.contains(key)) continue;
-        used.add(key);
-        final g = items
-            .where((x) =>
-                (x['type'] ?? '').toString() == type &&
-                x['actor_id'].toString() == actor)
-            .toList();
-        out.add(g.length > 1 ? _groupCard(g, type) : _single(g.first));
-      } else {
+      if (type != 'like' && type != 'repost' && type != 'comment') {
         out.add(_single(n));
+        continue;
+      }
+      final actor = n['actor_id'].toString();
+      final created = DateTime.tryParse((n['created_at'] ?? '').toString());
+      if (created == null) {
+        out.add(_single(n));
+        continue;
+      }
+      String? foundKey;
+      for (final k in buckets.keys) {
+        if (!k.startsWith('$type|$actor|')) continue;
+        final parts = k.split('|');
+        final start = DateTime.tryParse(parts.length > 2 ? parts[2] : '');
+        if (start != null &&
+            created.difference(start).abs() < const Duration(hours: 24)) {
+          foundKey = k;
+          break;
+        }
+      }
+      if (foundKey == null) {
+        final key =
+            '$type|$actor|${n['created_at'].toString()}';
+        buckets[key] = [n];
+      } else {
+        buckets[foundKey]!.add(n);
+      }
+    }
+
+    for (final g in buckets.values) {
+      final type = (g.first['type'] ?? '').toString();
+      if (g.length > 1 && (type == 'like' || type == 'repost')) {
+        out.add(_groupCard(g, type));
+      } else {
+        for (final n in g) {
+          out.add(_single(n));
+        }
       }
     }
     return out;
@@ -1011,11 +1073,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
         ),
       if (fresh.isNotEmpty) ...[
         _sectionTitle('New'),
-        ..._grouped(fresh),
+        ..._grouped24h(fresh),
       ],
       if (older.isNotEmpty) ...[
         _sectionTitle('Earlier'),
-        ..._grouped(older),
+        ..._grouped24h(older),
       ],
     ];
 

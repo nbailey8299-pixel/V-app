@@ -348,137 +348,6 @@ class _CommsScreenState extends State<CommsScreen> {
     ));
   }
 
-  Future<void> _showCommsMenu() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF14151A),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (sheet) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 10),
-            const Text(
-              'Comms settings',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 6),
-            ListTile(
-              leading: const Icon(Icons.image_outlined, color: Colors.white),
-              title: const Text('Default banner visibility',
-                  style: TextStyle(color: Colors.white)),
-              subtitle: Text(
-                '${(commBannerOpacity.value * 100).round()}% visible',
-                style: const TextStyle(color: _grey, fontSize: 12),
-              ),
-              onTap: () {
-                Navigator.pop(sheet);
-                _showBannerOpacitySheet();
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showBannerOpacitySheet() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF14151A),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (sheet) => StatefulBuilder(
-        builder: (ctx, set) {
-          final cur = commBannerOpacity.value;
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Default banner visibility\n(fallback for groups/communities without a custom value)',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '${(cur * 100).round()}% visible',
-                    style: const TextStyle(
-                      color: _soft,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Slider(
-                    value: cur,
-                    min: 0,
-                    max: 1,
-                    divisions: 10,
-                    activeColor: Colors.white,
-                    inactiveColor: const Color(0xFF272C3B),
-                    label: '${(cur * 100).round()}%',
-                    onChanged: (v) async {
-                      await setCommBannerOpacity(v);
-                      set(() {});
-                    },
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      TextButton(
-                        onPressed: () async {
-                          await setCommBannerOpacity(0);
-                          set(() {});
-                        },
-                        child: const Text('0% Hidden',
-                            style: TextStyle(color: _grey)),
-                      ),
-                      TextButton(
-                        onPressed: () async {
-                          await setCommBannerOpacity(1);
-                          set(() {});
-                        },
-                        child: const Text('100% Visible',
-                            style: TextStyle(color: _soft)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: Colors.black,
-                      ),
-                      onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Done'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
   Future<void> _chatLongPress(Map<String, dynamic> r) async {
     final cid = r['conversation_id'].toString();
     await showModalBottomSheet<void>(
@@ -788,10 +657,7 @@ class _CommsScreenState extends State<CommsScreen> {
                     fontWeight: FontWeight.w600)),
           ),
         ),
-        IconButton(
-          onPressed: _showCommsMenu,
-          icon: const Icon(Icons.more_vert, color: Colors.white, size: 20),
-        ),
+        const SizedBox(width: 48),
       ]),
     );
   }

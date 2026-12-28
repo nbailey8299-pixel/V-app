@@ -17,6 +17,12 @@ const _dark = Color(0xFF111111);
 const _soft = Color(0xFFD5DAE3);
 const _blue = Color(0xFF4DA3FF);
 
+class _HeartBurst {
+  const _HeartBurst(this.id, this.pos);
+  final int id;
+  final Offset pos;
+}
+
 class StatusViewerScreen extends StatefulWidget {
   const StatusViewerScreen({
     super.key,
@@ -54,6 +60,11 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
   int _token = 0;
   VideoPlayerController? _video;
   int _views = 0;
+  int _likes = 0;
+
+  final List<_HeartBurst> _bursts = [];
+  int _burstId = 0;
+  Offset? _lastDoubleTapPos;
 
   @override
   void initState() {
@@ -140,14 +151,12 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
   }
 
   Future<void> _loadLikeState(String statusId) async {
-    if (widget.mine) return;
-    final me = _sb.auth.currentUser?.id;
-    if (me == null) return;
     try {
       final rows = await _sb
           .from('status_likes')
           .select('user_id')
           .eq('status_id', statusId);
+      final me = _sb.auth.currentUser?.id;
       if (!mounted) return;
       final liked = (rows as List)
           .any((r) => (r as Map)['user_id'].toString() == me);
@@ -158,11 +167,12 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
           _likedIds.remove(statusId);
         }
         _likeCounts[statusId] = rows.length;
+        _likes = rows.length;
       });
     } catch (_) {}
   }
 
-  Future<void> _toggleLike({bool forceLike = false}) async {
+  Future<void> _toggleLike({bool forceLike = false, Offset? tapPos}) async {
     if (widget.mine || _items.isEmpty) return;
     final me = _sb.auth.currentUser?.id;
     if (me == null) return;
@@ -175,12 +185,21 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       if (next) {
         _likedIds.add(statusId);
         _likeCounts[statusId] = (_likeCounts[statusId] ?? 0) + 1;
+        _likes = _likeCounts[statusId]!;
       } else {
         _likedIds.remove(statusId);
         _likeCounts[statusId] =
             ((_likeCounts[statusId] ?? 1) - 1).clamp(0, 999999);
+        _likes = _likeCounts[statusId]!;
       }
     });
+
+    if (forceLike) {
+      final media = MediaQuery.of(context).size;
+      final pos = tapPos ??
+          Offset(media.width * 0.5, media.height * 0.42);
+      setState(() => _bursts.add(_HeartBurst(_burstId++, pos)));
+    }
 
     try {
       if (next) {
@@ -205,11 +224,19 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
           _likedIds.remove(statusId);
           _likeCounts[statusId] =
               ((_likeCounts[statusId] ?? 1) - 1).clamp(0, 999999);
+          _likes = _likeCounts[statusId]!;
         } else {
           _likedIds.add(statusId);
           _likeCounts[statusId] = (_likeCounts[statusId] ?? 0) + 1;
+          _likes = _likeCounts[statusId]!;
         }
       });
+    }
+  }
+
+  void _removeBurst(int id) {
+    if (mounted) {
+      setState(() => _bursts.removeWhere((b) => b.id == id));
     }
   }
 
@@ -326,6 +353,128 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
                                       style: const TextStyle(
                                           color: _grey, fontSize: 12),
                                     ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (_) {
+    } finally {
+      _hold(false);
+    }
+  }
+
+  Future<void> _showLikes(String statusId) async {
+    _hold(true);
+    try {
+      final rows = await _sb
+          .from('status_likes')
+          .select('user_id, created_at')
+          .eq('status_id', statusId)
+          .order('created_at', ascending: false);
+
+      final list = List<Map<String, dynamic>>.from(rows as List);
+      final ids = [for (final r in list) r['user_id'].toString()];
+
+      Map<String, dynamic> map = {};
+      if (ids.isNotEmpty) {
+        try {
+          final profs = await _sb
+              .from('profiles')
+              .select(
+                  'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until')
+              .inFilter('id', ids);
+          map = {
+            for (final p in profs) (p as Map)['id'].toString(): p,
+          };
+        } catch (_) {}
+      }
+
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: const Color(0xFF141414),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        builder: (_) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * 0.45,
+            child: Column(
+              children: [
+                const SizedBox(height: 12),
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF3A3A3A),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  list.isEmpty ? 'Likes' : 'Liked by ${list.length}',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: list.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'No likes yet',
+                            style: TextStyle(color: _grey, fontSize: 14),
+                          ),
+                        )
+                      : ListView.builder(
+                          itemCount: list.length,
+                          itemBuilder: (_, i) {
+                            final row = list[i];
+                            final id = row['user_id'].toString();
+                            final prof = map[id] as Map?;
+                            final av = prof?['avatar_url']?.toString();
+                            final name = (prof?['display_name'] ??
+                                    prof?['username'] ??
+                                    'V user')
+                                .toString();
+                            final badge = verifiedBadgeFor(prof, size: 14);
+                            return ListTile(
+                              dense: true,
+                              leading: CircleAvatar(
+                                backgroundColor: const Color(0xFF1C1C1C),
+                                backgroundImage: (av == null || av.isEmpty)
+                                    ? null
+                                    : NetworkImage(av),
+                                child: (av == null || av.isEmpty)
+                                    ? const Icon(Icons.person,
+                                        color: _grey, size: 18)
+                                    : null,
+                              ),
+                              title: Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      name,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          color: Colors.white, fontSize: 14),
+                                    ),
+                                  ),
+                                  if (badge != null)
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 4),
+                                      child: badge,
+                                    ),
+                                ],
+                              ),
+                              trailing: const Icon(Icons.favorite_rounded,
+                                  color: _blue, size: 18),
                             );
                           },
                         ),
@@ -664,6 +813,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       setState(() {
         _index = i;
         _ready = false;
+        _bursts.clear();
       });
     }
     WidgetsBinding.instance.addPostFrameCallback((_) => old?.dispose());
@@ -882,19 +1032,24 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
         dx = (tp[0] as num).toDouble().clamp(0.05, 0.95);
         dy = (tp[1] as num).toDouble().clamp(0.05, 0.95);
       }
+      final ts = (overlay['text_scale'] as num?)?.toDouble().clamp(0.5, 3.0) ??
+          1.0;
       children.add(
         Align(
           alignment: Alignment(dx * 2 - 1, dy * 2 - 1),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text(
-              text,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                shadows: [Shadow(blurRadius: 8, color: Colors.black)],
+          child: Transform.scale(
+            scale: ts,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                text,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  shadows: [Shadow(blurRadius: 8, color: Colors.black)],
+                ),
               ),
             ),
           ),
@@ -1071,7 +1226,10 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: go,
-          onDoubleTap: widget.mine ? null : () => _toggleLike(forceLike: true),
+          onDoubleTapDown: (d) => _lastDoubleTapPos = d.globalPosition,
+          onDoubleTap: widget.mine
+              ? null
+              : () => _toggleLike(forceLike: true, tapPos: _lastDoubleTapPos),
           onLongPressStart: (_) => _hold(true),
           onLongPressEnd: (_) => _hold(false),
         ),
@@ -1097,9 +1255,13 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     );
   }
 
-  Widget _viewsPill(String statusId) {
+  Widget _pill(
+    IconData icon,
+    String text, {
+    required VoidCallback onTap,
+  }) {
     return GestureDetector(
-      onTap: () => _showViewers(statusId),
+      onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
@@ -1110,11 +1272,10 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.visibility_outlined,
-                color: Colors.white, size: 16),
+            Icon(icon, color: Colors.white, size: 16),
             const SizedBox(width: 6),
             Text(
-              '$_views ${_views == 1 ? 'view' : 'views'}',
+              text,
               style: const TextStyle(
                   color: Colors.white,
                   fontSize: 12.5,
@@ -1122,6 +1283,27 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _burstsLayer() {
+    if (_bursts.isEmpty) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: Stack(
+        children: [
+          for (final b in _bursts)
+            Positioned(
+              left: b.pos.dx - 45,
+              top: b.pos.dy - 45,
+              width: 90,
+              height: 90,
+              child: _HeartBurstWidget(
+                key: ValueKey(b.id),
+                onDone: () => _removeBurst(b.id),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1206,6 +1388,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
                   ],
                 ),
               ),
+              Positioned.fill(child: _burstsLayer()),
               SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
@@ -1327,14 +1510,30 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
                         ),
                       ),
                     SizedBox(
-                      height: 68,
+                      height: 76,
                       child: Stack(
                         alignment: Alignment.center,
                         children: [
                           if (widget.mine)
                             Positioned(
                               left: 16,
-                              child: _viewsPill(statusId),
+                              top: 6,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _pill(
+                                    Icons.visibility_outlined,
+                                    '$_views ${_views == 1 ? 'view' : 'views'}',
+                                    onTap: () => _showViewers(statusId),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  _pill(
+                                    Icons.favorite_rounded,
+                                    '$_likes ${_likes == 1 ? 'like' : 'likes'}',
+                                    onTap: () => _showLikes(statusId),
+                                  ),
+                                ],
+                              ),
                             ),
                           Positioned(
                             bottom: 8,
@@ -1369,6 +1568,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
                           ),
                           Positioned(
                             right: 16,
+                            bottom: 8,
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -1409,6 +1609,68 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
           ),
         ),
       ),
+    );
+  }
+}
+
+class _HeartBurstWidget extends StatefulWidget {
+  const _HeartBurstWidget({super.key, required this.onDone});
+  final VoidCallback onDone;
+
+  @override
+  State<_HeartBurstWidget> createState() => _HeartBurstWidgetState();
+}
+
+class _HeartBurstWidgetState extends State<_HeartBurstWidget>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 850),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _c.addStatusListener((s) {
+      if (s == AnimationStatus.completed) widget.onDone();
+    });
+    _c.forward();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        final t = _c.value;
+        final popT = t / 0.3 > 1.0 ? 1.0 : t / 0.3;
+        final pop = Curves.easeOutBack.transform(popT);
+        final scale = 0.3 + 0.9 * pop;
+        final settle = t < 0.3 ? 0.0 : (t - 0.3) / 0.7;
+        final rise = -46.0 * settle;
+        final fade = settle < 0.5 ? 1.0 : 1.0 - (settle - 0.5) * 2.0;
+        return Opacity(
+          opacity: fade < 0.0 ? 0.0 : fade,
+          child: Transform.translate(
+            offset: Offset(0, rise),
+            child: Transform.scale(
+              scale: scale,
+              child: const Icon(
+                Icons.favorite_rounded,
+                size: 90,
+                color: _blue,
+                shadows: [Shadow(blurRadius: 24, color: Colors.black54)],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

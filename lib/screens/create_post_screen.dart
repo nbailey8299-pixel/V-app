@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io' show Directory, File;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -13,6 +15,7 @@ import '../offline_cache.dart';
 import '../v_image_crop.dart';
 import '../v_media_fast.dart';
 import '../widgets/auth_kit.dart' show showAuthError;
+import 'sponsor_post_screen.dart';
 
 const _grey = Color(0xFF8A8A90);
 const _bg = Color(0xFF08080A);
@@ -25,11 +28,71 @@ class _Pic {
     required this.origRatio,
     required this.bytes,
     required this.ratio,
+    this.filter = 'None',
   });
   final Uint8List origBytes;
   final double origRatio;
   Uint8List bytes;
   double ratio;
+  String filter;
+}
+
+class _PhotoFilter {
+  const _PhotoFilter(this.name, this.matrix);
+  final String name;
+  final List<double> matrix;
+}
+
+const _filters = <_PhotoFilter>[
+  _PhotoFilter('None', [
+    1, 0, 0, 0, 0,
+    0, 1, 0, 0, 0,
+    0, 0, 1, 0, 0,
+    0, 0, 0, 1, 0,
+  ]),
+  _PhotoFilter('Mono', [
+    0.33, 0.33, 0.33, 0, 0,
+    0.33, 0.33, 0.33, 0, 0,
+    0.33, 0.33, 0.33, 0, 0,
+    0, 0, 0, 1, 0,
+  ]),
+  _PhotoFilter('Grey', [
+    0.6, 0.2, 0.2, 0, -20,
+    0.2, 0.6, 0.2, 0, -20,
+    0.2, 0.2, 0.6, 0, -20,
+    0, 0, 0, 1, 0,
+  ]),
+  _PhotoFilter('Warm', [
+    1.1, 0.05, 0, 0, 10,
+    0, 1.0, 0, 0, 0,
+    0, 0, 0.9, 0, 0,
+    0, 0, 0, 1, 0,
+  ]),
+  _PhotoFilter('Cool', [
+    0.9, 0, 0, 0, 0,
+    0, 1.0, 0, 0, 0,
+    0.05, 0, 1.1, 0, 8,
+    0, 0, 0, 1, 0,
+  ]),
+  _PhotoFilter('Fade', [
+    0.85, 0.1, 0, 0, 10,
+    0.1, 0.85, 0, 0, 10,
+    0.1, 0, 0.85, 0, 10,
+    0, 0, 0, 1, 0,
+  ]),
+  _PhotoFilter('Vivid', [
+    1.25, -0.1, -0.1, 0, 0,
+    -0.1, 1.25, -0.1, 0, 0,
+    -0.1, -0.1, 1.25, 0, 0,
+    0, 0, 0, 1, 0,
+  ]),
+];
+
+List<double> _matrixFor(String name) {
+  for (final f in _filters) {
+    if (f.name == name) return f.matrix;
+  }
+  return _filters.first.matrix;
 }
 
 class CreatePostScreen extends StatefulWidget {
@@ -46,7 +109,6 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   final _sb = Supabase.instance.client;
   final _picker = ImagePicker();
   final _text = TextEditingController();
-  final _linkCtrl = TextEditingController();
   final List<_Pic> _pics = [];
   final _rec = AudioRecorder();
 
@@ -62,6 +124,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
   bool _allowComments = true;
   bool _allowShare = true;
+  bool _isSponsored = false;
+  SponsorData? _sponsor;
 
   bool _posting = false;
   String _name = '';
@@ -85,11 +149,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     _timer?.cancel();
     _rec.dispose();
     _text.dispose();
-    _linkCtrl.dispose();
     super.dispose();
   }
 
-  /// Fast open: hydrate from cache first, then refresh in background.
   Future<void> _loadMeFast() async {
     final uid = _sb.auth.currentUser?.id;
     if (uid == null) return;
@@ -133,7 +195,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   bool get _ok =>
       !_posting &&
       !_recording &&
-      (_text.text.trim().isNotEmpty || _pics.isNotEmpty || _audio != null);
+      (_text.text.trim().isNotEmpty || _pics.isNotEmpty || _audio != null) &&
+      (!_isSponsored || (_sponsor != null && _sponsor!.link.isNotEmpty));
 
   Future<Uint8List> _compressBytes(Uint8List bytes) async {
     if (bytes.length <= 1200 * 1024) return bytes;
@@ -180,15 +243,16 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
   Future<void> _editPhoto(int index) async {
     final pic = _pics[index];
-    final tmp = await VMediaCache.saveBytes(pic.bytes, ext: 'png');
-    if (!mounted) return;
-    final edited = await openVMediaEditor(
-      context,
-      file: File(tmp),
-      isVideo: false,
+    final result = await Navigator.of(context).push<_PhotoEditResult>(
+      MaterialPageRoute(
+        builder: (_) => _PhotoEditorScreen(
+          bytes: pic.bytes,
+          initialFilter: pic.filter,
+        ),
+      ),
     );
-    if (edited == null || edited.bytes == null) return;
-    final compressed = await _compressBytes(edited.bytes!);
+    if (result == null) return;
+    final compressed = await _compressBytes(result.bytes);
     final newRatio = await vImageRatio(compressed);
     if (mounted) {
       setState(() {
@@ -197,6 +261,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           origRatio: pic.origRatio,
           bytes: compressed,
           ratio: newRatio,
+          filter: result.filter,
         );
       });
     }
@@ -214,6 +279,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           origRatio: p.origRatio,
           bytes: comp,
           ratio: p.origRatio,
+          filter: p.filter,
         ));
       } else {
         final b = await vCropCenter(p.origBytes, target);
@@ -223,6 +289,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           origRatio: p.origRatio,
           bytes: comp,
           ratio: target,
+          filter: p.filter,
         ));
       }
     }
@@ -323,251 +390,23 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
   }
 
-  Future<void> _pickGame() async {
-    List<String> options = [];
+  Future<void> _openSponsor() async {
+    List<String> games = [];
     try {
       final rows = await _sb.from('games').select('name').order('name');
-      options = [for (final r in rows) r['name'].toString()];
+      games = [for (final r in rows) r['name'].toString()];
     } catch (_) {}
-    if (options.isEmpty) {
-      options = [
-        'Call of Duty',
-        'Fortnite',
-        'GTA 6',
-        'Minecraft',
-        'EA FC',
-        'Valorant',
-        'PUBG',
-        'Free Fire',
-        'PUBG Mobile',
-        'PUBG Mobile Lite',
-      ];
-    }
-
     if (!mounted) return;
-    final selected = <String>{..._gameTags};
-    final searchCtrl = TextEditingController();
-    String query = '';
-
-    final result = await showModalBottomSheet<List<String>>(
-      context: context,
-      backgroundColor: _panel,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheet) => StatefulBuilder(
-        builder: (ctx, setLocal) {
-          final filtered = query.trim().isEmpty
-              ? options
-              : options
-                  .where((g) =>
-                      g.toLowerCase().contains(query.trim().toLowerCase()))
-                  .toList();
-
-          return SafeArea(
-            child: Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(ctx).viewInsets.bottom,
-              ),
-              child: SizedBox(
-                height: MediaQuery.of(ctx).size.height * 0.64,
-                child: Column(
-                  children: [
-                    const SizedBox(height: 12),
-                    Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: _border,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-                      child: Row(
-                        children: [
-                          const Text(
-                            'Tag Game',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const Spacer(),
-                          Text(
-                            '${selected.length}/3 selected',
-                            style: const TextStyle(color: _grey, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                      child: Container(
-                        height: 40,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1A1A1F),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: _border),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.search, color: _grey, size: 18),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: TextField(
-                                controller: searchCtrl,
-                                onChanged: (v) => setLocal(() => query = v),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 14,
-                                ),
-                                decoration: const InputDecoration(
-                                  hintText: 'Search games...',
-                                  hintStyle: TextStyle(
-                                    color: _grey,
-                                    fontSize: 13.5,
-                                  ),
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                ),
-                              ),
-                            ),
-                            if (query.isNotEmpty)
-                              GestureDetector(
-                                onTap: () {
-                                  searchCtrl.clear();
-                                  setLocal(() => query = '');
-                                },
-                                child: const Icon(Icons.close,
-                                    color: _grey, size: 17),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: filtered.isEmpty
-                          ? const Center(
-                              child: Text(
-                                'No games match your search.',
-                                style: TextStyle(color: _grey, fontSize: 13),
-                              ),
-                            )
-                          : ListView.builder(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 12),
-                              itemCount: filtered.length,
-                              itemBuilder: (_, i) {
-                                final g = filtered[i];
-                                final on = selected.contains(g);
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () {
-                                    setLocal(() {
-                                      if (on) {
-                                        selected.remove(g);
-                                      } else if (selected.length < 3) {
-                                        selected.add(g);
-                                      }
-                                    });
-                                  },
-                                  child: Container(
-                                    height: 44,
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 10),
-                                    margin: const EdgeInsets.only(bottom: 4),
-                                    decoration: BoxDecoration(
-                                      color: on
-                                          ? const Color(0xFF222226)
-                                          : const Color(0xFF16161A),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: on ? Colors.white : _border,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          Icons.sports_esports_outlined,
-                                          size: 16,
-                                          color: on ? Colors.white : _grey,
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Text(
-                                            g,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 13.5,
-                                              fontWeight: on
-                                                  ? FontWeight.w600
-                                                  : FontWeight.w400,
-                                            ),
-                                          ),
-                                        ),
-                                        if (on)
-                                          const Icon(Icons.check,
-                                              color: Colors.white, size: 18),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                      child: Row(
-                        children: [
-                          if (selected.isNotEmpty)
-                            TextButton(
-                              onPressed: () => setLocal(selected.clear),
-                              child: const Text('Clear',
-                                  style: TextStyle(color: _grey)),
-                            ),
-                          const Spacer(),
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: Colors.black,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 22, vertical: 10),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                            ),
-                            onPressed: () =>
-                                Navigator.of(sheet).pop(selected.toList()),
-                            child: const Text(
-                              'Done',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
+    final res = await openSponsorScreen(
+      context,
+      initial: _sponsor,
+      games: games,
     );
-
-    searchCtrl.dispose();
-    if (result != null && mounted) {
-      setState(() => _gameTags = result);
-    }
+    if (res == null) return;
+    setState(() {
+      _sponsor = res;
+      _isSponsored = true;
+    });
   }
 
   Future<void> _post() async {
@@ -594,7 +433,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       }
 
       final body = _text.text.trim();
-      final link = _linkCtrl.text.trim();
+      final sponsor = _isSponsored ? _sponsor : null;
+      final link = sponsor?.link ?? '';
       final profileMap = <String, dynamic>{
         if (_meProfile != null) ...Map<String, dynamic>.from(_meProfile!),
         'id': uid,
@@ -620,6 +460,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         'liked': false,
         'like_count': 0,
         'comment_count': 0,
+        'is_sponsored': sponsor != null,
+        'sponsor_type': sponsor != null ? 'official' : null,
+        'sponsor_status': sponsor != null ? 'pending' : null,
+        'sponsor_cta': sponsor?.cta,
         'profiles': profileMap,
         if (_communityId != null)
           'communities': {
@@ -655,6 +499,18 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           'audio_mime': _types[_audioExt] ?? 'audio/mp4',
           'audio_name': _audioName,
           'author_profile': profileMap,
+          'is_sponsored': sponsor != null,
+          if (sponsor != null) 'sponsor_type': 'official',
+          if (sponsor != null) 'sponsor_status': 'pending',
+          if (sponsor != null) 'sponsor_cta': sponsor.cta,
+          if (sponsor != null) 'sponsor_objective': sponsor.objective,
+          if (sponsor != null) 'sponsor_duration': sponsor.duration,
+          if (sponsor != null && sponsor.targetGame.isNotEmpty)
+            'sponsor_target_game': sponsor.targetGame,
+          if (sponsor != null && sponsor.targetCountry.isNotEmpty)
+            'sponsor_target_country': sponsor.targetCountry,
+          if (sponsor != null && sponsor.note.isNotEmpty)
+            'sponsor_note': sponsor.note,
         },
       );
       unawaited(VMediaOutbox.flush());
@@ -670,24 +526,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   }
 
   Future<void> _pickAudience() async {
-    List<Map<String, dynamic>> communities = [];
-    try {
-      final rows = await _sb
-          .from('community_members')
-          .select('role, communities(id, name)')
-          .eq('user_id', _sb.auth.currentUser!.id)
-          .eq('status', 'active')
-          .or('role.eq.owner,role.eq.admin');
-      communities = [
-        for (final r in rows)
-          if (r['communities'] != null)
-            Map<String, dynamic>.from(r['communities'] as Map),
-      ];
-    } catch (_) {}
-
     if (!mounted) return;
 
-    final picked = await showModalBottomSheet<Map<String, dynamic>>(
+    final picked = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: _panel,
       shape: const RoundedRectangleBorder(
@@ -714,11 +555,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                   style: TextStyle(color: Colors.white, fontSize: 14)),
               subtitle: const Text('Anyone on V',
                   style: TextStyle(color: _grey, fontSize: 11.5)),
-              trailing: _communityId == null && _audience == 'public'
+              trailing: _audience == 'public'
                   ? const Icon(Icons.check, color: Colors.white, size: 19)
                   : null,
-              onTap: () => Navigator.of(sheet)
-                  .pop(<String, dynamic>{'kind': 'audience', 'value': 'public'}),
+              onTap: () => Navigator.of(sheet).pop('public'),
             ),
             ListTile(
               dense: true,
@@ -728,11 +568,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                   style: TextStyle(color: Colors.white, fontSize: 14)),
               subtitle: const Text('Only your connected friends can see this',
                   style: TextStyle(color: _grey, fontSize: 11.5)),
-              trailing: _communityId == null && _audience == 'connected'
+              trailing: _audience == 'connected'
                   ? const Icon(Icons.check, color: Colors.white, size: 19)
                   : null,
-              onTap: () => Navigator.of(sheet).pop(
-                  <String, dynamic>{'kind': 'audience', 'value': 'connected'}),
+              onTap: () => Navigator.of(sheet).pop('connected'),
             ),
             ListTile(
               dense: true,
@@ -741,66 +580,23 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                   style: TextStyle(color: Colors.white, fontSize: 14)),
               subtitle: const Text('Private to yourself',
                   style: TextStyle(color: _grey, fontSize: 11.5)),
-              trailing: _communityId == null && _audience == 'only_you'
+              trailing: _audience == 'only_you'
                   ? const Icon(Icons.check, color: Colors.white, size: 19)
                   : null,
-              onTap: () => Navigator.of(sheet).pop(
-                  <String, dynamic>{'kind': 'audience', 'value': 'only_you'}),
+              onTap: () => Navigator.of(sheet).pop('only_you'),
             ),
-            if (communities.isNotEmpty) ...[
-              const Divider(color: Color(0xFF24242A), height: 18),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'POST TO COMMUNITY',
-                    style: TextStyle(
-                      color: _grey,
-                      fontSize: 10.5,
-                      letterSpacing: 0.7,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-              for (final c in communities)
-                ListTile(
-                  dense: true,
-                  leading:
-                      const Icon(Icons.hub_rounded, color: _grey, size: 20),
-                  title: Text(c['name'].toString(),
-                      style:
-                          const TextStyle(color: Colors.white, fontSize: 14)),
-                  trailing: _communityId == c['id'].toString()
-                      ? const Icon(Icons.check, color: Colors.white, size: 19)
-                      : null,
-                  onTap: () => Navigator.of(sheet)
-                      .pop(<String, dynamic>{'kind': 'community', 'data': c}),
-                ),
-            ],
             const SizedBox(height: 8),
           ],
         ),
       ),
     );
 
-    if (picked == null) return;
-    setState(() {
-      if (picked['kind'] == 'community') {
-        final c = Map<String, dynamic>.from(picked['data'] as Map);
-        _communityId = c['id']?.toString();
-        _communityName = c['name']?.toString();
-      } else {
-        _communityId = null;
-        _communityName = null;
-        _audience = picked['value']?.toString() ?? 'public';
-      }
-    });
+    if (picked != null) {
+      setState(() => _audience = picked);
+    }
   }
 
   String get _audienceLabel {
-    if (_communityId != null) return _communityName ?? 'Community';
     switch (_audience) {
       case 'connected':
         return 'Private';
@@ -812,7 +608,6 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   }
 
   IconData get _audienceIcon {
-    if (_communityId != null) return Icons.hub_rounded;
     switch (_audience) {
       case 'connected':
         return Icons.people_alt_outlined;
@@ -824,55 +619,51 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   }
 
   String get _bottomVisibilityText {
-    if (_communityId != null) {
-      return 'Visible in ${_communityName ?? 'Community'}  •  ${_allowComments ? 'Comments on' : 'Comments off'}  •  ${_allowShare ? 'Share on' : 'Share off'}';
-    }
     final vis = _audience == 'connected'
         ? 'Connected only'
         : _audience == 'only_you'
             ? 'Only you'
             : 'Public';
-    return 'Visible to $vis  •  ${_allowComments ? 'Comments on' : 'Comments off'}  •  ${_allowShare ? 'Share on' : 'Share off'}';
+    return 'Visible to $vis  •  ${_allowComments ? 'Comments on' : 'Comments off'}  •  ${_allowShare ? 'Share on' : 'Share off'}${_isSponsored ? '  •  Sponsored' : ''}';
   }
 
-  Widget _pillBtn({
+  Widget _settingSwitch({
     required IconData icon,
     required String label,
-    VoidCallback? onTap,
-    bool active = false,
+    required bool value,
+    required ValueChanged<bool> onChanged,
   }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: active ? const Color(0xFF222226) : const Color(0xFF111114),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: active ? Colors.white : _border,
+    return Row(
+      children: [
+        Icon(icon, color: _grey, size: 18),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: active ? Colors.white : _grey),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ],
+        Transform.scale(
+          scale: 0.8,
+          child: Switch(
+            value: value,
+            onChanged: onChanged,
+            activeThumbColor: Colors.black,
+            activeTrackColor: Colors.white,
+            inactiveThumbColor: const Color(0xFF9A9AA2),
+            inactiveTrackColor: const Color(0xFF1E1E24),
+          ),
         ),
-      ),
+      ],
     );
   }
 
   Widget _thumb(int i) {
+    final f = _matrixFor(_pics[i].filter);
     return GestureDetector(
       onTap: () => _editPhoto(i),
       child: Padding(
@@ -886,7 +677,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
               Positioned.fill(
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(10),
-                  child: Image.memory(_pics[i].bytes, fit: BoxFit.cover),
+                  child: ColorFiltered(
+                    colorFilter: ColorFilter.matrix(f),
+                    child: Image.memory(_pics[i].bytes, fit: BoxFit.cover),
+                  ),
                 ),
               ),
               Positioned(
@@ -989,46 +783,85 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     );
   }
 
-  Widget _settingSwitch({
-    required IconData icon,
-    required String label,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-  }) {
-    return Container(
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _border),
+  Widget _cropChip(String label, double? value) {
+    final on = _cropTarget == value;
+    return GestureDetector(
+      onTap: () => _setCrop(value),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        decoration: BoxDecoration(
+          color: on ? const Color(0xFF222226) : _panel,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: on ? Colors.white : _border),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: on ? Colors.white : _grey,
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
       ),
-      child: Row(
-        children: [
-          Icon(icon, color: _grey, size: 18),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13.5,
-                fontWeight: FontWeight.w500,
+    );
+  }
+
+  Widget _sponsorBlock() {
+    final active = _isSponsored && _sponsor != null;
+    return GestureDetector(
+      onTap: _openSponsor,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xFF111216) : _panel,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: active ? Colors.white : _border,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.campaign_rounded,
+                color: active ? Colors.white : _grey, size: 19),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    active ? 'Sponsored post' : 'Sponsor this post',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    active
+                        ? '${_sponsor!.cta} · ${_sponsor!.duration} · ${_sponsor!.link}'
+                        : 'Add a link and submit for review',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: _grey, fontSize: 11.5),
+                  ),
+                ],
               ),
             ),
-          ),
-          Transform.scale(
-            scale: 0.8,
-            child: Switch(
-              value: value,
-              onChanged: onChanged,
-              activeThumbColor: Colors.black,
-              activeTrackColor: Colors.white,
-              inactiveThumbColor: const Color(0xFF9A9AA2),
-              inactiveTrackColor: const Color(0xFF1E1E24),
-            ),
-          ),
-        ],
+            if (active)
+              GestureDetector(
+                onTap: () => setState(() {
+                  _isSponsored = false;
+                  _sponsor = null;
+                }),
+                child:
+                    const Icon(Icons.close, color: _grey, size: 17),
+              )
+            else
+              const Icon(Icons.chevron_right_rounded,
+                  color: _grey, size: 20),
+          ],
+        ),
       ),
     );
   }
@@ -1202,8 +1035,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                       decoration: const InputDecoration(
                         border: InputBorder.none,
                         contentPadding: EdgeInsets.zero,
-                        hintText:
-                            'Cast your spark into the ether...\n#tags, thoughts, or media',
+                        hintText: 'Wagwan?\n#tags, thoughts, mention',
                         hintStyle: TextStyle(
                           color: Color(0xFF7A7A82),
                           fontSize: 15.5,
@@ -1319,48 +1151,6 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 8),
-                              GestureDetector(
-                                onTap: _pickGame,
-                                child: Container(
-                                  height: 34,
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 10),
-                                  decoration: BoxDecoration(
-                                    color: _panel,
-                                    borderRadius: BorderRadius.circular(9),
-                                    border: Border.all(color: _border),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                          Icons.sports_esports_outlined,
-                                          color: Colors.white70,
-                                          size: 16),
-                                      const SizedBox(width: 7),
-                                      ConstrainedBox(
-                                        constraints: const BoxConstraints(
-                                            maxWidth: 140),
-                                        child: Text(
-                                          _gameTags.isEmpty
-                                              ? 'Tag game'
-                                              : _gameTags.join(', '),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: _gameTags.isEmpty
-                                                ? _grey
-                                                : Colors.white,
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
                             ],
                           ),
                         ),
@@ -1369,18 +1159,34 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                     const SizedBox(height: 14),
                     Row(
                       children: [
-                        _pillBtn(
-                          icon: Icons.sports_esports_outlined,
-                          label: 'Tag game',
-                          active: _gameTags.isNotEmpty,
-                          onTap: _pickGame,
-                        ),
-                        const SizedBox(width: 8),
-                        _pillBtn(
-                          icon: Icons.bar_chart_rounded,
-                          label: 'Poll',
+                        GestureDetector(
                           onTap: () => showAuthError(
                               context, 'Polls are coming soon.'),
+                          child: Container(
+                            height: 34,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF111114),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: _border),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.bar_chart_rounded,
+                                    size: 15, color: _grey),
+                                SizedBox(width: 6),
+                                Text(
+                                  'Poll',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -1398,7 +1204,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                       ),
                       const SizedBox(height: 4),
                       const Text(
-                        'Tap a photo thumbnail to crop, draw or add text before posting.',
+                        'Tap a photo thumbnail to crop, filter or add text.',
                         style: TextStyle(color: _grey, fontSize: 11.5),
                       ),
                     ],
@@ -1419,7 +1225,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                       value: _allowComments,
                       onChanged: (v) => setState(() => _allowComments = v),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 4),
                     _settingSwitch(
                       icon: Icons.share_outlined,
                       label: 'Allow share',
@@ -1427,50 +1233,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                       onChanged: (v) => setState(() => _allowShare = v),
                     ),
                     const SizedBox(height: 10),
-                    Container(
-                      height: 42,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                        color: _panel,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: _border),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.link_rounded,
-                              color: _grey, size: 18),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextField(
-                              controller: _linkCtrl,
-                              onChanged: (_) => setState(() {}),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13.5,
-                              ),
-                              decoration: const InputDecoration(
-                                hintText: 'Add link (https://...)',
-                                hintStyle: TextStyle(
-                                  color: _grey,
-                                  fontSize: 13,
-                                ),
-                                border: InputBorder.none,
-                                isDense: true,
-                              ),
-                            ),
-                          ),
-                          if (_linkCtrl.text.isNotEmpty)
-                            GestureDetector(
-                              onTap: () {
-                                _linkCtrl.clear();
-                                setState(() {});
-                              },
-                              child: const Icon(Icons.close,
-                                  color: _grey, size: 16),
-                            ),
-                        ],
-                      ),
-                    ),
+                    _sponsorBlock(),
                     const SizedBox(height: 18),
                     Center(
                       child: Text(
@@ -1491,26 +1254,323 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       ),
     );
   }
+}
 
-  Widget _cropChip(String label, double? value) {
-    final on = _cropTarget == value;
-    return GestureDetector(
-      onTap: () => _setCrop(value),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-        decoration: BoxDecoration(
-          color: on ? const Color(0xFF222226) : _panel,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: on ? Colors.white : _border),
+// =========================================================================
+// PHOTO EDITOR (crop/zoom + zoomable text + filters)
+// =========================================================================
+
+class _PhotoEditResult {
+  const _PhotoEditResult(this.bytes, this.filter);
+  final Uint8List bytes;
+  final String filter;
+}
+
+class _PhotoEditorScreen extends StatefulWidget {
+  const _PhotoEditorScreen({
+    required this.bytes,
+    this.initialFilter = 'None',
+  });
+
+  final Uint8List bytes;
+  final String initialFilter;
+
+  @override
+  State<_PhotoEditorScreen> createState() => _PhotoEditorScreenState();
+}
+
+class _PhotoEditorScreenState extends State<_PhotoEditorScreen> {
+  final _previewKey = GlobalKey();
+  final _transform = TransformationController();
+  final _textCtrl = TextEditingController();
+
+  late String _filter = widget.initialFilter;
+  bool _showText = false;
+  bool _saving = false;
+
+  Offset _textPos = const Offset(0.5, 0.74);
+  double _textScale = 1.0;
+
+  @override
+  void dispose() {
+    _transform.dispose();
+    _textCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await Future.delayed(const Duration(milliseconds: 40));
+      final boundary = _previewKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
+      if (boundary == null) {
+        setState(() => _saving = false);
+        return;
+      }
+      final image = await boundary.toImage(pixelRatio: 2.2);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      var bytes = data?.buffer.asUint8List();
+      if (bytes == null || bytes.isEmpty) {
+        setState(() => _saving = false);
+        return;
+      }
+      bytes = await VMediaCache.resizeImageBytes(bytes, maxDim: 1440);
+      if (mounted) {
+        Navigator.of(context).pop(_PhotoEditResult(bytes, _filter));
+      }
+    } catch (_) {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Widget _filterChips() {
+    return SizedBox(
+      height: 64,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        itemCount: _filters.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (_, i) {
+          final f = _filters[i];
+          final on = _filter == f.name;
+          return GestureDetector(
+            onTap: () => setState(() => _filter = f.name),
+            child: Column(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: on ? Colors.white : _border,
+                      width: on ? 2 : 1,
+                    ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(9),
+                    child: ColorFiltered(
+                      colorFilter: ColorFilter.matrix(f.matrix),
+                      child: Image.memory(widget.bytes, fit: BoxFit.cover),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  f.name,
+                  style: TextStyle(
+                    color: on ? Colors.white : _grey,
+                    fontSize: 10.5,
+                    fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _textPanel() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+      decoration: const BoxDecoration(
+        color: _panel,
+        border: Border(top: BorderSide(color: _border)),
+      ),
+      child: TextField(
+        controller: _textCtrl,
+        onChanged: (_) => setState(() {}),
+        style: const TextStyle(color: Colors.white, fontSize: 14.5),
+        decoration: const InputDecoration(
+          hintText: 'Add text...',
+          hintStyle: TextStyle(color: _grey),
+          isDense: true,
+          border: InputBorder.none,
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: on ? Colors.white : _grey,
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size.width - 28;
+
+    return Scaffold(
+      backgroundColor: _bg,
+      appBar: AppBar(
+        backgroundColor: _bg,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: Colors.white),
+        title: const Text('Edit photo',
+            style: TextStyle(color: Colors.white, fontSize: 16.5)),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : _save,
+            child: _saving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Text(
+                    'Done',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
           ),
-        ),
+        ],
+      ),
+      body: Column(
+        children: [
+          const SizedBox(height: 8),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Column(
+                children: [
+                  const Text(
+                    'Pinch to zoom · Drag text to move · Pinch text to resize',
+                    style: TextStyle(color: _grey, fontSize: 12),
+                  ),
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: Container(
+                      width: size,
+                      height: size * 1.15,
+                      color: Colors.black,
+                      child: RepaintBoundary(
+                        key: _previewKey,
+                        child: ClipRect(
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              InteractiveViewer(
+                                transformationController: _transform,
+                                minScale: 0.7,
+                                maxScale: 5.0,
+                                boundaryMargin: const EdgeInsets.all(120),
+                                clipBehavior: Clip.none,
+                                child: ColorFiltered(
+                                  colorFilter:
+                                      ColorFilter.matrix(_matrixFor(_filter)),
+                                  child: Image.memory(
+                                    widget.bytes,
+                                    fit: BoxFit.cover,
+                                    filterQuality: FilterQuality.high,
+                                  ),
+                                ),
+                              ),
+                              if (_textCtrl.text.trim().isNotEmpty)
+                                Align(
+                                  alignment: Alignment(
+                                    _textPos.dx * 2 - 1,
+                                    _textPos.dy * 2 - 1,
+                                  ),
+                                  child: GestureDetector(
+                                    onScaleStart: (_) {},
+                                    onScaleUpdate: (d) {
+                                      setState(() {
+                                        _textPos = Offset(
+                                          (_textPos.dx +
+                                                  d.focalPointDelta.dx / size)
+                                              .clamp(0.08, 0.92),
+                                          (_textPos.dy +
+                                                  d.focalPointDelta.dy /
+                                                      (size * 1.15))
+                                              .clamp(0.08, 0.92),
+                                        );
+                                        _textScale =
+                                            (_textScale * d.scale).clamp(0.5, 3.0);
+                                      });
+                                    },
+                                    child: Transform.scale(
+                                      scale: _textScale,
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(10),
+                                        child: Text(
+                                          _textCtrl.text.trim(),
+                                          textAlign: TextAlign.center,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 22,
+                                            fontWeight: FontWeight.w700,
+                                            shadows: [
+                                              Shadow(
+                                                  blurRadius: 8,
+                                                  color: Colors.black),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      GestureDetector(
+                        onTap: () => setState(() => _showText = !_showText),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: _showText ? Colors.white : _panel,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                                color: _showText ? Colors.white : _border),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.text_fields_rounded,
+                                  size: 16,
+                                  color:
+                                      _showText ? Colors.black : Colors.white70),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Text',
+                                style: TextStyle(
+                                  color: _showText
+                                      ? Colors.black
+                                      : Colors.white70,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  _filterChips(),
+                ],
+              ),
+            ),
+          ),
+          if (_showText || _textCtrl.text.isNotEmpty) _textPanel(),
+        ],
       ),
     );
   }

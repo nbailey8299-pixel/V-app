@@ -9,8 +9,6 @@ import 'community_posts_screen.dart';
 import 'community_widgets.dart';
 import 'home_widgets.dart' show VAvatar;
 import 'profile_screen.dart';
-import 'spin_board_screen.dart';
-import 'tournament_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _red = Color(0xFFF43F5E);
@@ -46,10 +44,13 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
   bool _muted = false;
 
   List<Map<String, dynamic>> _joinRequests = [];
-  List<Map<String, dynamic>> _postLikes = [];
+  List<Map<String, dynamic>> _postNotifications = [];
+  Set<String> _pinnedNotificationIds = {};
+  Set<String> _hiddenNotificationIds = {};
 
   String get _me => _sb.auth.currentUser?.id ?? '';
   bool get _isAdmin => _role == 'owner' || _role == 'admin';
+  bool get _isOwner => _role == 'owner';
 
   @override
   void initState() {
@@ -118,7 +119,7 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
 
   Future<void> _loadNotifications() async {
     _joinRequests = [];
-    _postLikes = [];
+    _postNotifications = [];
 
     if (_isAdmin) {
       try {
@@ -138,48 +139,129 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     try {
       final posts = await _sb
           .from('posts')
-          .select('id, body')
+          .select('id, body, created_at')
           .eq('community_id', widget.communityId)
           .order('created_at', ascending: false)
-          .limit(20);
+          .limit(30);
       final postIds = [for (final p in posts) p['id'].toString()];
+      final postMap = {
+        for (final p in posts)
+          p['id'].toString(): (p['body'] ?? '').toString(),
+      };
       if (postIds.isNotEmpty) {
-        final likes = await _sb
-            .from('post_likes')
-            .select('post_id, user_id, created_at')
-            .inFilter('post_id', postIds)
-            .order('created_at', ascending: false)
-            .limit(20);
-        final userIds =
-            [for (final l in likes) l['user_id'].toString()].toSet().toList();
-        Map<String, Map<String, dynamic>> profMap = {};
-        if (userIds.isNotEmpty) {
-          final profs = await _sb
-              .from('profiles')
-              .select('id, username, display_name, avatar_url')
-              .inFilter('id', userIds);
-          profMap = {
-            for (final p in profs)
-              p['id'].toString(): Map<String, dynamic>.from(p as Map),
-          };
-        }
-        final postMap = {
-          for (final p in posts)
-            p['id'].toString(): (p['body'] ?? '').toString(),
-        };
-        _postLikes = [
-          for (final l in likes)
-            {
-              'name': (profMap[l['user_id'].toString()]?['display_name'] ??
-                      profMap[l['user_id'].toString()]?['username'] ??
-                      'Someone')
+        // Likes
+        try {
+          final likes = await _sb
+              .from('post_likes')
+              .select('post_id, user_id, created_at')
+              .inFilter('post_id', postIds)
+              .order('created_at', ascending: false)
+              .limit(30);
+          final uids =
+              [for (final l in likes) l['user_id'].toString()].toSet().toList();
+          Map<String, Map<String, dynamic>> profMap = {};
+          if (uids.isNotEmpty) {
+            final profs = await _sb
+                .from('profiles')
+                .select('id, username, display_name, avatar_url')
+                .inFilter('id', uids);
+            profMap = {
+              for (final p in profs)
+                p['id'].toString(): Map<String, dynamic>.from(p as Map),
+            };
+          }
+          for (final l in likes) {
+            final u = profMap[l['user_id'].toString()];
+            _postNotifications.add({
+              'id': 'like_${l['post_id']}_${l['user_id']}',
+              'kind': 'like',
+              'name': (u?['display_name'] ?? u?['username'] ?? 'Someone')
                   .toString(),
-              'avatar_url': profMap[l['user_id'].toString()]?['avatar_url'],
+              'avatar_url': u?['avatar_url'],
+              'text': 'liked a post',
               'post_body': postMap[l['post_id'].toString()] ?? '',
-            }
-        ];
+              'created_at': l['created_at'],
+            });
+          }
+        } catch (_) {}
+
+        // Comments
+        try {
+          final comments = await _sb
+              .from('comments')
+              .select('id, post_id, author_id, body, created_at')
+              .inFilter('post_id', postIds)
+              .order('created_at', ascending: false)
+              .limit(30);
+          final uids = [for (final c in comments) c['author_id'].toString()]
+              .toSet()
+              .toList();
+          Map<String, Map<String, dynamic>> profMap = {};
+          if (uids.isNotEmpty) {
+            final profs = await _sb
+                .from('profiles')
+                .select('id, username, display_name, avatar_url')
+                .inFilter('id', uids);
+            profMap = {
+              for (final p in profs)
+                p['id'].toString(): Map<String, dynamic>.from(p as Map),
+            };
+          }
+          for (final c in comments) {
+            final u = profMap[c['author_id'].toString()];
+            _postNotifications.add({
+              'id': 'comment_${c['id']}',
+              'kind': 'comment',
+              'name': (u?['display_name'] ?? u?['username'] ?? 'Someone')
+                  .toString(),
+              'avatar_url': u?['avatar_url'],
+              'text': 'commented: ${(c['body'] ?? '').toString()}',
+              'post_body': postMap[c['post_id'].toString()] ?? '',
+              'created_at': c['created_at'],
+            });
+          }
+        } catch (_) {}
+
+        // Reposts
+        try {
+          final reposts = await _sb
+              .from('reposts')
+              .select('post_id, user_id, created_at')
+              .inFilter('post_id', postIds)
+              .order('created_at', ascending: false)
+              .limit(30);
+          final uids =
+              [for (final r in reposts) r['user_id'].toString()].toSet().toList();
+          Map<String, Map<String, dynamic>> profMap = {};
+          if (uids.isNotEmpty) {
+            final profs = await _sb
+                .from('profiles')
+                .select('id, username, display_name, avatar_url')
+                .inFilter('id', uids);
+            profMap = {
+              for (final p in profs)
+                p['id'].toString(): Map<String, dynamic>.from(p as Map),
+            };
+          }
+          for (final r in reposts) {
+            final u = profMap[r['user_id'].toString()];
+            _postNotifications.add({
+              'id': 'repost_${r['post_id']}_${r['user_id']}',
+              'kind': 'repost',
+              'name': (u?['display_name'] ?? u?['username'] ?? 'Someone')
+                  .toString(),
+              'avatar_url': u?['avatar_url'],
+              'text': 'reposted your post',
+              'post_body': postMap[r['post_id'].toString()] ?? '',
+              'created_at': r['created_at'],
+            });
+          }
+        } catch (_) {}
       }
     } catch (_) {}
+
+    _postNotifications
+        .sort((a, b) => b['created_at'].toString().compareTo(a['created_at'].toString()));
   }
 
   Future<void> _showNotifications() async {
@@ -203,6 +285,33 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                         strokeWidth: 2, color: Colors.white),
                   );
                 }
+                final all = [
+                  for (final r in _joinRequests)
+                    {
+                      'kind': 'join',
+                      'id': 'join_${r['id']}',
+                      'raw': r,
+                    },
+                  for (final n in _postNotifications)
+                    {
+                      'kind': n['kind'],
+                      'id': n['id'],
+                      'raw': n,
+                    },
+                ].where((n) => !_hiddenNotificationIds.contains(n['id'])).toList()
+                  ..sort((a, b) {
+                    final ka = a['kind'] == 'join'
+                        ? (a['raw'] as Map)['created_at']
+                        : (a['raw'] as Map)['created_at'];
+                    final kb = b['kind'] == 'join'
+                        ? (b['raw'] as Map)['created_at']
+                        : (b['raw'] as Map)['created_at'];
+                    final pa = _pinnedNotificationIds.contains(a['id']);
+                    final pb = _pinnedNotificationIds.contains(b['id']);
+                    if (pa != pb) return pa ? -1 : 1;
+                    return '$kb'.compareTo('$ka');
+                  });
+
                 return Column(children: [
                   const SizedBox(height: 12),
                   const Text('Community notifications',
@@ -212,63 +321,22 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                           fontWeight: FontWeight.w600)),
                   const SizedBox(height: 8),
                   Expanded(
-                    child: ListView(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      children: [
-                        if (_isAdmin && _joinRequests.isNotEmpty) ...[
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 8),
-                            child: Text('JOIN REQUESTS',
-                                style: TextStyle(
-                                    color: _grey,
-                                    fontSize: 11.5,
-                                    letterSpacing: 0.8,
-                                    fontWeight: FontWeight.w600)),
+                    child: all.isEmpty
+                        ? const Center(
+                            child: Text('No notifications yet.',
+                                style: TextStyle(color: _grey)),
+                          )
+                        : ListView(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            children: [
+                              for (final n in all)
+                                _notificationTile(n['kind'] as String,
+                                    n['raw'] as Map<String, dynamic>,
+                                    n['id'] as String, () {
+                                  setSheet(() {});
+                                }),
+                            ],
                           ),
-                          for (final r in _joinRequests)
-                            _joinRequestRow(r, () async {
-                              await _load();
-                              await _loadNotifications();
-                              setSheet(() {});
-                            }),
-                        ],
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 8),
-                          child: Text('RECENT POST LIKES',
-                              style: TextStyle(
-                                  color: _grey,
-                                  fontSize: 11.5,
-                                  letterSpacing: 0.8,
-                                  fontWeight: FontWeight.w600)),
-                        ),
-                        if (_postLikes.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.all(20),
-                            child: Center(
-                              child: Text('No likes yet.',
-                                  style: TextStyle(color: _grey)),
-                            ),
-                          ),
-                        for (final l in _postLikes)
-                          ListTile(
-                            leading: VAvatar(
-                                url: l['avatar_url']?.toString(), size: 36),
-                            title: Text('${l['name']} liked a post',
-                                style: const TextStyle(
-                                    color: Colors.white, fontSize: 13.5)),
-                            subtitle: Text(
-                              (l['post_body'] ?? '')
-                                  .toString()
-                                  .replaceAll('\n', ' '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style:
-                                  const TextStyle(color: _grey, fontSize: 12),
-                            ),
-                            dense: true,
-                          ),
-                      ],
-                    ),
                   ),
                 ]);
               },
@@ -279,11 +347,112 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     );
   }
 
-  Widget _joinRequestRow(Map<String, dynamic> r, VoidCallback onDone) {
+  Widget _notificationTile(String kind, Map<String, dynamic> raw, String id,
+      VoidCallback refresh) {
+    final pinned = _pinnedNotificationIds.contains(id);
+
+    Future<void> onHold() async {
+      final act = await showModalBottomSheet<String>(
+        context: context,
+        backgroundColor: const Color(0xFF14171B),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        builder: (s) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.push_pin, color: Colors.white),
+                title: Text(pinned ? 'Unpin notification' : 'Pin notification',
+                    style: const TextStyle(color: Colors.white)),
+                onTap: () => Navigator.pop(s, 'pin'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: Colors.white),
+                title: const Text('Delete',
+                    style: TextStyle(color: Colors.white)),
+                onTap: () => Navigator.pop(s, 'delete'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (act == 'pin') {
+        if (pinned) {
+          _pinnedNotificationIds.remove(id);
+        } else {
+          _pinnedNotificationIds.add(id);
+        }
+      } else if (act == 'delete') {
+        _hiddenNotificationIds.add(id);
+      }
+      refresh();
+    }
+
+    if (kind == 'join') {
+      return HoldDetector(
+        onHold: onHold,
+        child: _joinRequestRow(raw, () {
+          _loadNotifications();
+          refresh();
+        }, pinned: pinned),
+      );
+    }
+
+    final name = raw['name']?.toString() ?? 'Someone';
+    final text = raw['text']?.toString() ?? '';
+    final avatar = raw['avatar_url']?.toString();
+    final body = (raw['post_body'] ?? '').toString().replaceAll('\n', ' ');
+
+    return HoldDetector(
+      onHold: onHold,
+      child: ListTile(
+        leading: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            VAvatar(url: avatar, size: 38),
+            if (pinned)
+              const Positioned(
+                right: -4,
+                top: -4,
+                child: Icon(Icons.push_pin, color: Colors.white, size: 13),
+              ),
+          ],
+        ),
+        title: Text('$name $text',
+            style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600)),
+        subtitle: body.isEmpty
+            ? null
+            : Text(body,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: _grey, fontSize: 12)),
+        dense: true,
+      ),
+    );
+  }
+
+  Widget _joinRequestRow(Map<String, dynamic> r, VoidCallback onDone,
+      {bool pinned = false}) {
     final p = r['profiles'] as Map?;
     final name = (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
     return ListTile(
-      leading: VAvatar(url: p?['avatar_url']?.toString(), size: 40),
+      leading: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          VAvatar(url: p?['avatar_url']?.toString(), size: 40),
+          if (pinned)
+            const Positioned(
+              right: -4,
+              top: -4,
+              child: Icon(Icons.push_pin, color: Colors.white, size: 13),
+            ),
+        ],
+      ),
       title: Text(name,
           style: const TextStyle(
               color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
@@ -360,6 +529,10 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
   }
 
   Future<void> _remove(String uid, String name) async {
+    if (uid == _c['owner_id']?.toString()) {
+      _toast('Owner cannot be removed.');
+      return;
+    }
     if (!await _confirm('Remove $name?',
         'They will be removed and can\'t rejoin.', 'Remove')) return;
     try {
@@ -405,24 +578,6 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
       builder: (_) => CommunityEditScreen(community: _c),
     ));
     if (saved == true) _load();
-  }
-
-  void _openTournament() {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => TournamentScreen(
-        ownerType: 'community',
-        ownerId: widget.communityId,
-      ),
-    ));
-  }
-
-  void _openSpinBoard() {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => SpinBoardScreen(
-        ownerType: 'community',
-        ownerId: widget.communityId,
-      ),
-    ));
   }
 
   void _openAllPosts() {
@@ -827,15 +982,6 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
             case 'leave':
               _leave();
               break;
-            case 'post':
-              _post();
-              break;
-            case 'tournament':
-              _openTournament();
-              break;
-            case 'spin_board':
-              _openSpinBoard();
-              break;
             case 'settings':
               _settings();
               break;
@@ -846,11 +992,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
           _item('posts', Icons.dynamic_feed_outlined, 'Community Posts'),
           if (_isAdmin) _item('edit', Icons.edit_outlined, 'Edit community'),
           _item('verify', Icons.verified_outlined, 'Verification'),
-          _item('tournament', Icons.emoji_events_outlined, 'Tournament'),
-          _item('spin_board', Icons.casino_outlined, 'Spin Board'),
           if (_role != 'owner')
             _item('leave', Icons.logout, 'Leave community', color: _red),
-          if (_isAdmin) _item('post', Icons.add_circle_outline, 'New post'),
           _item('settings', Icons.settings_outlined, 'Settings'),
         ],
       );
@@ -876,10 +1019,12 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     final role = m['role'].toString();
     final isMe = uid == _me;
     final name = (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
+
+    final isOwnerTarget = role == 'owner';
     final canManage = !isMe &&
-        role != 'owner' &&
+        !isOwnerTarget &&
         _isAdmin &&
-        !(role == 'admin' && _role != 'owner');
+        !(role == 'admin' && !_isOwner);
 
     return InkWell(
       onTap: () => Navigator.of(context).push(

@@ -5,9 +5,11 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:video_compress/video_compress.dart';
 import 'package:video_player/video_player.dart';
 
 import 'offline_cache.dart';
@@ -129,7 +131,8 @@ class VMediaCache {
     return null;
   }
 
-  static Future<void> downloadAndCache(String? url, {bool persistent = false}) async {
+  static Future<void> downloadAndCache(String? url,
+      {bool persistent = false}) async {
     if (url == null || url.isEmpty) return;
     if (!url.startsWith('http://') && !url.startsWith('https://')) return;
     if (kIsWeb) return;
@@ -168,7 +171,6 @@ class VMediaCache {
     }
   }
 
-  /// Saves a remote sent/received sticker or media to this user's device storage.
   static Future<String?> saveRemoteToDevice(
     String url, {
     bool sticker = false,
@@ -218,7 +220,8 @@ class VMediaCache {
     if (src.parent.path.startsWith(userPath)) return src.path;
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final safeExt = ext.isEmpty ? 'bin' : ext;
-    final dest = File('${_userDir().path}/v_${stamp}_${src.lengthSync()}.$safeExt');
+    final dest =
+        File('${_userDir().path}/v_${stamp}_${src.lengthSync()}.$safeExt');
     try {
       await src.copy(dest.path);
       return dest.path;
@@ -227,7 +230,6 @@ class VMediaCache {
     }
   }
 
-  /// Pure-Dart resize/compress using dart:ui (no native plugin needed).
   static Future<Uint8List> resizeImageBytes(
     Uint8List bytes, {
     int maxDim = 1080,
@@ -244,6 +246,39 @@ class VMediaCache {
     return bytes;
   }
 
+  static Future<File> compressImageFile(File file, {int quality = 70}) async {
+    try {
+      final result = await FlutterImageCompress.compressAndGetFile(
+        file.absolute.path,
+        '${file.parent.path}/c_${DateTime.now().millisecondsSinceEpoch}.jpg',
+        quality: quality,
+        minWidth: 1080,
+        minHeight: 1080,
+      );
+      if (result != null && File(result.path).existsSync()) {
+        return File(result.path);
+      }
+    } catch (_) {}
+    return file;
+  }
+
+  static Future<File> compressVideoFile(File file,
+      {bool isSticker = false}) async {
+    try {
+      final info = await VideoCompress.compressVideo(
+        file.path,
+        quality:
+            isSticker ? VideoQuality.LowQuality : VideoQuality.MediumQuality,
+        deleteOrigin: false,
+        includeAudio: !isSticker,
+      );
+      if (info != null && info.file != null && info.file!.existsSync()) {
+        return info.file!;
+      }
+    } catch (_) {}
+    return file;
+  }
+
   static Future<Uint8List> readBytes(String path) {
     return compute(_readBytesSync, path);
   }
@@ -258,7 +293,6 @@ class VMediaCache {
     } catch (_) {}
   }
 
-  /// Recovers a photo/video if Android killed the activity while camera was open.
   static Future<XFile?> recoverLostCameraData() async {
     try {
       final resp = await ImagePicker().retrieveLostData();
@@ -649,7 +683,6 @@ class VMediaOutbox {
         if (t == 'post_media') postMedia.add(a);
       }
 
-      // Fast parallel upload: chat media all at once (cap 6 concurrent)
       for (var i = 0; i < chatMedia.length; i += 6) {
         final end = (i + 6).clamp(0, chatMedia.length);
         final chunk = chatMedia.sublist(i, end);
@@ -666,7 +699,6 @@ class VMediaOutbox {
         ]);
       }
 
-      // Voice + posts in parallel
       await Future.wait([
         for (final a in chatVoice)
           () async {
@@ -716,14 +748,22 @@ class VMediaOutbox {
       ext = VMediaCache.extForMime(mime, fallback: 'jpg');
     }
 
-    // Fast compression for large images before upload
-    if (mime.startsWith('image/') && File(uploadPath).lengthSync() > 1200 * 1024) {
+    if (mime.startsWith('image/')) {
       try {
-        final raw = await File(uploadPath).readAsBytes();
-        final small = await VMediaCache.resizeImageBytes(raw, maxDim: 1080);
-        uploadPath = await VMediaCache.saveBytes(small, ext: 'png');
-        mime = 'image/png';
-        ext = 'png';
+        final compressed = await VMediaCache.compressImageFile(File(uploadPath));
+        uploadPath = compressed.path;
+        mime = 'image/jpeg';
+        ext = 'jpg';
+      } catch (_) {}
+    } else if (mime.startsWith('video/')) {
+      final isSticker = payload['attachment_type'] == 'sticker';
+      try {
+        final compressed = await VMediaCache.compressVideoFile(
+            File(uploadPath),
+            isSticker: isSticker);
+        uploadPath = compressed.path;
+        mime = 'video/mp4';
+        ext = 'mp4';
       } catch (_) {}
     }
 
@@ -741,7 +781,7 @@ class VMediaOutbox {
     await sb.storage.from('chat-media').upload(
           path,
           File(uploadPath),
-          fileOptions: FileOptions(contentType: mime),
+          fileOptions: FileOptions(contentType: mime, upsert: true),
         );
     final url = sb.storage.from('chat-media').getPublicUrl(path);
     await VMediaCache.register(url, uploadPath);
@@ -838,15 +878,13 @@ class VMediaOutbox {
         mime = VMediaCache.detectMime(bytes);
         ext = VMediaCache.extForMime(mime, fallback: 'jpg');
       }
-      if (File(lp).lengthSync() > 1200 * 1024) {
-        try {
-          final raw = await File(lp).readAsBytes();
-          final small = await VMediaCache.resizeImageBytes(raw, maxDim: 1080);
-          lp = await VMediaCache.saveBytes(small, ext: 'png');
-          mime = 'image/png';
-          ext = 'png';
-        } catch (_) {}
-      }
+      try {
+        final compressed = await VMediaCache.compressImageFile(File(lp));
+        lp = compressed.path;
+        mime = 'image/jpeg';
+        ext = 'jpg';
+      } catch (_) {}
+
       final remotePath = '$authorId/${stamp}_$i.$ext';
       await sb.storage.from(bucket).upload(
             remotePath,
@@ -860,7 +898,7 @@ class VMediaOutbox {
 
     String? videoUrl;
     Future<void> uploadVideo() async {
-      final vPath = payload['video_local_path']?.toString() ?? '';
+      var vPath = payload['video_local_path']?.toString() ?? '';
       if (vPath.isEmpty || !File(vPath).existsSync()) return;
       var vMime = payload['video_mime']?.toString() ?? '';
       if (vMime.isEmpty || vMime == 'application/octet-stream') {
@@ -871,6 +909,13 @@ class VMediaOutbox {
       if (vExt == 'bin' || vExt.isEmpty) {
         vExt = VMediaCache.extForMime(vMime, fallback: 'mp4');
       }
+      try {
+        final compressed = await VMediaCache.compressVideoFile(File(vPath));
+        vPath = compressed.path;
+        vMime = 'video/mp4';
+        vExt = 'mp4';
+      } catch (_) {}
+
       final remotePath = '$authorId/${stamp}_v.$vExt';
       await sb.storage.from('post-videos').upload(
             remotePath,
@@ -943,19 +988,32 @@ class VMediaOutbox {
         'sponsor_status': payload['sponsor_status'],
       if (payload['sponsor_note'] != null)
         'sponsor_note': payload['sponsor_note'],
+      if (payload['sponsor_cta'] != null) 'sponsor_cta': payload['sponsor_cta'],
+      if (payload['sponsor_objective'] != null)
+        'sponsor_objective': payload['sponsor_objective'],
+      if (payload['sponsor_duration'] != null)
+        'sponsor_duration': payload['sponsor_duration'],
+      if (payload['sponsor_target_game'] != null)
+        'sponsor_target_game': payload['sponsor_target_game'],
+      if (payload['sponsor_target_country'] != null)
+        'sponsor_target_country': payload['sponsor_target_country'],
     };
 
     final row = await sb.from('posts').insert(insertRow).select().single();
     final real = Map<String, dynamic>.from(row as Map);
 
-    if (payload['sponsor_type'] == 'official' &&
-        payload['sponsor_official_id'] != null) {
+    if (payload['is_sponsored'] == true) {
       try {
         await sb.from('sponsorship_requests').insert({
           'post_id': real['id'],
           'creator_id': authorId,
           'official_id': payload['sponsor_official_id'],
           'note': payload['sponsor_note'],
+          'cta': payload['sponsor_cta'],
+          'objective': payload['sponsor_objective'],
+          'duration': payload['sponsor_duration'],
+          'target_game': payload['sponsor_target_game'],
+          'target_country': payload['sponsor_target_country'],
           'status': 'pending',
         });
       } catch (_) {}
