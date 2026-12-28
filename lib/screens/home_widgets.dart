@@ -116,7 +116,7 @@ class StatusRow extends StatelessWidget {
     Widget circle,
     String label,
     VoidCallback onTap, {
-    double labelSize = 12,
+    double labelSize = 11,
     Widget? badge,
   }) {
     return GestureDetector(
@@ -141,7 +141,7 @@ class StatusRow extends StatelessWidget {
                     ),
                   ),
                   if (badge != null) ...[
-                    const SizedBox(width: 3),
+                    const SizedBox(width: 2),
                     badge,
                   ],
                 ],
@@ -226,7 +226,7 @@ class StatusRow extends StatelessWidget {
       ),
       'Your Status',
       live ? open : () => create(context),
-      labelSize: 11,
+      labelSize: 10.5,
     );
   }
 
@@ -269,7 +269,7 @@ class StatusRow extends StatelessWidget {
           name: name,
           avatar: avatar,
           mine: false),
-      badge: verifiedBadgeFor(p, size: 11),
+      badge: verifiedBadgeFor(p, size: 10),
     );
   }
 }
@@ -1917,9 +1917,9 @@ class PostCard extends StatelessWidget {
     final shownName = isCommunity ? cm['name'].toString() : name;
     final Widget? badge = isCommunity
         ? (cm['is_verified'] == true
-            ? const VerifiedBadge(size: 15)
+            ? const VerifiedBadge(size: 13)
             : null)
-        : verifiedBadgeFor(profile, size: 15);
+        : verifiedBadgeFor(profile, size: 13);
     final body = (post['body'] ?? '').toString();
     final postType = (post['post_type'] ?? 'normal').toString();
     final urls = List<String>.from(post['image_urls'] ?? const []);
@@ -2010,14 +2010,14 @@ class PostCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 15,
+                          fontSize: 14,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
                     if (cm['is_verified'] == true) ...[
-                      const SizedBox(width: 4),
-                      const VerifiedBadge(size: 15),
+                      const SizedBox(width: 3),
+                      const VerifiedBadge(size: 13),
                     ],
                   ],
                 ),
@@ -2110,13 +2110,13 @@ class PostCard extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 15,
+                            fontSize: 14,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
                       if (badge != null) ...[
-                        const SizedBox(width: 3),
+                        const SizedBox(width: 2),
                         badge,
                       ],
                     ],
