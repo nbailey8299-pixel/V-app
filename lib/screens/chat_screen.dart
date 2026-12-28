@@ -88,7 +88,8 @@ class _PresetBackground extends StatelessWidget {
             stops: const [0.0, 0.55, 1.0],
           ),
         ),
-        child: preset.stars ? const CustomPaint(painter: _StarsPainter()) : null,
+        child:
+            preset.stars ? const CustomPaint(painter: _StarsPainter()) : null,
       ),
     );
   }
@@ -112,8 +113,8 @@ class _StarsPainter extends CustomPainter {
     for (var i = 0; i < rnd.length; i++) {
       final o = rnd[i];
       final radius = i % 3 == 0 ? 1.6 : 1.0;
-      canvas.drawCircle(Offset(o.dx * size.width, o.dy * size.height),
-          radius, paint);
+      canvas.drawCircle(
+          Offset(o.dx * size.width, o.dy * size.height), radius, paint);
     }
   }
 
@@ -308,11 +309,9 @@ class _ChatScreenState extends State<ChatScreen> {
           _bubbleColor = _parseColor(r['bubble_color']?.toString());
           _bgColor = _parseColor(r['bg_color']?.toString());
           _bgImageUrl = r['bg_image_url']?.toString();
-          _bubbleOpacity =
-              (r['bubble_opacity'] as num?)?.toDouble() ?? 1.0;
+          _bubbleOpacity = (r['bubble_opacity'] as num?)?.toDouble() ?? 1.0;
           _bgOpacity = (r['bg_opacity'] as num?)?.toDouble() ?? 1.0;
-          _avatarOpacity =
-              (r['avatar_opacity'] as num?)?.toDouble() ?? 1.0;
+          _avatarOpacity = (r['avatar_opacity'] as num?)?.toDouble() ?? 1.0;
           _presetIndex = -1;
         });
       }
@@ -1417,8 +1416,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                const Text('Themes',
-                    style: TextStyle(color: _grey, fontSize: 12)),
+                const Text('Themes', style: TextStyle(color: _grey, fontSize: 12)),
                 const SizedBox(height: 8),
                 SizedBox(
                   height: 76,
@@ -1767,20 +1765,12 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _timestampRow(Map<String, dynamic> m, {bool light = false}) {
-    final mine = m['sender_id'] == _me;
     final pending = m['_pending'] == true;
     final edited = m['edited_at'] != null;
     final createdDt =
         DateTime.tryParse(m['created_at'].toString())?.toLocal() ??
             DateTime.now();
     final time = TimeOfDay.fromDateTime(createdDt).format(context);
-    final created = createdDt.toUtc();
-    final read = DateTime.tryParse('${_receipt?['last_read_at']}')?.toUtc();
-    final inChat = DateTime.tryParse('${_receipt?['in_chat_at']}')?.toUtc();
-    final online = _receipt?['is_online'] == true;
-    final viewed = read != null && !read.isBefore(created);
-    final nowInChat = inChat != null &&
-        DateTime.now().toUtc().difference(inChat).inSeconds < 35;
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -1798,10 +1788,6 @@ class _ChatScreenState extends State<ChatScreen> {
               fontSize: 8.8,
             ),
           ),
-          if (mine) ...[
-            const SizedBox(width: 4),
-            VReceipt(online: online, viewed: viewed, inChat: nowInChat),
-          ],
         ],
       ],
     );
@@ -2411,14 +2397,6 @@ class _ChatScreenState extends State<ChatScreen> {
                             ),
                           ),
                           IconButton(
-                            onPressed: () {
-                              FocusScope.of(context).unfocus();
-                              setState(() => _recording = true);
-                            },
-                            icon: const Icon(Icons.mic_none_rounded,
-                                color: Colors.white70, size: 22),
-                          ),
-                          IconButton(
                             onPressed: _pickSticker,
                             icon: const Icon(
                                 Icons.sentiment_satisfied_alt_rounded,
@@ -2431,7 +2409,12 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                   const SizedBox(width: 8),
                   GestureDetector(
-                    onTap: has && !_sending ? _send : null,
+                    onTap: has
+                        ? (_sending ? null : _send)
+                        : () {
+                            FocusScope.of(context).unfocus();
+                            setState(() => _recording = true);
+                          },
                     child: Container(
                       width: 44,
                       height: 44,
@@ -2446,10 +2429,12 @@ class _ChatScreenState extends State<ChatScreen> {
                                   strokeWidth: 2, color: Colors.black),
                             )
                           : Icon(
-                              _editingId != null
-                                  ? Icons.check
-                                  : Icons.arrow_upward_rounded,
-                              color: has ? Colors.black : Colors.white54,
+                              has
+                                  ? (_editingId != null
+                                      ? Icons.check_rounded
+                                      : Icons.arrow_upward_rounded)
+                                  : Icons.mic_none_rounded,
+                              color: has ? Colors.black : Colors.white70,
                             ),
                     ),
                   ),
