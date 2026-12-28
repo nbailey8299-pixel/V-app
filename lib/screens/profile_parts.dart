@@ -27,16 +27,22 @@ const _shortNames = {
 String shortGame(String game) =>
     _shortNames[game.toLowerCase().trim()] ?? game;
 
+const _postCols =
+    'id, author_id, community_id, body, image_urls, image_ratios, video_url, '
+    'video_trim_start_ms, video_trim_end_ms, created_at, game_tags, '
+    'post_type, poll_options, poll_ends_at, challenge_target_community_id, '
+    'tournament_id, audio_url, audio_name, link, is_sponsored, sponsor_type, '
+    'sponsor_official_id, sponsor_status, sponsor_note, allow_comments';
+
+const _authorJoin =
+    'profiles!author_id(username, display_name, avatar_url, is_verified, '
+    'account_type, paid_verified_until)';
+
 Future<List<Map<String, dynamic>>> loadProfilePosts(String uid) async {
   final sb = Supabase.instance.client;
   final rows = await sb
       .from('posts')
-      .select(
-        'id, author_id, body, image_urls, image_ratios, video_url, '
-        'video_trim_start_ms, video_trim_end_ms, created_at, '
-        'profiles!author_id(username, display_name, avatar_url, is_verified, '
-        'account_type, paid_verified_until)',
-      )
+      .select('$_postCols, $_authorJoin')
       .eq('author_id', uid)
       .order('created_at', ascending: false)
       .limit(30);
@@ -50,10 +56,7 @@ Future<List<Map<String, dynamic>>> loadReposts(String uid) async {
   final rows = await Supabase.instance.client
       .from('reposts')
       .select(
-        'posts!post_id(id, author_id, body, image_urls, image_ratios, '
-        'video_url, video_trim_start_ms, video_trim_end_ms, created_at, '
-        'profiles!author_id(username, display_name, avatar_url, is_verified, '
-        'account_type, paid_verified_until))',
+        'posts!post_id($_postCols, $_authorJoin)',
       )
       .eq('user_id', uid)
       .order('created_at', ascending: false)
@@ -94,6 +97,30 @@ Future<List<Map<String, dynamic>>> _withExtras(
         s['post_id'].toString(): Map<String, dynamic>.from(s as Map),
     };
   } catch (_) {}
+
+  // communities
+  final commIds = {
+    for (final p in posts)
+      if (p['community_id'] != null) p['community_id'].toString()
+  }.toList();
+  if (commIds.isNotEmpty) {
+    try {
+      final comms = await sb
+          .from('communities')
+          .select('id, name, avatar_url, is_verified, is_private')
+          .inFilter('id', commIds);
+      final map = {
+        for (final c in comms)
+          c['id'].toString(): Map<String, dynamic>.from(c as Map),
+      };
+      for (final p in posts) {
+        final cid = p['community_id']?.toString();
+        if (cid != null && map.containsKey(cid)) {
+          p['communities'] = map[cid];
+        }
+      }
+    } catch (_) {}
+  }
 
   for (final p in posts) {
     final id = p['id'].toString();
