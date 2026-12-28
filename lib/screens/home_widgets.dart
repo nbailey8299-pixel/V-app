@@ -1801,15 +1801,16 @@ class PostCard extends StatelessWidget {
                   vCopyLink(context, link);
                 },
               ),
-              ListTile(
-                leading: const Icon(Icons.sync_rounded, color: Colors.white),
-                title: const Text('Repost',
-                    style: TextStyle(color: Colors.white)),
-                onTap: () {
-                  Navigator.of(sheet).pop();
-                  _toggleRepost(context);
-                },
-              ),
+              if (!mine)
+                ListTile(
+                  leading: const Icon(Icons.sync_rounded, color: Colors.white),
+                  title: const Text('Repost',
+                      style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    Navigator.of(sheet).pop();
+                    _toggleRepost(context);
+                  },
+                ),
               if (mine)
                 ListTile(
                   leading:
@@ -1845,12 +1846,12 @@ class PostCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7),
         decoration: BoxDecoration(
-          color: _vBlue.withOpacity(0.92),
+          color: const Color(0xFF6B92F2),
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.white.withOpacity(0.18), width: 1),
+          border: Border.all(color: const Color(0xFFDCE4FF), width: 1.2),
           boxShadow: const [
             BoxShadow(
-              color: Color(0x33000000),
+              color: Color(0x44000000),
               blurRadius: 6,
               offset: Offset(0, 2),
             ),
@@ -1872,19 +1873,19 @@ class PostCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.55),
+        color: Colors.black.withOpacity(0.52),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withOpacity(0.14), width: 0.8),
+        border: Border.all(color: Colors.white.withOpacity(0.22), width: 0.9),
       ),
       child: const Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.campaign_rounded, color: Colors.white70, size: 13),
-          SizedBox(width: 5),
+          Icon(Icons.campaign_rounded, color: Colors.white70, size: 12.5),
+          SizedBox(width: 4.5),
           Text(
             'Sponsored',
             style: TextStyle(
-              color: Colors.white70,
+              color: Color(0xFFE6E6E6),
               fontSize: 10.5,
               fontWeight: FontWeight.w500,
               letterSpacing: 0.2,
