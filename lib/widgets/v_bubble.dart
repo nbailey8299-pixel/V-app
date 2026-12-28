@@ -108,3 +108,56 @@ class VReceipt extends StatelessWidget {
     return const Icon(Icons.done_rounded, size: 13, color: _grey);
   }
 }
+
+class VWhatsAppReactionBadge extends StatelessWidget {
+  const VWhatsAppReactionBadge({
+    super.key,
+    required this.counts,
+    required this.mine,
+    this.onTap,
+  });
+
+  final Map<String, int> counts;
+  final Set<String> mine;
+  final void Function(String emoji)? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    if (counts.isEmpty) return const SizedBox.shrink();
+    final entries = counts.entries.toList();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A1A1E),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF2C2C33)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final e in entries.take(3)) ...[
+            GestureDetector(
+              onTap: () => onTap?.call(e.key),
+              child: Text(
+                e.key,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: mine.contains(e.key) ? Colors.white : Colors.white70,
+                ),
+              ),
+            ),
+            if (e.value > 1)
+              Padding(
+                padding: const EdgeInsets.only(left: 2),
+                child: Text(
+                  '${e.value}',
+                  style: const TextStyle(color: _grey, fontSize: 10),
+                ),
+              ),
+            const SizedBox(width: 2),
+          ],
+        ],
+      ),
+    );
+  }
+}
