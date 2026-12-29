@@ -14,6 +14,7 @@ typedef TileWrap = Widget Function(int index, Widget tile);
 
 const _red = Color(0xFFFF3B4F);
 const _iconWhite = Color(0xE6FFFFFF);
+const _actionIconSize = 24.0;
 
 class PostEngagement extends StatefulWidget {
   const PostEngagement({
@@ -465,7 +466,7 @@ class _PostEngagementState extends State<PostEngagement> {
       child: Icon(
         _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
         key: ValueKey(_liked),
-        size: 24,
+        size: _actionIconSize,
         color: _liked ? _red : _iconWhite,
       ),
     );
@@ -548,7 +549,10 @@ class _PostEngagementState extends State<PostEngagement> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
         child: Row(children: [
           _action(_heart(), () => _setLiked(!_liked)),
-          _action(const VBubbleIcon(size: 24, color: _iconWhite), _openComments),
+          _action(
+            const VBubbleIcon(size: 26, color: _iconWhite),
+            _openComments,
+          ),
           const Spacer(),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -557,7 +561,7 @@ class _PostEngagementState extends State<PostEngagement> {
               padding: EdgeInsets.symmetric(vertical: 8, horizontal: 4),
               child: Icon(
                 Icons.reply_rounded,
-                size: 24,
+                size: _actionIconSize,
                 color: _iconWhite,
               ),
             ),

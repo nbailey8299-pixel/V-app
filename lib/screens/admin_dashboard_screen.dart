@@ -215,8 +215,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     }
   }
 
-  // ---------- helpers ----------
-
   Map<String, Map<String, dynamic>> get _profileById =>
       {for (final p in _profiles) p['id'].toString(): p};
 
@@ -333,7 +331,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   Future<void> _promptBan(String uid, String label) async {
     final reasonCtrl = TextEditingController();
-    // 0 = permanent sentinel (null can't display as selected in DropdownButton)
     int days = 7;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -716,8 +713,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  // ---------- shadowban / warnings / transfer / maintenance ----------
-
   Future<void> _shadowToggle(String uid) async {
     if (_shadowBans.contains(uid)) {
       _shadowBans.remove(uid);
@@ -745,7 +740,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     setState(() {});
   }
 
-  Future<void> _warn(String uid) async {
+  Future<void> _warnUser(String uid) async {
     final ctrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
@@ -888,8 +883,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       _undoSnapshot = null;
     });
   }
-
-  // ---------- build ----------
 
   @override
   Widget build(BuildContext context) {
@@ -1153,8 +1146,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         ),
       );
 
-  // ---------- Overview ----------
-
   Widget _buildOverview() {
     return RefreshIndicator(
       onRefresh: _loadAll,
@@ -1269,8 +1260,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       ),
     );
   }
-
-  // ---------- Users ----------
 
   Widget _buildUsers() {
     final profiles = _profileById;
@@ -1536,7 +1525,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                             fontWeight: FontWeight.w600)),
                   ),
                 _miniBtn('Ban', _danger, () => _promptBan(uid, display)),
-                _miniBtn('Warn', _warn, () => _warn(uid)),
+                _miniBtn('Warn', _warn, () => _warnUser(uid)),
                 _miniBtn(_shadowBans.contains(uid) ? 'Unshadow' : 'Shadow',
                     _muted, () => _shadowToggle(uid)),
                 _miniBtn('Logins ($loginCount)', _muted,
@@ -1647,8 +1636,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           ],
         ),
       );
-
-  // ---------- Verification ----------
 
   Widget _buildVerification() => Column(
         children: [
@@ -1921,8 +1908,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  // ---------- Communities ----------
-
   Widget _buildCommunities() {
     final profiles = _profileById;
     final filtered = _communities.where((c) {
@@ -2079,8 +2064,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       ],
     );
   }
-
-  // ---------- Posts ----------
 
   Widget _buildPosts() {
     final profiles = _profileById;
@@ -2290,8 +2273,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  // ---------- Reports & Bans ----------
-
   Widget _buildReportsBans() {
     return RefreshIndicator(
       onRefresh: _loadAll,
@@ -2487,8 +2468,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  // ---------- Sponsorships ----------
-
   Widget _buildSponsors() {
     if (_sponsors.isEmpty) {
       return const Center(
@@ -2587,8 +2566,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       },
     );
   }
-
-  // ---------- Algorithm ----------
 
   Widget _buildAlgorithm() {
     final w = {
@@ -2795,8 +2772,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  // ---------- Flags ----------
-
   Widget _buildFlags() {
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -2857,8 +2832,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  // ---------- Groups ----------
-
   Widget _buildGroups() {
     if (_groups.isEmpty) {
       return const Center(
@@ -2916,8 +2889,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       },
     );
   }
-
-  // ---------- Purchases ----------
 
   Widget _buildPurchases() {
     if (_purchases.isEmpty) {
@@ -3005,8 +2976,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  // ---------- Logs ----------
-
   Widget _buildLogs() {
     if (_logs.isEmpty) {
       return const Center(
@@ -3064,8 +3033,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       ),
     );
   }
-
-  // ---------- System & Health ----------
 
   Widget _buildSystem() {
     return ListView(

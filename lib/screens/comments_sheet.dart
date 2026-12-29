@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/v_rich_text.dart';
 import '../widgets/v_skeleton.dart';
+import '../widgets/v_tag_autocomplete.dart';
 import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -76,7 +77,7 @@ class _CommentsBody extends StatefulWidget {
 
 class _CommentsBodyState extends State<_CommentsBody> {
   final _sb = Supabase.instance.client;
-  final _input = TextEditingController();
+  final _input = VTagController();
   final _picker = ImagePicker();
   List<Map<String, dynamic>> _all = [];
   Set<String> _myLikes = {};
@@ -228,6 +229,7 @@ class _CommentsBodyState extends State<_CommentsBody> {
       }
       await _sb.from('comments').insert({
         'post_id': widget.postId,
+        'author_id': _sb.auth.currentUser!.id,
         'body': text,
         'parent_id': parentId,
         if (imageUrl != null) 'image_url': imageUrl,
@@ -269,7 +271,10 @@ class _CommentsBodyState extends State<_CommentsBody> {
             .eq('comment_id', id)
             .eq('user_id', _sb.auth.currentUser!.id);
       } else {
-        await _sb.from('comment_likes').insert({'comment_id': id});
+        await _sb.from('comment_likes').insert({
+          'comment_id': id,
+          'user_id': _sb.auth.currentUser!.id,
+        });
       }
     } on PostgrestException catch (e) {
       if (e.code != '23505') _undoLike(id, has);
@@ -657,20 +662,17 @@ class _CommentsBodyState extends State<_CommentsBody> {
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(8, 8, 12, 10),
-          child: Row(children: [
-            IconButton(
-              onPressed: _sending || _uploading ? null : _pickImage,
-              icon: const Icon(Icons.image_outlined, color: Colors.white70),
-            ),
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: BoxDecoration(
-                  color: _fill,
-                  borderRadius: BorderRadius.circular(26),
-                ),
-                child: TextField(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              IconButton(
+                onPressed: _sending || _uploading ? null : _pickImage,
+                icon: const Icon(Icons.image_outlined, color: Colors.white70),
+              ),
+              Expanded(
+                child: VTagInput(
                   controller: _input,
+                  stripPlacement: VTagStripPlacement.above,
                   onChanged: (_) => setState(() {}),
                   maxLength: 1000,
                   minLines: 1,
@@ -683,34 +685,46 @@ class _CommentsBodyState extends State<_CommentsBody> {
                           maxLength}) =>
                       null,
                   decoration: const InputDecoration(
+                    filled: true,
+                    fillColor: _fill,
                     border: InputBorder.none,
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(26)),
+                      borderSide: BorderSide.none,
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(26)),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     hintText: 'Add a comment...',
                     hintStyle: TextStyle(color: _grey),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            GestureDetector(
-              onTap: canSend ? _send : null,
-              child: Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: canSend ? Colors.white : _fill,
-                  shape: BoxShape.circle,
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: canSend ? _send : null,
+                child: Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: canSend ? Colors.white : _fill,
+                    shape: BoxShape.circle,
+                  ),
+                  child: _sending
+                      ? const Padding(
+                          padding: EdgeInsets.all(13),
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.black),
+                        )
+                      : Icon(Icons.arrow_upward,
+                          color: canSend ? Colors.black : _grey),
                 ),
-                child: _sending
-                    ? const Padding(
-                        padding: EdgeInsets.all(13),
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.black),
-                      )
-                    : Icon(Icons.arrow_upward,
-                        color: canSend ? Colors.black : _grey),
               ),
-            ),
-          ]),
+            ],
+          ),
         ),
       ),
     ]);

@@ -8,7 +8,7 @@ import '../screens/search_screen.dart';
 import '../v_links.dart';
 
 const _linkColor = Color(0xFFD5DAE3);
-const _hashtagColor = Color(0xFF9BA3B0);
+const _tagColor = Color(0xFF22C55E);
 
 class VRichText extends StatefulWidget {
   const VRichText(
@@ -111,6 +111,10 @@ class _VRichTextState extends State<VRichText> {
       decoration: TextDecoration.underline,
       decorationColor: _linkColor,
     );
+    final tagStyle = base.copyWith(
+      color: _tagColor,
+      fontWeight: FontWeight.w600,
+    );
 
     final pattern = RegExp(
       r'(v://[A-Za-z0-9_\-/?#=&.%]+|https?://[^\s]+|@[A-Za-z0-9_.]+|#[A-Za-z0-9_]+)',
@@ -143,12 +147,11 @@ class _VRichTextState extends State<VRichText> {
 
       spans.add(TextSpan(
         text: token,
-        style: (isVLink || isHttp || isMention)
+        style: (isVLink || isHttp)
             ? linkStyle
-            : base.copyWith(
-                color: _hashtagColor,
-                fontWeight: FontWeight.w600,
-              ),
+            : (isMention || isHashtag)
+                ? tagStyle
+                : null,
         recognizer: rec,
       ));
       start = m.end;

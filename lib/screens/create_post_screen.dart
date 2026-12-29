@@ -15,6 +15,7 @@ import '../offline_cache.dart';
 import '../v_image_crop.dart';
 import '../v_media_fast.dart';
 import '../widgets/auth_kit.dart' show showAuthError;
+import '../widgets/v_tag_autocomplete.dart';
 import 'sponsor_post_screen.dart';
 
 const _grey = Color(0xFF8A8A90);
@@ -108,7 +109,7 @@ class CreatePostScreen extends StatefulWidget {
 class _CreatePostScreenState extends State<CreatePostScreen> {
   final _sb = Supabase.instance.client;
   final _picker = ImagePicker();
-  final _text = TextEditingController();
+  final _text = VTagController();
   final List<_Pic> _pics = [];
   final _rec = AudioRecorder();
 
@@ -1014,7 +1015,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                       ],
                     ),
                     const SizedBox(height: 14),
-                    TextField(
+                    VTagInput(
                       controller: _text,
                       autofocus: true,
                       minLines: 3,
