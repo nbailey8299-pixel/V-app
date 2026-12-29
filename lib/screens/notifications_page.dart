@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../offline_cache.dart';
 import 'community_screen.dart';
 import 'home_widgets.dart' show VAvatar;
-import 'offline_cache.dart';
 import 'post_view_screen.dart';
 import 'profile_screen.dart';
 import 'verified_badge.dart';
@@ -1011,8 +1011,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
         }
       }
       if (foundKey == null) {
-        final key =
-            '$type|$actor|${n['created_at'].toString()}';
+        final key = '$type|$actor|${n['created_at'].toString()}';
         buckets[key] = [n];
       } else {
         buckets[foundKey]!.add(n);
