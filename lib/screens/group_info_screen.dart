@@ -1,5 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../v_links.dart';
@@ -137,6 +140,332 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     await Clipboard.setData(
         ClipboardData(text: vGroupLink(widget.conversationId)));
     if (mounted) vToast(context, 'Group link copied');
+  }
+
+  Future<String?> _uploadToBucket(
+      String bucket, String path, Uint8List bytes) async {
+    try {
+      await _sb.storage.from(bucket).uploadBinary(
+            path,
+            bytes,
+            fileOptions: const FileOptions(contentType: 'image/jpeg'),
+          );
+      return _sb.storage.from(bucket).getPublicUrl(path);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _openEditGroup() async {
+    final c = _conv ?? const {};
+    final s = _state ?? const {};
+    final nameCtrl = TextEditingController(
+        text: (s['name'] ?? c['name'] ?? '').toString());
+    final descCtrl = TextEditingController(
+        text: (s['description'] ?? c['description'] ?? '').toString());
+
+    String avatarUrl = (s['avatar_url'] ?? c['avatar_url'] ?? '').toString();
+    String bannerUrl = (c['banner_url'] ?? '').toString();
+    XFile? avatarFile;
+    XFile? bannerFile;
+    bool saving = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF14151A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, setS) {
+          Future<void> save() async {
+            if (saving) return;
+            setS(() => saving = true);
+            final stamp = DateTime.now().millisecondsSinceEpoch;
+            String finalAvatar = avatarUrl;
+            String finalBanner = bannerUrl;
+
+            try {
+              if (avatarFile != null) {
+                final bytes = await avatarFile!.readAsBytes();
+                final url = await _uploadToBucket(
+                  'avatars',
+                  'groups/${widget.conversationId}_$stamp.jpg',
+                  bytes,
+                );
+                if (url != null) finalAvatar = url;
+              }
+              if (bannerFile != null) {
+                final bytes = await bannerFile!.readAsBytes();
+                final url = await _uploadToBucket(
+                  'banners',
+                  'groups/${widget.conversationId}_$stamp.jpg',
+                  bytes,
+                );
+                if (url != null) finalBanner = url;
+              }
+            } catch (_) {}
+
+            final patch = <String, dynamic>{
+              'name': nameCtrl.text.trim().isEmpty
+                  ? 'Group'
+                  : nameCtrl.text.trim(),
+              'description': descCtrl.text.trim(),
+              if (finalAvatar.isNotEmpty) 'avatar_url': finalAvatar,
+              if (finalBanner.isNotEmpty) 'banner_url': finalBanner,
+            };
+
+            try {
+              await _sb
+                  .from('conversations')
+                  .update(patch)
+                  .eq('id', widget.conversationId);
+              if (mounted && sheet.mounted) Navigator.pop(sheet);
+              vToast(context, 'Group updated');
+              await _load();
+            } catch (_) {
+              if (sheet.mounted) setS(() => saving = false);
+              vToast(context, 'Could not update group.');
+            }
+          }
+
+          return Padding(
+            padding: EdgeInsets.only(
+                bottom: MediaQuery.of(sheet).viewInsets.bottom),
+            child: SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Center(
+                      child: Text('Edit group info',
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700)),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: nameCtrl,
+                      maxLength: 50,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: const InputDecoration(
+                        labelText: 'Group name',
+                        labelStyle: TextStyle(color: _grey),
+                        counterStyle: TextStyle(color: _grey),
+                        enabledBorder: UnderlineInputBorder(
+                            borderSide: BorderSide(color: _line)),
+                        focusedBorder: UnderlineInputBorder(
+                            borderSide: BorderSide(color: Colors.white)),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: descCtrl,
+                      maxLines: 3,
+                      maxLength: 200,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: const InputDecoration(
+                        labelText: 'Description',
+                        labelStyle: TextStyle(color: _grey),
+                        counterStyle: TextStyle(color: _grey),
+                        enabledBorder: UnderlineInputBorder(
+                            borderSide: BorderSide(color: _line)),
+                        focusedBorder: UnderlineInputBorder(
+                            borderSide: BorderSide(color: Colors.white)),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        ChatAvatar(
+                          url: avatarUrl.isEmpty ? null : avatarUrl,
+                          size: 48,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () async {
+                              final x = await ImagePicker().pickImage(
+                                  source: ImageSource.gallery,
+                                  maxWidth: 1080,
+                                  imageQuality: 75);
+                              if (x != null) {
+                                setS(() => avatarFile = x);
+                              }
+                            },
+                            child: Text(
+                              avatarFile != null
+                                  ? 'Avatar selected'
+                                  : 'Change avatar',
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final x = await ImagePicker().pickImage(
+                              source: ImageSource.gallery,
+                              maxWidth: 1280,
+                              imageQuality: 75);
+                          if (x != null) {
+                            setS(() => bannerFile = x);
+                          }
+                        },
+                        child: Text(
+                          bannerFile != null
+                              ? 'Banner selected'
+                              : 'Change banner',
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: Colors.black),
+                        onPressed: saving ? null : save,
+                        child: saving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.black),
+                              )
+                            : const Text('Save changes',
+                                style: TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openGroupSettings() async {
+    bool muted = false;
+    try {
+      final r = await _sb
+          .from('chat_mutes')
+          .select('muted')
+          .eq('user_id', _me)
+          .eq('conversation_id', widget.conversationId)
+          .maybeSingle();
+      muted = r?['muted'] == true;
+    } catch (_) {}
+
+    bool locked = _conv?['locked'] == true;
+    bool isPrivate = _conv?['is_private'] == true;
+
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF14151A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, setS) {
+          Future<void> setMuted(bool v) async {
+            setS(() => muted = v);
+            try {
+              await _sb.rpc('mute_chat',
+                  params: {'p_cid': widget.conversationId, 'p_muted': v});
+              if (sheet.mounted) setS(() => muted = v);
+            } catch (_) {
+              if (sheet.mounted) setS(() => muted = !v);
+              vToast(context, 'Could not update mute.');
+            }
+          }
+
+          Future<void> setLocked(bool v) async {
+            setS(() => locked = v);
+            try {
+              await _sb
+                  .from('conversations')
+                  .update({'locked': v}).eq('id', widget.conversationId);
+              if (sheet.mounted) setS(() => locked = v);
+              _load();
+            } catch (_) {
+              if (sheet.mounted) setS(() => locked = !v);
+              vToast(context, 'Could not update.');
+            }
+          }
+
+          Future<void> setPrivate(bool v) async {
+            setS(() => isPrivate = v);
+            try {
+              await _sb
+                  .from('conversations')
+                  .update({'is_private': v}).eq('id', widget.conversationId);
+              if (sheet.mounted) setS(() => isPrivate = v);
+              _load();
+            } catch (_) {
+              if (sheet.mounted) setS(() => isPrivate = !v);
+              vToast(context, 'Could not update.');
+            }
+          }
+
+          return SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 14),
+                const Text('Group settings',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  title: const Text('Mute notifications',
+                      style: TextStyle(color: Colors.white)),
+                  value: muted,
+                  activeThumbColor: Colors.black,
+                  activeTrackColor: Colors.white,
+                  onChanged: setMuted,
+                ),
+                if (_canManage) ...[
+                  SwitchListTile(
+                    title: const Text('Only admins can send messages',
+                        style: TextStyle(color: Colors.white)),
+                    value: locked,
+                    activeThumbColor: Colors.black,
+                    activeTrackColor: Colors.white,
+                    onChanged: setLocked,
+                  ),
+                  SwitchListTile(
+                    title: const Text('Private group',
+                        style: TextStyle(color: Colors.white)),
+                    value: isPrivate,
+                    activeThumbColor: Colors.black,
+                    activeTrackColor: Colors.white,
+                    onChanged: setPrivate,
+                  ),
+                ],
+                const SizedBox(height: 10),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _openAddMembers() async {
@@ -308,6 +637,39 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     }
   }
 
+  Future<void> _leaveGroup() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        backgroundColor: const Color(0xFF111111),
+        title:
+            const Text('Leave group?', style: TextStyle(color: Colors.white)),
+        content: const Text('You will stop receiving messages from this group.',
+            style: TextStyle(color: _grey)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child:
+                  const Text('Cancel', style: TextStyle(color: Colors.white))),
+          TextButton(
+              onPressed: () => Navigator.pop(d, true),
+              child: const Text('Leave',
+                  style: TextStyle(color: Color(0xFFFF6B6B)))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _sb.rpc('leave_group_or_delete', params: {
+        'p_cid': widget.conversationId,
+        'p_delete': false,
+      });
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (_) {
+      vToast(context, 'Could not leave group.');
+    }
+  }
+
   Future<void> _memberMenu(Map<String, dynamic> m) async {
     final uid = m['user_id'].toString();
     final isOwnerTarget = uid == _ownerId || m['role'] == 'owner';
@@ -394,14 +756,38 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             icon: const Icon(Icons.more_vert, color: Colors.white),
             color: const Color(0xFF14151A),
             onSelected: (v) {
-              if (v == 'refresh') _load();
+              if (v == 'info') {
+                _load();
+                vToast(context, 'Group info refreshed');
+              }
+              if (v == 'edit') _openEditGroup();
+              if (v == 'settings') _openGroupSettings();
+              if (v == 'leave') _leaveGroup();
               if (v == 'delete') _deleteGroup();
             },
             itemBuilder: (_) => [
               const PopupMenuItem(
-                value: 'refresh',
-                child: Text('Refresh', style: TextStyle(color: Colors.white)),
+                value: 'info',
+                child: Text('Group info',
+                    style: TextStyle(color: Colors.white)),
               ),
+              if (_canManage)
+                const PopupMenuItem(
+                  value: 'edit',
+                  child:
+                      Text('Edit group', style: TextStyle(color: Colors.white)),
+                ),
+              const PopupMenuItem(
+                value: 'settings',
+                child:
+                    Text('Settings', style: TextStyle(color: Colors.white)),
+              ),
+              if (!_isOwner)
+                const PopupMenuItem(
+                  value: 'leave',
+                  child: Text('Leave group',
+                      style: TextStyle(color: Color(0xFFFF6B6B))),
+                ),
               if (_canManage)
                 const PopupMenuItem(
                   value: 'delete',

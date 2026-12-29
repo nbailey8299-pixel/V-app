@@ -409,20 +409,24 @@ class _LivePill extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       height: 26,
-      padding: const EdgeInsets.symmetric(horizontal: 11),
-      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: color, width: 1.4),
       ),
-      child: Text(
-        'LIVE',
-        style: TextStyle(
-          color: color,
-          fontSize: 10.5,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.4,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'LIVE',
+            style: TextStyle(
+              color: color,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.4,
+            ),
+          ),
+        ],
       ),
     );
   }
