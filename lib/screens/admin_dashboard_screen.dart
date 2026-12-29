@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -16,24 +17,22 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   bool _loading = true;
   String? _error;
   int _section = 0;
+
   String _userSearch = '';
   bool _onlineOnly = false;
   int _verifyTab = 0;
   String _postFilter = 'all';
   String _communitySearch = '';
 
-  // NEW: bulk selections, undo backup, shadowbans
   final Set<String> _selReports = {};
   final Set<String> _selPosts = {};
   Map<String, dynamic>? _undoSnapshot;
   String? _undoAction;
   final Set<String> _shadowBans = {};
 
-  // NEW: thresholds & maintenance
   int _autoHideThreshold = 5;
   bool _maintenance = false;
 
-  // NEW: abuse series (mock)
   final List<double> _abuseSeries =
       List.generate(12, (i) => 0.2 + 0.5 * math.sin(i / 2));
 
@@ -74,6 +73,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       _loading = true;
       _error = null;
     });
+
     try {
       final authRaw = await _supabase.rpc('admin_list_auth_users');
       final profilesRaw = await _supabase
@@ -81,8 +81,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           .select(
               'id, username, display_name, avatar_url, account_type, is_verified, verified_at, paid_verified_until, device_id')
           .limit(500);
-      final presenceRaw =
-          await _supabase.from('user_presence').select('user_id, last_seen').limit(1000);
+      final presenceRaw = await _supabase
+          .from('user_presence')
+          .select('user_id, last_seen')
+          .limit(1000);
       final loginRaw = await _supabase
           .from('user_login_logs')
           .select('user_id, provider, device_info, logged_in_at')
@@ -132,19 +134,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             .limit(100);
         sponsors = [for (final r in sr) Map<String, dynamic>.from(r as Map)];
       } catch (_) {}
-
       List<Map<String, dynamic>> flags = [];
       try {
         final fr = await _supabase.from('feature_flags').select('*');
         flags = [for (final r in fr) Map<String, dynamic>.from(r as Map)];
       } catch (_) {}
-
       List<Map<String, dynamic>> weights = [];
       try {
         final wr = await _supabase.from('algorithm_weights').select('*');
         weights = [for (final r in wr) Map<String, dynamic>.from(r as Map)];
       } catch (_) {}
-
       List<Map<String, dynamic>> boosts = [];
       try {
         final br = await _supabase
@@ -154,7 +153,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             .limit(50);
         boosts = [for (final r in br) Map<String, dynamic>.from(r as Map)];
       } catch (_) {}
-
       List<Map<String, dynamic>> groups = [];
       try {
         final g = await _supabase
@@ -165,7 +163,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             .limit(100);
         groups = [for (final r in g) Map<String, dynamic>.from(r as Map)];
       } catch (_) {}
-
       List<Map<String, dynamic>> impersonations = [];
       try {
         final ir = await _supabase
@@ -177,7 +174,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         impersonations = [for (final r in ir) Map<String, dynamic>.from(r as Map)];
       } catch (_) {}
 
-      // cache maintenance + threshold locally from flags if exists
       bool maint = false;
       int threshold = 5;
       for (final f in flags) {
@@ -219,7 +215,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     }
   }
 
-  // ---------- helpers (same as original) ----------
+  // ---------- helpers ----------
+
   Map<String, Map<String, dynamic>> get _profileById =>
       {for (final p in _profiles) p['id'].toString(): p};
 
@@ -241,7 +238,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   bool _isInactive14d(Map<String, dynamic> authUser, DateTime? lastSeen) {
     final raw = authUser['last_sign_in_at']?.toString();
-    final last = lastSeen ?? (raw != null ? DateTime.tryParse(raw)?.toLocal() : null);
+    final last =
+        lastSeen ?? (raw != null ? DateTime.tryParse(raw)?.toLocal() : null);
     if (last == null) return true;
     return DateTime.now().difference(last).inDays >= 14;
   }
@@ -251,7 +249,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   List<Map<String, dynamic>> get _verifiedNormalProfiles => _profiles
       .where((p) =>
-          p['is_verified'] == true && p['account_type']?.toString() != 'official')
+          p['is_verified'] == true &&
+          p['account_type']?.toString() != 'official')
       .toList();
 
   List<Map<String, dynamic>> get _officialProfiles => _profiles
@@ -260,7 +259,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   int get _onlineCount {
     final seen = _lastSeenById;
-    return _authUsers.where((u) => _isOnline(seen[u['user_id']?.toString()])).length;
+    return _authUsers
+        .where((u) => _isOnline(seen[u['user_id']?.toString()]))
+        .length;
   }
 
   int get _inactiveCount {
@@ -277,7 +278,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       _reports.where((r) => (r['status'] ?? '') == 'open').length;
 
   int get _flaggedPosts => _posts
-      .where((p) => p['is_flagged'] == true || (p['moderation_status'] ?? '') == 'flagged')
+      .where((p) =>
+          p['is_flagged'] == true ||
+          (p['moderation_status'] ?? '') == 'flagged')
       .length;
 
   int get _pendingSponsors =>
@@ -330,7 +333,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   Future<void> _promptBan(String uid, String label) async {
     final reasonCtrl = TextEditingController();
-    int? days = 7;
+    // 0 = permanent sentinel (null can't display as selected in DropdownButton)
+    int days = 7;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -349,7 +353,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              DropdownButtonFormField<int?>(
+              DropdownButtonFormField<int>(
                 value: days,
                 dropdownColor: _card,
                 style: const TextStyle(color: Colors.white),
@@ -361,9 +365,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   DropdownMenuItem(value: 1, child: Text('1 day')),
                   DropdownMenuItem(value: 7, child: Text('7 days')),
                   DropdownMenuItem(value: 30, child: Text('30 days')),
-                  DropdownMenuItem(value: null, child: Text('Permanent')),
+                  DropdownMenuItem(value: 0, child: Text('Permanent')),
                 ],
-                onChanged: (v) => setD(() => days = v),
+                onChanged: (v) => setD(() => days = v ?? 7),
               ),
             ],
           ),
@@ -384,11 +388,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     if (confirmed != true) return;
     final reason =
         reasonCtrl.text.trim().isEmpty ? 'Admin action' : reasonCtrl.text.trim();
+    final durationDays = days == 0 ? null : days;
     await _runAction(
       () => _supabase.rpc('admin_ban_user', params: {
         'target_uid': uid,
         'reason': reason,
-        'duration_days': days,
+        'duration_days': durationDays,
       }),
       'User banned',
     );
@@ -569,7 +574,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(l['device_info']?.toString() ?? 'Device',
+                                  Text(
+                                      l['device_info']?.toString() ?? 'Device',
                                       style: const TextStyle(
                                           color: Colors.white, fontSize: 13)),
                                   Text('Provider: ${l['provider'] ?? 'app'}',
@@ -680,7 +686,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               constraints: const BoxConstraints(maxWidth: 200),
               child: Text(rawPath,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                  style: const TextStyle(
+                      color: Colors.white70, fontSize: 11)),
             ),
           ],
         ),
@@ -709,7 +716,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  // ---------- NEW: shadowban / warnings / transfer / maintenance / etc ----------
+  // ---------- shadowban / warnings / transfer / maintenance ----------
+
   Future<void> _shadowToggle(String uid) async {
     if (_shadowBans.contains(uid)) {
       _shadowBans.remove(uid);
@@ -743,7 +751,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _card,
-        title: const Text('Send warning', style: TextStyle(color: Colors.white)),
+        title: const Text('Send warning',
+            style: TextStyle(color: Colors.white)),
         content: TextField(
           controller: ctrl,
           style: const TextStyle(color: Colors.white),
@@ -855,7 +864,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       _undoAction = action;
       _undoSnapshot = data;
     });
-    // auto-expire after 60s
     Future.delayed(const Duration(seconds: 60), () {
       if (mounted && _undoAction == action) {
         setState(() {
@@ -882,6 +890,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   // ---------- build ----------
+
   @override
   Widget build(BuildContext context) {
     final titles = [
@@ -899,6 +908,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       'Activity Logs',
       'System & Health'
     ];
+
     return Scaffold(
       backgroundColor: _bg,
       appBar: AppBar(
@@ -923,12 +933,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   Container(
                     width: 7,
                     height: 7,
-                    decoration: const BoxDecoration(
-                        color: _ok, shape: BoxShape.circle),
+                    decoration:
+                        const BoxDecoration(color: _ok, shape: BoxShape.circle),
                   ),
                   const SizedBox(width: 5),
                   Text('$_onlineCount',
-                      style: const TextStyle(fontSize: 12, color: Colors.white)),
+                      style:
+                          const TextStyle(fontSize: 12, color: Colors.white)),
                 ],
               ),
             ),
@@ -967,25 +978,23 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     _drawerItem(0, Icons.grid_view_rounded, 'Overview', null),
                     _drawerItem(1, Icons.group_outlined, 'Users & Online',
                         _authUsers.length),
-                    _drawerItem(2, Icons.verified_outlined, 'Verification',
-                        _pendingApps),
+                    _drawerItem(
+                        2, Icons.verified_outlined, 'Verification', _pendingApps),
                     _drawerItem(3, Icons.diversity_3_outlined, 'Communities',
                         _communities.length),
+                    _drawerItem(4, Icons.dynamic_feed_outlined, 'Posts',
+                        _flaggedPosts),
                     _drawerItem(
-                        4, Icons.dynamic_feed_outlined, 'Posts', _flaggedPosts),
-                    _drawerItem(5, Icons.flag_outlined, 'Reports & Bans',
-                        _openReports),
+                        5, Icons.flag_outlined, 'Reports & Bans', _openReports),
                     _drawerItem(6, Icons.campaign_rounded, 'Sponsorships',
                         _pendingSponsors),
                     _drawerItem(7, Icons.tune_rounded, 'Algorithm', null),
                     _drawerItem(
                         8, Icons.flag_circle_outlined, 'Feature Flags', null),
-                    _drawerItem(9, Icons.groups_rounded, 'Groups',
-                        _groups.length),
+                    _drawerItem(9, Icons.groups_rounded, 'Groups', _groups.length),
                     _drawerItem(10, Icons.payments_outlined, 'Purchases',
                         _purchases.length),
-                    _drawerItem(
-                        11, Icons.history, 'Activity Logs', null),
+                    _drawerItem(11, Icons.history, 'Activity Logs', null),
                     _drawerItem(12, Icons.health_and_safety_rounded,
                         'System & Health', null),
                   ],
@@ -1015,7 +1024,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         const SizedBox(height: 8),
                         Text(_error!,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(color: _muted, fontSize: 12)),
+                            style:
+                                const TextStyle(color: _muted, fontSize: 12)),
                         const SizedBox(height: 16),
                         OutlinedButton(
                             onPressed: _loadAll, child: const Text('Retry')),
@@ -1047,8 +1057,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   Widget _drawerItem(int idx, IconData icon, String label, int? badge) {
     final selected = _section == idx;
     return ListTile(
-      leading: Icon(icon,
-          color: selected ? Colors.black : Colors.white, size: 20),
+      leading:
+          Icon(icon, color: selected ? Colors.black : Colors.white, size: 20),
       title: Text(label,
           style: TextStyle(
               color: selected ? Colors.black : Colors.white,
@@ -1099,8 +1109,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         style: OutlinedButton.styleFrom(
           foregroundColor: Colors.white,
           side: const BorderSide(color: _border),
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
         onPressed: onTap,
         child: Text(label, style: const TextStyle(fontSize: 12)),
@@ -1144,6 +1154,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       );
 
   // ---------- Overview ----------
+
   Widget _buildOverview() {
     return RefreshIndicator(
       onRefresh: _loadAll,
@@ -1154,7 +1165,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         children: [
           const Text('Dashboard Overview',
               style: TextStyle(
-                  color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700)),
+                  color: Colors.white,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
           const Text('Live platform pulse from Supabase',
               style: TextStyle(color: _muted, fontSize: 13)),
@@ -1167,7 +1180,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             crossAxisSpacing: 12,
             childAspectRatio: 1.25,
             children: [
-              _statCard('Total Users', '${_authUsers.length}', 'Registered accounts'),
+              _statCard(
+                  'Total Users', '${_authUsers.length}', 'Registered accounts'),
               _statCard('Online Now', '$_onlineCount', 'Active in last 5 min',
                   accent: _ok),
               _statCard('Inactive >14d', '$_inactiveCount', 'Needs attention',
@@ -1182,8 +1196,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   accent: _openReports > 0 ? _danger : Colors.white),
               _statCard('Active Bans', '${_bans.length}', 'Currently restricted',
                   accent: _danger),
-              _statCard('Spam Signals', '$_spamAccounts',
-                  'Accounts with 20+ reports',
+              _statCard(
+                  'Spam Signals', '$_spamAccounts', 'Accounts with 20+ reports',
                   accent: _spamAccounts > 0 ? _danger : Colors.white),
               _statCard('Pending Sponsors', '$_pendingSponsors',
                   'Sponsorship review',
@@ -1209,19 +1223,23 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    _quickBtn('Users & UID', () => setState(() => _section = 1)),
+                    _quickBtn(
+                        'Users & UID', () => setState(() => _section = 1)),
                     _quickBtn('Verification Queue',
                         () => setState(() => _section = 2)),
-                    _quickBtn('Communities', () => setState(() => _section = 3)),
+                    _quickBtn(
+                        'Communities', () => setState(() => _section = 3)),
                     _quickBtn('Posts', () => setState(() => _section = 4)),
-                    _quickBtn('Reports & Bans',
-                        () => setState(() => _section = 5)),
-                    _quickBtn('Sponsorships', () => setState(() => _section = 6)),
+                    _quickBtn(
+                        'Reports & Bans', () => setState(() => _section = 5)),
+                    _quickBtn(
+                        'Sponsorships', () => setState(() => _section = 6)),
                     _quickBtn('Algorithm', () => setState(() => _section = 7)),
                     _quickBtn('Flags', () => setState(() => _section = 8)),
                     _quickBtn('Groups', () => setState(() => _section = 9)),
                     _quickBtn('Purchases', () => setState(() => _section = 10)),
-                    _quickBtn('Activity Logs', () => setState(() => _section = 11)),
+                    _quickBtn(
+                        'Activity Logs', () => setState(() => _section = 11)),
                     _quickBtn('System & Health',
                         () => setState(() => _section = 12)),
                     _quickBtn('Broadcast', _promptBroadcast),
@@ -1238,10 +1256,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 children: [
                   Expanded(
                     child: Text('Last: $_undoAction',
-                        style: const TextStyle(
-                            color: Colors.white, fontSize: 12)),
+                        style:
+                            const TextStyle(color: Colors.white, fontSize: 12)),
                   ),
-                  TextButton(onPressed: _restoreUndo, child: const Text('Restore')),
+                  TextButton(
+                      onPressed: _restoreUndo, child: const Text('Restore')),
                 ],
               ),
             ),
@@ -1251,10 +1270,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  // ---------- Users (same as original) ----------
+  // ---------- Users ----------
+
   Widget _buildUsers() {
     final profiles = _profileById;
     final seen = _lastSeenById;
+
     final filtered = _authUsers.where((u) {
       final uid = u['user_id']?.toString() ?? '';
       final email = (u['email'] ?? '').toString().toLowerCase();
@@ -1262,11 +1283,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       final username = (prof?['username'] ?? '').toString().toLowerCase();
       final display = (prof?['display_name'] ?? '').toString().toLowerCase();
       final q = _userSearch.toLowerCase();
+
       final matchesSearch = q.isEmpty ||
           email.contains(q) ||
           username.contains(q) ||
           display.contains(q) ||
           uid.toLowerCase().contains(q);
+
       final online = _isOnline(seen[uid]);
       if (_onlineOnly && !online) return false;
       return matchesSearch;
@@ -1284,7 +1307,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   decoration: InputDecoration(
                     hintText: 'Search email, username or UID...',
                     hintStyle: const TextStyle(color: _muted),
-                    prefixIcon: const Icon(Icons.search, color: _muted, size: 20),
+                    prefixIcon:
+                        const Icon(Icons.search, color: _muted, size: 20),
                     filled: true,
                     fillColor: _card,
                     contentPadding: const EdgeInsets.symmetric(vertical: 10),
@@ -1331,7 +1355,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                     itemCount: filtered.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (_, i) => _userCard(filtered[i], profiles, seen),
+                    itemBuilder: (_, i) =>
+                        _userCard(filtered[i], profiles, seen),
                   ),
           ),
         ),
@@ -1345,7 +1370,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     Map<String, DateTime?> seen,
   ) {
     final uid = u['user_id']?.toString() ?? '';
-    final email = u['email']?.toString() ?? '-';
+    final email = u['email']?.toString() ?? '—';
     final prof = profiles[uid];
     final username = prof?['username']?.toString() ?? 'no_username';
     final display = prof?['display_name']?.toString() ?? username;
@@ -1377,8 +1402,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ? NetworkImage(prof['avatar_url'].toString())
                       : null,
                   child: Text(display.isNotEmpty ? display[0].toUpperCase() : 'V',
-                      style: const TextStyle(
-                          color: Colors.white, fontSize: 13)),
+                      style: const TextStyle(color: Colors.white, fontSize: 13)),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -1404,12 +1428,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ),
                       Text('@$username · $email',
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: _muted, fontSize: 11)),
+                          style: const TextStyle(
+                              color: _muted, fontSize: 11)),
                     ],
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
                       color: _border, borderRadius: BorderRadius.circular(10)),
                   child: Text(
@@ -1427,7 +1453,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               onTap: () => _copyUid(uid),
               borderRadius: BorderRadius.circular(8),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
                     color: _bg,
                     borderRadius: BorderRadius.circular(8),
@@ -1467,23 +1494,32 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               runSpacing: 6,
               children: [
                 if (!official && !isVerified)
-                  _miniBtn('Free Verify', _ok, () => _runAction(
-                        () => _supabase.rpc('admin_verify_free',
-                            params: {'target_uid': uid}),
-                        'Verified free',
-                      )),
+                  _miniBtn(
+                      'Free Verify',
+                      _ok,
+                      () => _runAction(
+                            () => _supabase.rpc('admin_verify_free',
+                                params: {'target_uid': uid}),
+                            'Verified free',
+                          )),
                 if (!official && !isVerified)
-                  _miniBtn('Paid 30d', _warn, () => _runAction(
-                        () => _supabase.rpc('admin_approve_paid_verify',
-                            params: {'target_uid': uid, 'days': 30}),
-                        'Paid verification 30d',
-                      )),
+                  _miniBtn(
+                      'Paid 30d',
+                      _warn,
+                      () => _runAction(
+                            () => _supabase.rpc('admin_approve_paid_verify',
+                                params: {'target_uid': uid, 'days': 30}),
+                            'Paid verification 30d',
+                          )),
                 if (!official && isVerified)
-                  _miniBtn('Unverify', _muted, () => _runAction(
-                        () => _supabase.rpc('admin_unverify_free',
-                            params: {'target_uid': uid}),
-                        'Verification removed',
-                      )),
+                  _miniBtn(
+                      'Unverify',
+                      _muted,
+                      () => _runAction(
+                            () => _supabase.rpc('admin_unverify_free',
+                                params: {'target_uid': uid}),
+                            'Verification removed',
+                          )),
                 if (official)
                   Container(
                     padding:
@@ -1501,10 +1537,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   ),
                 _miniBtn('Ban', _danger, () => _promptBan(uid, display)),
                 _miniBtn('Warn', _warn, () => _warn(uid)),
-                _miniBtn(
-                    _shadowBans.contains(uid) ? 'Unshadow' : 'Shadow',
-                    _muted,
-                    () => _shadowToggle(uid)),
+                _miniBtn(_shadowBans.contains(uid) ? 'Unshadow' : 'Shadow',
+                    _muted, () => _shadowToggle(uid)),
                 _miniBtn('Logins ($loginCount)', _muted,
                     () => _showLoginHistory(uid, display)),
               ],
@@ -1517,7 +1551,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   void _showUserDetail(String uid) {
     final prof = _profileById[uid];
-    final name = (prof?['display_name'] ?? prof?['username'] ?? 'User').toString();
+    final name =
+        (prof?['display_name'] ?? prof?['username'] ?? 'User').toString();
     final userPosts =
         _posts.where((p) => p['author_id']?.toString() == uid).length;
     final userReports =
@@ -1552,7 +1587,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               _kv('Posts', '$userPosts'),
               _kv('Reports against', '$userReports'),
               _kv('Banned', isBanned ? 'Yes' : 'No'),
-              _kv('Device ID', (prof?['device_id'] ?? '-').toString()),
+              _kv('Device ID', (prof?['device_id'] ?? '—').toString()),
               _kv('Purchases', '${purchased.length}'),
               const SizedBox(height: 12),
               Row(
@@ -1614,6 +1649,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       );
 
   // ---------- Verification ----------
+
   Widget _buildVerification() => Column(
         children: [
           Padding(
@@ -1677,10 +1713,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           final proofs = (app['proof_paths'] as List?) ?? const [];
           final website = (app['website'] ?? '').toString().trim();
           final note = (app['review_note'] ?? '').toString().trim();
+
           Color statusColor = _muted;
           if (status == 'approved') statusColor = _ok;
           if (status == 'rejected') statusColor = _danger;
           if (status == 'pending') statusColor = _warn;
+
           return Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -1700,8 +1738,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                               fontSize: 15)),
                     ),
                     Container(
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
                         color: statusColor.withOpacity(0.15),
                         borderRadius: BorderRadius.circular(10),
@@ -1729,14 +1767,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       );
                     },
                     child: Text('Website: $website',
-                        style: const TextStyle(
-                            color: Colors.blue, fontSize: 12)),
+                        style:
+                            const TextStyle(color: Colors.blue, fontSize: 12)),
                   ),
                 ],
                 if ((app['description'] ?? '').toString().isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(app['description'].toString(),
-                      style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                      style:
+                          const TextStyle(color: Colors.white70, fontSize: 12)),
                 ],
                 if (proofs.isNotEmpty) ...[
                   const SizedBox(height: 10),
@@ -1754,7 +1793,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 if (note.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text('Review note: $note',
-                      style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
+                      style: const TextStyle(
+                          color: Colors.white70, fontSize: 11.5)),
                 ],
                 const SizedBox(height: 8),
                 Text('Submitted ${_timeAgo(app['created_at']?.toString())}',
@@ -1813,6 +1853,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           final username = (p['username'] ?? '').toString();
           final paidUntil = p['paid_verified_until']?.toString();
           final isPaid = paidUntil != null && paidUntil.isNotEmpty;
+
           return Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -1829,8 +1870,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ? NetworkImage(p['avatar_url'].toString())
                       : null,
                   child: Text(name.isNotEmpty ? name[0].toUpperCase() : 'V',
-                      style: const TextStyle(
-                          color: Colors.white, fontSize: 13)),
+                      style: const TextStyle(color: Colors.white, fontSize: 13)),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -1854,7 +1894,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ),
                       Text(
                           '@$username · ${isPaid ? 'Paid verification' : 'Free / Admin verified'}',
-                          style: const TextStyle(color: _muted, fontSize: 11.5)),
+                          style: const TextStyle(
+                              color: _muted, fontSize: 11.5)),
                       Text('UID: $uid',
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -1864,11 +1905,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     ],
                   ),
                 ),
-                _miniBtn('Unverify', _muted, () => _runAction(
-                      () => _supabase.rpc('admin_unverify_free',
-                          params: {'target_uid': uid}),
-                      'Verification removed',
-                    )),
+                _miniBtn(
+                    'Unverify',
+                    _muted,
+                    () => _runAction(
+                          () => _supabase.rpc('admin_unverify_free',
+                              params: {'target_uid': uid}),
+                          'Verification removed',
+                        )),
               ],
             ),
           );
@@ -1878,6 +1922,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   // ---------- Communities ----------
+
   Widget _buildCommunities() {
     final profiles = _profileById;
     final filtered = _communities.where((c) {
@@ -1937,6 +1982,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       final verified = c['is_verified'] == true;
                       final vtype = c['verification_type']?.toString();
                       final isPrivate = c['is_private'] == true;
+
                       return Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -1992,7 +2038,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                         color: _ok, fontSize: 11)),
                               ),
                             const SizedBox(height: 4),
-                            Text('Created ${_timeAgo(c['created_at']?.toString())}',
+                            Text(
+                                'Created ${_timeAgo(c['created_at']?.toString())}',
                                 style: const TextStyle(
                                     color: _muted, fontSize: 11)),
                             const SizedBox(height: 10),
@@ -2009,14 +2056,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                 _miniBtn('Transfer', _warn,
                                     () => _transferOwner(cid)),
                                 _miniBtn('Delete', _danger, () async {
-                                  final ok = await _confirm('Delete community?',
+                                  final ok = await _confirm(
+                                      'Delete community?',
                                       'This removes $name and its content.');
                                   if (ok != true) return;
                                   await _runAction(
-                                      () => _supabase.rpc(
-                                          'admin_delete_community',
-                                          params: {'p_cid': cid}),
-                                      'Community deleted');
+                                    () => _supabase.rpc(
+                                        'admin_delete_community',
+                                        params: {'p_cid': cid}),
+                                    'Community deleted',
+                                  );
                                 }),
                               ],
                             ),
@@ -2032,11 +2081,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   // ---------- Posts ----------
+
   Widget _buildPosts() {
     final profiles = _profileById;
     final filtered = _posts.where((p) {
-      final flagged =
-          p['is_flagged'] == true || (p['moderation_status'] ?? '') == 'flagged';
+      final flagged = p['is_flagged'] == true ||
+          (p['moderation_status'] ?? '') == 'flagged';
       final status = (p['moderation_status'] ?? 'published').toString();
       if (_postFilter == 'flagged') return flagged;
       if (_postFilter == 'published') return !flagged && status == 'published';
@@ -2056,17 +2106,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               _postChip('Flagged', 'flagged'),
               const Spacer(),
               if (_selPosts.isNotEmpty)
-                _miniBtn('Delete Selected (${_selPosts.length})', _danger,
-                    () async {
+                _miniBtn(
+                    'Delete Selected (${_selPosts.length})', _danger, () async {
                   final ok = await _confirm('Delete ${_selPosts.length} posts?',
                       'This cannot be undone.');
                   if (ok != true) return;
                   await _runAction(
-                      () => _supabase
-                          .from('posts')
-                          .delete()
-                          .inFilter('id', _selPosts.toList()),
-                      'Selected posts deleted');
+                    () => _supabase
+                        .from('posts')
+                        .delete()
+                        .inFilter('id', _selPosts.toList()),
+                    'Selected posts deleted',
+                  );
                   setState(() => _selPosts.clear());
                 }),
             ],
@@ -2099,9 +2150,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       final body = (p['body'] ?? '').toString();
                       final flagged = p['is_flagged'] == true ||
                           (p['moderation_status'] ?? '') == 'flagged';
-                      final status = (p['moderation_status'] ?? 'published').toString();
+                      final status =
+                          (p['moderation_status'] ?? 'published').toString();
                       final removed = status == 'removed';
                       final sponsored = p['is_sponsored'] == true;
+
                       return Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -2116,8 +2169,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                 Checkbox(
                                   value: _selPosts.contains(pid),
                                   onChanged: (v) => setState(() {
-                                    if (v == true) _selPosts.add(pid);
-                                    else _selPosts.remove(pid);
+                                    if (v == true) {
+                                      _selPosts.add(pid);
+                                    } else {
+                                      _selPosts.remove(pid);
+                                    }
                                   }),
                                 ),
                                 Expanded(
@@ -2235,6 +2291,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   // ---------- Reports & Bans ----------
+
   Widget _buildReportsBans() {
     return RefreshIndicator(
       onRefresh: _loadAll,
@@ -2252,17 +2309,23 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       fontWeight: FontWeight.w700)),
               const Spacer(),
               if (_selReports.isNotEmpty)
-                _miniBtn('Dismiss Selected (${_selReports.length})', _muted,
-                    () async {
+                _miniBtn(
+                    'Dismiss Selected (${_selReports.length})', _muted, () async {
+                  final ids = _selReports
+                      .map((e) => int.tryParse(e))
+                      .whereType<int>()
+                      .toList();
+                  if (ids.isEmpty) return;
                   await _runAction(
-                      () async {
-                        await _supabase.from('reports').update({
-                          'status': 'dismissed',
-                          'resolved_by': _supabase.auth.currentUser?.id,
-                          'resolved_at': DateTime.now().toUtc().toIso8601String(),
-                        }).inFilter('id', _selReports.toList());
-                      },
-                      'Selected reports dismissed');
+                    () async {
+                      await _supabase.from('reports').update({
+                        'status': 'dismissed',
+                        'resolved_by': _supabase.auth.currentUser?.id,
+                        'resolved_at': DateTime.now().toUtc().toIso8601String(),
+                      }).inFilter('id', ids);
+                    },
+                    'Selected reports dismissed',
+                  );
                   setState(() => _selReports.clear());
                 }),
             ],
@@ -2284,6 +2347,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               final targetUser = r['target_user_id']?.toString();
               final sevColor =
                   severity == 'high' ? _danger : severity == 'medium' ? _warn : _muted;
+
               return Container(
                 margin: const EdgeInsets.only(bottom: 10),
                 padding: const EdgeInsets.all(14),
@@ -2299,12 +2363,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         Checkbox(
                           value: _selReports.contains(id.toString()),
                           onChanged: (v) => setState(() {
-                            if (v == true) _selReports.add(id.toString());
-                            else _selReports.remove(id.toString());
+                            if (v == true) {
+                              _selReports.add(id.toString());
+                            } else {
+                              _selReports.remove(id.toString());
+                            }
                           }),
                         ),
                         Text('#${id.toString()}',
-                            style: const TextStyle(color: _muted, fontSize: 12)),
+                            style: const TextStyle(
+                                color: _muted, fontSize: 12)),
                         const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -2321,7 +2389,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         ),
                         const Spacer(),
                         Text(status.toUpperCase(),
-                            style: const TextStyle(color: _muted, fontSize: 10)),
+                            style: const TextStyle(
+                                color: _muted, fontSize: 10)),
                       ],
                     ),
                     const SizedBox(height: 6),
@@ -2333,7 +2402,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     if (details.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Text(details,
-                          style: const TextStyle(color: _muted, fontSize: 12)),
+                          style:
+                              const TextStyle(color: _muted, fontSize: 12)),
                     ],
                     if (status == 'open') ...[
                       const SizedBox(height: 10),
@@ -2341,7 +2411,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         spacing: 6,
                         runSpacing: 6,
                         children: [
-                          _miniBtn('Dismiss', _muted, () => _dismissReport(id as int)),
+                          _miniBtn('Dismiss', _muted,
+                              () => _dismissReport(id as int)),
                           if (targetUser != null)
                             _miniBtn('Ban User', _danger,
                                 () => _promptBan(targetUser, 'reported user')),
@@ -2401,9 +2472,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           foregroundColor: _ok,
                           side: const BorderSide(color: _ok)),
                       onPressed: () => _runAction(
-                          () => _supabase.rpc('admin_unban_user',
-                              params: {'target_uid': uid}),
-                          'User unbanned'),
+                        () => _supabase.rpc('admin_unban_user',
+                            params: {'target_uid': uid}),
+                        'User unbanned',
+                      ),
                       child: const Text('Unban', style: TextStyle(fontSize: 11)),
                     ),
                   ],
@@ -2416,6 +2488,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   // ---------- Sponsorships ----------
+
   Widget _buildSponsors() {
     if (_sponsors.isEmpty) {
       return const Center(
@@ -2431,10 +2504,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         final color =
             status == 'approved' ? _ok : status == 'rejected' ? _danger : _warn;
         final cta = (s['cta'] ?? 'Visit').toString();
-        final objective = (s['objective'] ?? '-').toString();
-        final dur = (s['duration'] ?? '-').toString();
+        final objective = (s['objective'] ?? '—').toString();
+        final dur = (s['duration'] ?? '—').toString();
         final targetGame = (s['target_game'] ?? '').toString();
         final targetCountry = (s['target_country'] ?? '').toString();
+
         return Container(
           margin: const EdgeInsets.only(bottom: 10),
           padding: const EdgeInsets.all(14),
@@ -2484,9 +2558,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         style: FilledButton.styleFrom(
                             backgroundColor: _ok, foregroundColor: Colors.black),
                         onPressed: () => _runAction(
-                            () => _supabase.rpc('admin_approve_sponsorship',
-                                params: {'p_id': id}),
-                            'Approved'),
+                          () => _supabase.rpc('admin_approve_sponsorship',
+                              params: {'p_id': id}),
+                          'Approved',
+                        ),
                         child: const Text('Approve'),
                       ),
                     ),
@@ -2497,9 +2572,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                             foregroundColor: _danger,
                             side: const BorderSide(color: _danger)),
                         onPressed: () => _runAction(
-                            () => _supabase.rpc('admin_reject_sponsorship',
-                                params: {'p_id': id, 'p_note': 'Not eligible'}),
-                            'Rejected'),
+                          () => _supabase.rpc('admin_reject_sponsorship',
+                              params: {'p_id': id, 'p_note': 'Not eligible'}),
+                          'Rejected',
+                        ),
                         child: const Text('Reject'),
                       ),
                     ),
@@ -2513,6 +2589,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   // ---------- Algorithm ----------
+
   Widget _buildAlgorithm() {
     final w = {
       for (final x in _weights)
@@ -2535,7 +2612,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       children: [
         const Text('ALGORITHM CONTROL',
             style: TextStyle(
-                color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w800)),
         const SizedBox(height: 12),
         for (final k in keys) ...[
           _weightSlider(k, labels[k]!, w[k] ?? 0.5),
@@ -2547,7 +2626,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           const SizedBox(height: 16),
           const Text('ACTIVE BOOSTS',
               style: TextStyle(
-                  color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
           for (final b in _boosts) _boostTile(b),
         ],
@@ -2569,3 +2650,542 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             children: [
               Text(label,
                   style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600)),
+              const Spacer(),
+              Text('${(value * 100).round()}%',
+                  style: const TextStyle(color: _muted, fontSize: 12)),
+            ],
+          ),
+          Slider(
+            value: value.clamp(0.0, 1.0),
+            activeColor: Colors.blue,
+            inactiveColor: _border,
+            onChanged: (_) {},
+            onChangeEnd: (v) => _runAction(
+              () => _supabase.rpc('admin_set_weight',
+                  params: {'p_key': key, 'p_value': v}),
+              'Weight updated',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _boostForm() {
+    final postCtrl = TextEditingController();
+    double strength = 1.5;
+    int hours = 24;
+    return StatefulBuilder(
+      builder: (ctx, setS) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: postCtrl,
+            style: const TextStyle(color: Colors.white, fontSize: 13),
+            decoration: const InputDecoration(
+              hintText: 'Post ID',
+              hintStyle: TextStyle(color: _muted),
+              enabledBorder:
+                  UnderlineInputBorder(borderSide: BorderSide(color: _border)),
+              focusedBorder: UnderlineInputBorder(
+                  borderSide: BorderSide(color: Colors.white)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Text('Strength',
+                  style: TextStyle(color: _muted, fontSize: 12)),
+              Expanded(
+                child: Slider(
+                  value: strength,
+                  min: 0.5,
+                  max: 5,
+                  activeColor: Colors.purpleAccent,
+                  inactiveColor: _border,
+                  onChanged: (v) => setS(() => strength = v),
+                ),
+              ),
+              Text(strength.toStringAsFixed(1),
+                  style: const TextStyle(color: Colors.white, fontSize: 12)),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final h in [24, 72, 168])
+                ChoiceChip(
+                  label: Text('${h}h'),
+                  selected: hours == h,
+                  onSelected: (_) => setS(() => hours = h),
+                  backgroundColor: _card,
+                  selectedColor: Colors.white,
+                  labelStyle: TextStyle(
+                      color: hours == h ? Colors.black : Colors.white,
+                      fontSize: 12),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: Colors.white, foregroundColor: Colors.black),
+              onPressed: () async {
+                final id = postCtrl.text.trim();
+                if (id.isEmpty) return;
+                await _runAction(
+                  () => _supabase.rpc('admin_boost_post', params: {
+                    'p_post': id,
+                    'p_strength': strength,
+                    'p_hours': hours,
+                    'p_reason': 'Admin boost',
+                  }),
+                  'Post boosted',
+                );
+              },
+              child: const Text('Boost Post'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _boostTile(Map<String, dynamic> b) {
+    final postId = b['post_id']?.toString() ?? '';
+    final strength = b['strength']?.toString() ?? '';
+    final durationHours = b['duration_hours']?.toString() ?? '';
+    final ago = _timeAgo(b['created_at']?.toString());
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+          color: _card,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: _border)),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "Post $postId · ${strength}x",
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  "${durationHours}h · $ago",
+                  style: const TextStyle(color: _muted, fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+          const Icon(Icons.rocket_launch_rounded,
+              color: Colors.purpleAccent, size: 18),
+        ],
+      ),
+    );
+  }
+
+  // ---------- Flags ----------
+
+  Widget _buildFlags() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text('FEATURE FLAGS',
+            style: TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w800)),
+        const SizedBox(height: 12),
+        for (final f in _flags) _flagRow(f),
+      ],
+    );
+  }
+
+  Widget _flagRow(Map<String, dynamic> f) {
+    final key = f['key'].toString();
+    final enabled = f['enabled'] == true;
+    final msg = (f['locked_message'] ?? "We'll unlock this very soon.").toString();
+    final adminOnly = f['admin_only'] == true;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+          color: _card,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _border)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(key.toUpperCase(),
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700)),
+              const Spacer(),
+              Switch(
+                value: enabled,
+                activeThumbColor: Colors.black,
+                activeTrackColor: _ok,
+                onChanged: (v) => _runAction(
+                  () => _supabase.rpc('admin_set_flag', params: {
+                    'p_key': key,
+                    'p_enabled': v,
+                    'p_msg': msg,
+                    'p_admin_only': adminOnly,
+                  }),
+                  '$key ${v ? 'enabled' : 'locked'}',
+                ),
+              ),
+            ],
+          ),
+          Text(msg, style: const TextStyle(color: _muted, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
+  // ---------- Groups ----------
+
+  Widget _buildGroups() {
+    if (_groups.isEmpty) {
+      return const Center(
+          child: Text('No groups', style: TextStyle(color: _muted)));
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: _groups.length,
+      itemBuilder: (_, i) {
+        final g = _groups[i];
+        final gid = g['id'].toString();
+        final name = (g['name'] ?? 'Group').toString();
+        return Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+              color: _card,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _border)),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text('Group ID: $gid',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: _muted,
+                            fontSize: 11,
+                            fontFamily: 'monospace')),
+                  ],
+                ),
+              ),
+              _miniBtn('Delete Group', _danger, () async {
+                final ok = await _confirm('Delete group?',
+                    'This removes $name and its messages.');
+                if (ok != true) return;
+                await _runAction(
+                  () => _supabase.rpc('admin_delete_group',
+                      params: {'p_cid': gid}),
+                  'Group deleted',
+                );
+              }),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // ---------- Purchases ----------
+
+  Widget _buildPurchases() {
+    if (_purchases.isEmpty) {
+      return const Center(
+          child: Text('No purchases yet', style: TextStyle(color: _muted)));
+    }
+    final profiles = _profileById;
+    return RefreshIndicator(
+      onRefresh: _loadAll,
+      color: Colors.white,
+      backgroundColor: _card,
+      child: ListView.separated(
+        padding: const EdgeInsets.all(16),
+        itemCount: _purchases.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        itemBuilder: (_, i) {
+          final p = _purchases[i];
+          final uid = p['user_id']?.toString() ?? '';
+          final prof = profiles[uid];
+          final userName = prof?['display_name']?.toString() ??
+              prof?['username']?.toString() ??
+              'Unknown user';
+          final code = p['product_code']?.toString() ?? '—';
+          final amount = p['amount_ngn'];
+          final status = (p['status'] ?? '').toString();
+          final ref = p['reference']?.toString() ?? '';
+
+          Color statusColor = _muted;
+          if (status == 'paid' || status == 'success') statusColor = _ok;
+          if (status == 'failed' || status == 'refunded') statusColor = _danger;
+          if (status == 'pending') statusColor = _warn;
+
+          return Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+                color: _card,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: _border)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(userName,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14)),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: statusColor.withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(status.toUpperCase(),
+                          style: TextStyle(
+                              color: statusColor,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text('Product: $code',
+                    style: const TextStyle(color: _muted, fontSize: 12)),
+                if (amount != null)
+                  Text('Amount: ₦$amount',
+                      style:
+                          const TextStyle(color: Colors.white, fontSize: 12)),
+                if (ref.isNotEmpty)
+                  Text('Ref: $ref',
+                      style: const TextStyle(color: _muted, fontSize: 11)),
+                const SizedBox(height: 4),
+                Text(_timeAgo(p['created_at']?.toString()),
+                    style: const TextStyle(color: _muted, fontSize: 11)),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  // ---------- Logs ----------
+
+  Widget _buildLogs() {
+    if (_logs.isEmpty) {
+      return const Center(
+          child: Text('No admin actions logged yet',
+              style: TextStyle(color: _muted)));
+    }
+    return RefreshIndicator(
+      onRefresh: _loadAll,
+      color: Colors.white,
+      backgroundColor: _card,
+      child: ListView.separated(
+        padding: const EdgeInsets.all(16),
+        itemCount: _logs.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 8),
+        itemBuilder: (_, i) {
+          final log = _logs[i];
+          return Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+                color: _card,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: _border)),
+            child: Row(
+              children: [
+                const Icon(Icons.history, color: _muted, size: 18),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                          log['action']
+                                  ?.toString()
+                                  .replaceAll('_', ' ')
+                                  .toUpperCase() ??
+                              '',
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(
+                          'Target: ${log['target_type'] ?? ''} · ${log['target_id'] ?? ''}',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: _muted, fontSize: 11)),
+                    ],
+                  ),
+                ),
+                Text(_timeAgo(log['created_at']?.toString()),
+                    style: const TextStyle(color: _muted, fontSize: 10)),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  // ---------- System & Health ----------
+
+  Widget _buildSystem() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text('SYSTEM & HEALTH',
+            style: TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w800)),
+        const SizedBox(height: 12),
+        _panel(
+          title: 'MAINTENANCE MODE',
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(_maintenance ? 'ON — app locked for users' : 'OFF',
+                    style: const TextStyle(color: Colors.white, fontSize: 13)),
+              ),
+              Switch(
+                value: _maintenance,
+                activeThumbColor: Colors.black,
+                activeTrackColor: _danger,
+                onChanged: (_) => _toggleMaintenance(),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _panel(
+          title: 'AUTO-HIDE AFTER REPORTS',
+          child: Row(
+            children: [
+              Expanded(
+                child: Slider(
+                  value: _autoHideThreshold.toDouble(),
+                  min: 1,
+                  max: 20,
+                  activeColor: Colors.white,
+                  inactiveColor: _border,
+                  divisions: 19,
+                  label: '$_autoHideThreshold',
+                  onChanged: (v) =>
+                      setState(() => _autoHideThreshold = v.round()),
+                ),
+              ),
+              Text('$_autoHideThreshold',
+                  style: const TextStyle(color: Colors.white, fontSize: 13)),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _panel(
+          title: 'ABUSE RATE (mock)',
+          child: SizedBox(
+            height: 100,
+            child: CustomPaint(
+              painter: _AbusePainter(_abuseSeries),
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _panel(
+          title: 'SYSTEM HEALTH',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _kv('Supabase', 'Connected'),
+              _kv('Storage', '~${(_purchases.length * 12)} MB'),
+              _kv('Realtime', 'Online'),
+              _kv('Error Rate', '0.4% (mock)'),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _panel(
+          title: 'ADMIN LEVELS',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: const [
+              Text('• Super Admin: full access',
+                  style: TextStyle(color: _muted, fontSize: 12)),
+              Text('• Moderator: reports + bans',
+                  style: TextStyle(color: _muted, fontSize: 12)),
+              Text('• Verifier: verification queue only',
+                  style: TextStyle(color: _muted, fontSize: 12)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AbusePainter extends CustomPainter {
+  _AbusePainter(this.points);
+  final List<double> points;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.isEmpty) return;
+    final paint = Paint()
+      ..color = Colors.redAccent
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke
+      ..isAntiAlias = true;
+    final path = Path();
+    for (var i = 0; i < points.length; i++) {
+      final x = size.width * (i / (points.length - 1));
+      final y = size.height * (1 - points[i].clamp(0.0, 1.0));
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _AbusePainter old) => old.points != points;
+}
