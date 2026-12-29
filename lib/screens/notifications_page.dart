@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'community_screen.dart';
 import 'home_widgets.dart' show VAvatar;
+import 'offline_cache.dart';
 import 'post_view_screen.dart';
 import 'profile_screen.dart';
 import 'verified_badge.dart';
@@ -102,6 +103,43 @@ class _NotificationsPageState extends State<NotificationsPage> {
       type == 'mention' ||
       type == 'repost';
 
+  Future<void> _loadCache() async {
+    try {
+      final cachedList = await OfflineCache.loadList('notifications_list');
+      final cachedPostsRaw = await OfflineCache.load('notifications_posts');
+      final cachedCommentsRaw =
+          await OfflineCache.load('notifications_comments');
+
+      final posts = <String, Map<String, dynamic>>{};
+      if (cachedPostsRaw is Map) {
+        for (final e in cachedPostsRaw.entries) {
+          final v = e.value;
+          if (v is Map) {
+            posts[e.key.toString()] = Map<String, dynamic>.from(v);
+          }
+        }
+      }
+
+      final comments = <String, String>{};
+      if (cachedCommentsRaw is Map) {
+        for (final e in cachedCommentsRaw.entries) {
+          comments[e.key.toString()] = e.value.toString();
+        }
+      }
+
+      if (!mounted) return;
+      if (cachedList.isNotEmpty) {
+        setState(() {
+          _list = cachedList;
+          _posts = posts;
+          _comments = comments;
+          _loading = false;
+          _failed = false;
+        });
+      }
+    } catch (_) {}
+  }
+
   Future<List<Map<String, dynamic>>> _fetchRows(String uid) async {
     try {
       final rows = await _sb
@@ -152,6 +190,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
   Future<void> _load() async {
     final uid = _sb.auth.currentUser?.id;
     if (uid == null) {
+      await _loadCache();
       if (mounted) {
         setState(() {
           _loading = false;
@@ -159,6 +198,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
         });
       }
       return;
+    }
+
+    if (_list.isEmpty) {
+      await _loadCache();
     }
 
     try {
@@ -241,12 +284,23 @@ class _NotificationsPageState extends State<NotificationsPage> {
         _failed = false;
         _loading = false;
       });
+
+      await OfflineCache.save('notifications_list', list);
+      await OfflineCache.save('notifications_posts', posts);
+      await OfflineCache.save('notifications_comments', comments);
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _failed = true;
-        _loading = false;
-      });
+      if (_list.isNotEmpty) {
+        setState(() {
+          _failed = false;
+          _loading = false;
+        });
+      } else {
+        setState(() {
+          _failed = true;
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -259,6 +313,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
         n['read'] = true;
       }
     });
+    await OfflineCache.save('notifications_list', _list);
     try {
       await _sb
           .from('notifications')
@@ -283,12 +338,14 @@ class _NotificationsPageState extends State<NotificationsPage> {
         _expanded.removeWhere((e) => e.contains(id));
       }
     });
+    await OfflineCache.save('notifications_list', _list);
     try {
       await _sb.from('notifications').delete().inFilter('id', ids);
     } catch (_) {
       _toast('Could not delete. Try again.');
       if (mounted && removed.isNotEmpty) {
         setState(() => _list.addAll(removed));
+        await OfflineCache.save('notifications_list', _list);
       }
     }
   }
@@ -324,6 +381,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       _list = [];
       _expanded.clear();
     });
+    await OfflineCache.save('notifications_list', _list);
     try {
       await _sb.from('notifications').delete().eq('user_id', uid);
     } catch (_) {
@@ -332,6 +390,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
         setState(() {
           _list = backup;
         });
+        await OfflineCache.save('notifications_list', _list);
       }
     }
   }
