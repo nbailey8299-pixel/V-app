@@ -15,6 +15,7 @@ import '../widgets/v_skeleton.dart';
 import 'comms_screen.dart';
 import 'create_post_screen.dart';
 import 'home_widgets.dart';
+import 'live_screen.dart';
 import 'notifications_page.dart';
 import 'profile_parts.dart' show loadHasStatus, loadProfilePosts;
 import 'profile_screen.dart';
@@ -282,20 +283,57 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      body: IndexedStack(
-        index: _index,
+      body: Stack(
         children: [
-          _HomeFeed(
-            key: ValueKey(_refresh),
-            active: _index == 0,
-            onNotifications: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const NotificationsPage()),
-            ),
-            hasUnread: _hasUnread,
+          IndexedStack(
+            index: _index,
+            children: [
+              _HomeFeed(
+                key: ValueKey(_refresh),
+                active: _index == 0,
+                onNotifications: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const NotificationsPage()),
+                ),
+                hasUnread: _hasUnread,
+              ),
+              CommsScreen(),
+              const LiveScreen(),
+              const SearchScreen(),
+              const TradeScreen(),
+            ],
           ),
-          CommsScreen(),
-          const SearchScreen(),
-          const TradeScreen(),
+          if (_index == 0)
+            Positioned(
+              right: 16,
+              bottom: 16,
+              child: GestureDetector(
+                onTap: _onPlus,
+                child: Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: const Color(0xCC1A1A1A),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Colors.white.withOpacity(0.35),
+                      width: 1.4,
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Colors.black54,
+                        blurRadius: 10,
+                        offset: Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.add_rounded,
+                    color: Colors.white,
+                    size: 28,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
       bottomNavigationBar: Container(
@@ -329,18 +367,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 _nav(
-                  Icons.add_rounded,
-                  Icons.add_rounded,
-                  'Create post',
-                  _onPlus,
-                  tile: true,
+                  Icons.sensors_rounded,
+                  Icons.sensors_rounded,
+                  'Live',
+                  () => _switchTab(2),
+                  on: _index == 2,
+                  builder: (color, on) => _LivePill(color: color),
                 ),
                 _nav(
                   Icons.search_rounded,
                   Icons.search_rounded,
                   'Search',
-                  () => _switchTab(2),
-                  on: _index == 2,
+                  () => _switchTab(3),
+                  on: _index == 3,
                   builder: (color, on) =>
                       _BigCircleSearchIcon(size: 27, color: color),
                 ),
@@ -348,14 +387,41 @@ class _HomeScreenState extends State<HomeScreen> {
                   Icons.storefront_outlined,
                   Icons.storefront_rounded,
                   'Trade',
-                  () => _switchTab(3),
-                  on: _index == 3,
+                  () => _switchTab(4),
+                  on: _index == 4,
                   builder: (color, on) =>
                       _ThinStoreIcon(size: 25, color: color),
                 ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LivePill extends StatelessWidget {
+  const _LivePill({required this.color});
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 26,
+      padding: const EdgeInsets.symmetric(horizontal: 11),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color, width: 1.4),
+      ),
+      child: Text(
+        'LIVE',
+        style: TextStyle(
+          color: color,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.4,
         ),
       ),
     );

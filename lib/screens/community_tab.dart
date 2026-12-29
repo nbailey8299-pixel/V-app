@@ -9,7 +9,7 @@ import 'community_widgets.dart';
 
 const _grey = Color(0xFF8E96A5);
 const _soft = Color(0xFFD5DAE3);
-const _onlineColor = Color(0xFFD5DAE3);
+const _onlineColor = Color(0xFF4ADE80);
 const _line = Color(0xFF262A33);
 
 final ValueNotifier<double> commBannerOpacity = ValueNotifier<double>(0.6);
@@ -713,7 +713,10 @@ class _CommunityTabState extends State<CommunityTab> {
                                         style: TextStyle(
                                             color: online > 0
                                                 ? _onlineColor
-                                                : _grey),
+                                                : _grey,
+                                            fontWeight: online > 0
+                                                ? FontWeight.w600
+                                                : FontWeight.w400),
                                       ),
                                     ]),
                                     style: const TextStyle(

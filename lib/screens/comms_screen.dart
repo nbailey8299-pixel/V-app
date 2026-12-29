@@ -19,6 +19,7 @@ const _dark = Color(0xFF111111);
 const _line = Color(0xFF1E1E1E);
 const _ringA = Color(0xFF2E323C);
 const _ringB = Color(0xFF9BA3B0);
+const _onlineGreen = Color(0xFF4ADE80);
 
 class CommsScreen extends StatefulWidget {
   const CommsScreen({super.key});
@@ -990,7 +991,12 @@ class _CommsScreenState extends State<CommsScreen> {
                                       TextSpan(
                                         text: '$online Online',
                                         style: TextStyle(
-                                          color: online > 0 ? _soft : _grey,
+                                          color: online > 0
+                                              ? _onlineGreen
+                                              : _grey,
+                                          fontWeight: online > 0
+                                              ? FontWeight.w600
+                                              : FontWeight.w400,
                                         ),
                                       ),
                                     ],

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../v_links.dart';
 import 'chat_screen.dart' show ChatAvatar;
 import 'home_widgets.dart' show vToast;
 import 'profile_screen.dart';
@@ -21,11 +23,35 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   final _sb = Supabase.instance.client;
 
   Map<String, dynamic>? _conv;
+  Map<String, dynamic>? _state;
   List<Map<String, dynamic>> _members = [];
   bool _loading = true;
 
   String get _me => _sb.auth.currentUser?.id ?? '';
-  bool get _isOwner => _conv?['owner_id']?.toString() == _me;
+
+  String? get _ownerId {
+    final fromConv =
+        _conv?['owner_id']?.toString() ?? _state?['owner_id']?.toString();
+    if (fromConv != null && fromConv.isNotEmpty) return fromConv;
+    for (final m in _members) {
+      if (m['role']?.toString() == 'owner') {
+        return m['user_id']?.toString();
+      }
+    }
+    return null;
+  }
+
+  String get _myRole {
+    final r = _state?['my_role']?.toString();
+    if (r != null && r.isNotEmpty) return r;
+    final mine =
+        _members.where((m) => m['user_id']?.toString() == _me).toList();
+    if (mine.isNotEmpty) return (mine.first['role'] ?? 'member').toString();
+    return 'member';
+  }
+
+  bool get _isOwner => _ownerId == _me || _myRole == 'owner';
+  bool get _canManage => _isOwner || _myRole == 'admin';
 
   @override
   void initState() {
@@ -34,7 +60,15 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   }
 
   Future<void> _load() async {
-    // 1) Conversation row — star select so a missing column can't kill it.
+    Map<String, dynamic>? state;
+    try {
+      final r = await _sb.rpc('group_state',
+          params: {'p_cid': widget.conversationId});
+      if (r is List && r.isNotEmpty) {
+        state = Map<String, dynamic>.from(r.first as Map);
+      }
+    } catch (_) {}
+
     Map<String, dynamic>? c;
     try {
       final r = await _sb
@@ -45,7 +79,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       if (r != null) c = Map<String, dynamic>.from(r);
     } catch (_) {}
 
-    // 2) Members via RPC.
     List<Map<String, dynamic>> list = [];
     try {
       final m = await _sb.rpc('group_members',
@@ -55,7 +88,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       }
     } catch (_) {}
 
-    // 3) Fallback if RPC returned nothing.
     if (list.isEmpty) {
       try {
         final cm = await _sb
@@ -64,15 +96,11 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             .eq('conversation_id', widget.conversationId);
         list = [
           for (final r in cm)
-            {
-              'user_id': r['user_id'],
-              'role': r['role'] ?? 'member',
-            }
+            {'user_id': r['user_id'], 'role': r['role'] ?? 'member'}
         ];
       } catch (_) {}
     }
 
-    // 4) Profiles.
     final ids = [
       for (final x in list)
         if (x['user_id'] != null) x['user_id'].toString(),
@@ -93,19 +121,128 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     }
 
     final merged = [
-      for (final m in list)
-        {
-          ...m,
-          ...?profs[m['user_id'].toString()],
-        }
+      for (final m in list) {...m, ...?profs[m['user_id'].toString()]}
     ];
 
     if (!mounted) return;
     setState(() {
+      _state = state;
       _conv = c;
       _members = merged;
       _loading = false;
     });
+  }
+
+  Future<void> _copyLink() async {
+    await Clipboard.setData(
+        ClipboardData(text: vGroupLink(widget.conversationId)));
+    if (mounted) vToast(context, 'Group link copied');
+  }
+
+  Future<void> _openAddMembers() async {
+    final me = _me;
+    List<Map<String, dynamic>> people = [];
+    try {
+      final conns = await _sb
+          .from('connections')
+          .select('requester, addressee')
+          .eq('status', 'accepted')
+          .or('requester.eq.$me,addressee.eq.$me');
+      final existing = {for (final m in _members) m['user_id'].toString()};
+      final ids = [
+        for (final c in conns)
+          if (!existing.contains(
+              (c['requester'] == me ? c['addressee'] : c['requester'])
+                  .toString()))
+            (c['requester'] == me ? c['addressee'] : c['requester'])
+                .toString(),
+      ];
+      if (ids.isNotEmpty) {
+        final pr = await _sb
+            .from('profiles')
+            .select('id, username, display_name, avatar_url')
+            .inFilter('id', ids);
+        people = [for (final p in pr) Map<String, dynamic>.from(p as Map)];
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF14151A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Add members',
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700)),
+            ),
+            if (people.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Text('No connections to add',
+                    style: TextStyle(color: _grey)),
+              )
+            else
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: people.length,
+                  itemBuilder: (_, i) {
+                    final p = people[i];
+                    final uid = p['id'].toString();
+                    final name =
+                        (p['display_name'] ?? p['username'] ?? 'User')
+                            .toString();
+                    return ListTile(
+                      leading: ChatAvatar(
+                          url: p['avatar_url']?.toString(), size: 40),
+                      title: Text(name,
+                          style: const TextStyle(color: Colors.white)),
+                      trailing: TextButton(
+                        child: const Text('Add'),
+                        onPressed: () async {
+                          Navigator.pop(sheet);
+                          await _addMember(uid);
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _addMember(String uid) async {
+    try {
+      try {
+        await _sb.rpc('group_add_member', params: {
+          'p_cid': widget.conversationId,
+          'p_user': uid,
+        });
+      } catch (_) {
+        await _sb.from('conversation_members').insert({
+          'conversation_id': widget.conversationId,
+          'user_id': uid,
+          'role': 'member',
+        });
+      }
+      if (mounted) vToast(context, 'Member added');
+      await _load();
+    } catch (_) {
+      if (mounted) vToast(context, 'Could not add member.');
+    }
   }
 
   Future<void> _makeAdmin(Map<String, dynamic> m, bool make) async {
@@ -137,27 +274,25 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   }
 
   Future<void> _deleteGroup() async {
-    final name = (_conv?['name'] ?? 'this group').toString();
+    final name =
+        (_state?['name'] ?? _conv?['name'] ?? 'this group').toString();
     final ok = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
         backgroundColor: const Color(0xFF111111),
-        title: const Text('Delete group?',
-            style: TextStyle(color: Colors.white)),
-        content: Text(
-          'This deletes "$name" and all messages for everyone.',
-          style: const TextStyle(color: _grey),
-        ),
+        title:
+            const Text('Delete group?', style: TextStyle(color: Colors.white)),
+        content: Text('This deletes "$name" and all messages for everyone.',
+            style: const TextStyle(color: _grey)),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(d).pop(false),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
-          ),
+              onPressed: () => Navigator.pop(d, false),
+              child:
+                  const Text('Cancel', style: TextStyle(color: Colors.white))),
           TextButton(
-            onPressed: () => Navigator.of(d).pop(true),
-            child: const Text('Delete',
-                style: TextStyle(color: Color(0xFFFF6B6B))),
-          ),
+              onPressed: () => Navigator.pop(d, true),
+              child: const Text('Delete',
+                  style: TextStyle(color: Color(0xFFFF6B6B)))),
         ],
       ),
     );
@@ -175,9 +310,9 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
 
   Future<void> _memberMenu(Map<String, dynamic> m) async {
     final uid = m['user_id'].toString();
-    final isOwnerTarget = _conv?['owner_id']?.toString() == uid;
+    final isOwnerTarget = uid == _ownerId || m['role'] == 'owner';
     final isAdmin = m['role'] == 'admin';
-    final canManage = _isOwner && !isOwnerTarget;
+    final canManage = _canManage && !isOwnerTarget;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -191,8 +326,8 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           children: [
             ListTile(
               leading: const Icon(Icons.person_outline, color: Colors.white),
-              title: const Text('View profile',
-                  style: TextStyle(color: Colors.white)),
+              title:
+                  const Text('View profile', style: TextStyle(color: Colors.white)),
               onTap: () {
                 Navigator.pop(sheet);
                 Navigator.of(context).push(MaterialPageRoute(
@@ -200,7 +335,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                 ));
               },
             ),
-            if (canManage)
+            if (_isOwner && !isOwnerTarget)
               ListTile(
                 leading: Icon(
                     isAdmin ? Icons.remove_moderator : Icons.add_moderator,
@@ -233,10 +368,13 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   @override
   Widget build(BuildContext context) {
     final c = _conv ?? const {};
-    final name = (c['name'] ?? 'Group').toString();
-    final desc = (c['description'] ?? '').toString().trim();
+    final s = _state ?? const {};
+    final rawName = (s['name'] ?? c['name'] ?? 'Group').toString().trim();
+    final name = rawName.isEmpty ? 'Group' : rawName;
+    final desc =
+        (s['description'] ?? s['bio'] ?? c['description'] ?? '').toString().trim();
     final banner = (c['banner_url'] ?? '').toString();
-    final avatar = (c['avatar_url'] ?? '').toString();
+    final avatar = (s['avatar_url'] ?? c['avatar_url'] ?? '').toString();
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -249,7 +387,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             style: TextStyle(color: Colors.white, fontSize: 17)),
         actions: [
           IconButton(
-            onPressed: () => vToast(context, 'Link copied'),
+            onPressed: _copyLink,
             icon: const Icon(Icons.link_rounded, color: Colors.white),
           ),
           PopupMenuButton<String>(
@@ -264,7 +402,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                 value: 'refresh',
                 child: Text('Refresh', style: TextStyle(color: Colors.white)),
               ),
-              if (_isOwner)
+              if (_canManage)
                 const PopupMenuItem(
                   value: 'delete',
                   child: Text('Delete group',
@@ -283,9 +421,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
               children: [
                 if (banner.isNotEmpty)
                   Image.network(banner,
-                      height: 160,
-                      width: double.infinity,
-                      fit: BoxFit.cover)
+                      height: 160, width: double.infinity, fit: BoxFit.cover)
                 else
                   Container(height: 160, color: const Color(0xFF111111)),
                 Transform.translate(
@@ -307,14 +443,15 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(name,
+                          textAlign: TextAlign.center,
                           style: const TextStyle(
                               color: Colors.white,
                               fontSize: 20,
                               fontWeight: FontWeight.w700)),
                       const SizedBox(height: 4),
                       Text('${_members.length} members',
-                          style: const TextStyle(
-                              color: _grey, fontSize: 13)),
+                          style:
+                              const TextStyle(color: _grey, fontSize: 13)),
                       if (desc.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Padding(
@@ -328,28 +465,32 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                     ],
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Container(
-                    height: 46,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF14161C),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: _line),
-                    ),
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.person_add_alt_1_rounded,
-                            color: Colors.white, size: 18),
-                        SizedBox(width: 8),
-                        Text('Add members',
-                            style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w600)),
-                      ],
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _openAddMembers,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Container(
+                      height: 46,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF14161C),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: _line),
+                      ),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.person_add_alt_1_rounded,
+                              color: Colors.white, size: 18),
+                          SizedBox(width: 8),
+                          Text('Add members',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600)),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -385,7 +526,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                       ],
                     ),
                     subtitle: Text(
-                      m['user_id'].toString() == c['owner_id']?.toString()
+                      m['user_id'].toString() == _ownerId
                           ? 'Owner'
                           : (m['role'] == 'admin' ? 'Admin' : 'Member'),
                       style: const TextStyle(color: _grey, fontSize: 12),
