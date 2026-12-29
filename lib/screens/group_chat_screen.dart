@@ -10,7 +10,9 @@ import '../offline_cache.dart';
 import '../v_media_fast.dart';
 import '../widgets/v_bubble.dart';
 import '../widgets/v_emoji_picker.dart';
+import '../widgets/v_rich_text.dart';
 import '../widgets/v_sticker_picker.dart';
+import '../widgets/v_tag_autocomplete.dart';
 import '../widgets/v_voice.dart';
 import 'chat_screen.dart' show ChatAvatar;
 import 'group_info_screen.dart';
@@ -39,7 +41,7 @@ class GroupChatScreen extends StatefulWidget {
 
 class _GroupChatScreenState extends State<GroupChatScreen> {
   final _sb = Supabase.instance.client;
-  final _input = TextEditingController();
+  final _input = VTagController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
 
@@ -75,7 +77,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   String get _me => _sb.auth.currentUser?.id ?? '';
   String get _cid => widget.conversationId;
-  bool get _isAdmin => _state?['my_role'] == 'admin' || _state?['my_role'] == 'owner';
+  bool get _isAdmin =>
+      _state?['my_role'] == 'admin' || _state?['my_role'] == 'owner';
   bool get _canPin => _isAdmin || _settings['members_can_pin'] == true;
 
   String _k(String prefix) => 'group_${prefix}_$_cid';
@@ -823,16 +826,19 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   Future<void> _openInfo() async {
-    await Navigator.of(context).push(
+    final deleted = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => GroupInfoScreen(conversationId: _cid),
       ),
     );
-    if (mounted) {
-      _loadState();
-      _loadPeople();
-      _loadSettings();
+    if (!mounted) return;
+    if (deleted == true) {
+      Navigator.of(context).pop();
+      return;
     }
+    _loadState();
+    _loadPeople();
+    _loadSettings();
   }
 
   Future<void> _leaveGroup({required bool delete}) async {
@@ -1338,7 +1344,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 ? BoxDecoration(
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: const Color(0xFF2A2A2A)))
-                : vBubbleDecoration(mine, customMine: const Color(0xFF1F3A5F)).copyWith(
+                : vBubbleDecoration(mine,
+                        customMine: const Color(0xFF1F3A5F))
+                    .copyWith(
                     border: Border.all(
                       color: highlight
                           ? Colors.white
@@ -1382,17 +1390,24 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Flexible(
-                        child: Text(
-                          deleted ? 'Message deleted' : rawBody,
-                          style: TextStyle(
-                            color: deleted ? _grey : Colors.white,
-                            fontSize: 14.5,
-                            height: 1.3,
-                            fontStyle: deleted
-                                ? FontStyle.italic
-                                : FontStyle.normal,
-                          ),
-                        ),
+                        child: deleted
+                            ? Text(
+                                'Message deleted',
+                                style: TextStyle(
+                                  color: _grey,
+                                  fontSize: 14.5,
+                                  height: 1.3,
+                                  fontStyle: FontStyle.italic,
+                                ),
+                              )
+                            : VRichText(
+                                rawBody,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14.5,
+                                  height: 1.3,
+                                ),
+                              ),
                       ),
                       const SizedBox(width: 8),
                       timestampRow(light: mine && !deleted),
@@ -1733,9 +1748,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Expanded(
-                                  child: TextField(
+                                  child: VTagInput(
                                     controller: _input,
                                     focusNode: _focus,
+                                    enableHashtags: false,
+                                    stripPlacement: VTagStripPlacement.above,
                                     onChanged: (_) => setState(() {}),
                                     minLines: 1,
                                     maxLines: 4,
@@ -1776,10 +1793,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                             height: 44,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: has ? Colors.white : const Color(0xFF1A1D28),
+                              color: has
+                                  ? Colors.white
+                                  : const Color(0xFF1A1D28),
                             ),
                             child: Icon(
-                              has ? Icons.arrow_upward_rounded : Icons.mic_none_rounded,
+                              has
+                                  ? Icons.arrow_upward_rounded
+                                  : Icons.mic_none_rounded,
                               color: has ? Colors.black : Colors.white70,
                               size: 21,
                             ),
@@ -1894,7 +1915,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             icon: const Icon(Icons.more_vert, color: Colors.white),
             onSelected: (v) async {
               if (v == 'mute') _toggleMute();
-              if (v == 'info') _openInfo();
               if (v == 'clear') {
                 final backup = List<Map<String, dynamic>>.from(_msgs);
                 setState(() {
@@ -1913,7 +1933,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
               if (v == 'tournament') _openTournamentScreen(tab: 0);
               if (v == 'spin_board') _openSpinBoard();
               if (v == 'leave') _leaveGroup(delete: false);
-              if (v == 'delete') _leaveGroup(delete: true);
             },
             itemBuilder: (_) => [
               PopupMenuItem(
@@ -1922,11 +1941,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                   _muted ? 'Unmute notifications' : 'Mute notifications',
                   style: const TextStyle(color: Colors.white),
                 ),
-              ),
-              const PopupMenuItem(
-                value: 'info',
-                child: Text('Group info',
-                    style: TextStyle(color: Colors.white)),
               ),
               const PopupMenuItem(
                 value: 'clear',
@@ -1949,12 +1963,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 child:
                     Text('Leave group', style: TextStyle(color: Colors.white)),
               ),
-              if (_isAdmin)
-                const PopupMenuItem(
-                  value: 'delete',
-                  child: Text('Delete group',
-                      style: TextStyle(color: Colors.white70)),
-                ),
             ],
           ),
         ],

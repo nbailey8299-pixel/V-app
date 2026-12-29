@@ -34,40 +34,78 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   }
 
   Future<void> _load() async {
+    // 1) Conversation row — star select so a missing column can't kill it.
+    Map<String, dynamic>? c;
     try {
-      final c = await _sb
+      final r = await _sb
           .from('conversations')
-          .select('id, name, description, avatar_url, banner_url, owner_id, is_private, locked')
+          .select()
           .eq('id', widget.conversationId)
           .maybeSingle();
+      if (r != null) c = Map<String, dynamic>.from(r);
+    } catch (_) {}
 
-      final m = await _sb.rpc('group_members', params: {'p_cid': widget.conversationId});
-      final list = [for (final x in (m as List)) Map<String, dynamic>.from(x as Map)];
-      final ids = [for (final x in list) if (x['user_id'] != null) x['user_id'].toString()];
-      Map<String, Map<String, dynamic>> profs = {};
-      if (ids.isNotEmpty) {
+    // 2) Members via RPC.
+    List<Map<String, dynamic>> list = [];
+    try {
+      final m = await _sb.rpc('group_members',
+          params: {'p_cid': widget.conversationId});
+      if (m is List) {
+        list = [for (final x in m) Map<String, dynamic>.from(x as Map)];
+      }
+    } catch (_) {}
+
+    // 3) Fallback if RPC returned nothing.
+    if (list.isEmpty) {
+      try {
+        final cm = await _sb
+            .from('conversation_members')
+            .select('user_id, role')
+            .eq('conversation_id', widget.conversationId);
+        list = [
+          for (final r in cm)
+            {
+              'user_id': r['user_id'],
+              'role': r['role'] ?? 'member',
+            }
+        ];
+      } catch (_) {}
+    }
+
+    // 4) Profiles.
+    final ids = [
+      for (final x in list)
+        if (x['user_id'] != null) x['user_id'].toString(),
+    ];
+    Map<String, Map<String, dynamic>> profs = {};
+    if (ids.isNotEmpty) {
+      try {
         final pr = await _sb
             .from('profiles')
-            .select('id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until')
+            .select(
+                'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until')
             .inFilter('id', ids);
-        profs = {for (final p in pr) p['id'].toString(): Map<String, dynamic>.from(p as Map)};
-      }
-      final merged = [
-        for (final m in list)
-          {
-            ...m,
-            ...?profs[m['user_id'].toString()],
-          }
-      ];
-      if (!mounted) return;
-      setState(() {
-        _conv = c == null ? null : Map<String, dynamic>.from(c);
-        _members = merged;
-        _loading = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+        profs = {
+          for (final p in pr)
+            p['id'].toString(): Map<String, dynamic>.from(p as Map),
+        };
+      } catch (_) {}
     }
+
+    final merged = [
+      for (final m in list)
+        {
+          ...m,
+          ...?profs[m['user_id'].toString()],
+        }
+    ];
+
+    if (!mounted) return;
+    setState(() {
+      _conv = c;
+      _members = merged;
+      _loading = false;
+    });
   }
 
   Future<void> _makeAdmin(Map<String, dynamic> m, bool make) async {
@@ -98,6 +136,43 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     }
   }
 
+  Future<void> _deleteGroup() async {
+    final name = (_conv?['name'] ?? 'this group').toString();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        backgroundColor: const Color(0xFF111111),
+        title: const Text('Delete group?',
+            style: TextStyle(color: Colors.white)),
+        content: Text(
+          'This deletes "$name" and all messages for everyone.',
+          style: const TextStyle(color: _grey),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(d).pop(false),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(d).pop(true),
+            child: const Text('Delete',
+                style: TextStyle(color: Color(0xFFFF6B6B))),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _sb.rpc('leave_group_or_delete', params: {
+        'p_cid': widget.conversationId,
+        'p_delete': true,
+      });
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (_) {
+      vToast(context, 'Could not delete group.');
+    }
+  }
+
   Future<void> _memberMenu(Map<String, dynamic> m) async {
     final uid = m['user_id'].toString();
     final isOwnerTarget = _conv?['owner_id']?.toString() == uid;
@@ -116,7 +191,8 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           children: [
             ListTile(
               leading: const Icon(Icons.person_outline, color: Colors.white),
-              title: const Text('View profile', style: TextStyle(color: Colors.white)),
+              title: const Text('View profile',
+                  style: TextStyle(color: Colors.white)),
               onTap: () {
                 Navigator.pop(sheet);
                 Navigator.of(context).push(MaterialPageRoute(
@@ -126,7 +202,9 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             ),
             if (canManage)
               ListTile(
-                leading: Icon(isAdmin ? Icons.remove_moderator : Icons.add_moderator, color: Colors.white),
+                leading: Icon(
+                    isAdmin ? Icons.remove_moderator : Icons.add_moderator,
+                    color: Colors.white),
                 title: Text(isAdmin ? 'Remove admin' : 'Make admin',
                     style: const TextStyle(color: Colors.white)),
                 onTap: () {
@@ -136,7 +214,8 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
               ),
             if (canManage)
               ListTile(
-                leading: const Icon(Icons.person_remove_outlined, color: Color(0xFFE5484D)),
+                leading: const Icon(Icons.person_remove_outlined,
+                    color: Color(0xFFE5484D)),
                 title: const Text('Remove from group',
                     style: TextStyle(color: Color(0xFFE5484D))),
                 onTap: () {
@@ -166,25 +245,47 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         iconTheme: const IconThemeData(color: Colors.white),
-        title: const Text('Group info', style: TextStyle(color: Colors.white, fontSize: 17)),
+        title: const Text('Group info',
+            style: TextStyle(color: Colors.white, fontSize: 17)),
         actions: [
           IconButton(
             onPressed: () => vToast(context, 'Link copied'),
             icon: const Icon(Icons.link_rounded, color: Colors.white),
           ),
-          IconButton(
-            onPressed: () => _load(),
+          PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert, color: Colors.white),
+            color: const Color(0xFF14151A),
+            onSelected: (v) {
+              if (v == 'refresh') _load();
+              if (v == 'delete') _deleteGroup();
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'refresh',
+                child: Text('Refresh', style: TextStyle(color: Colors.white)),
+              ),
+              if (_isOwner)
+                const PopupMenuItem(
+                  value: 'delete',
+                  child: Text('Delete group',
+                      style: TextStyle(color: Color(0xFFFF6B6B))),
+                ),
+            ],
           ),
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+          ? const Center(
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: Colors.white))
           : ListView(
               padding: const EdgeInsets.only(bottom: 30),
               children: [
                 if (banner.isNotEmpty)
-                  Image.network(banner, height: 160, width: double.infinity, fit: BoxFit.cover)
+                  Image.network(banner,
+                      height: 160,
+                      width: double.infinity,
+                      fit: BoxFit.cover)
                 else
                   Container(height: 160, color: const Color(0xFF111111)),
                 Transform.translate(
@@ -198,20 +299,30 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                           child: avatar.isEmpty
                               ? Container(
                                   color: const Color(0xFF1C1C1C),
-                                  child: const Icon(Icons.groups_rounded, color: _grey, size: 40),
+                                  child: const Icon(Icons.groups_rounded,
+                                      color: _grey, size: 40),
                                 )
                               : Image.network(avatar, fit: BoxFit.cover),
                         ),
                       ),
                       const SizedBox(height: 8),
-                      Text(name, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700)),
+                      Text(name,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700)),
                       const SizedBox(height: 4),
-                      Text('${_members.length} members', style: const TextStyle(color: _grey, fontSize: 13)),
+                      Text('${_members.length} members',
+                          style: const TextStyle(
+                              color: _grey, fontSize: 13)),
                       if (desc.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 24),
-                          child: Text(desc, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 13.5)),
+                          child: Text(desc,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                  color: Colors.white70, fontSize: 13.5)),
                         ),
                       ],
                     ],
@@ -230,28 +341,41 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                     child: const Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.person_add_alt_1_rounded, color: Colors.white, size: 18),
+                        Icon(Icons.person_add_alt_1_rounded,
+                            color: Colors.white, size: 18),
                         SizedBox(width: 8),
-                        Text('Add members', style: TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w600)),
+                        Text('Add members',
+                            style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600)),
                       ],
                     ),
                   ),
                 ),
                 const Padding(
                   padding: EdgeInsets.fromLTRB(16, 18, 16, 8),
-                  child: Text('MEMBERS', style: TextStyle(color: _grey, fontSize: 11.5, letterSpacing: 1.0)),
+                  child: Text('MEMBERS',
+                      style: TextStyle(
+                          color: _grey,
+                          fontSize: 11.5,
+                          letterSpacing: 1.0)),
                 ),
                 for (final m in _members)
                   ListTile(
                     onTap: () => _memberMenu(m),
-                    leading: ChatAvatar(url: m['avatar_url']?.toString(), size: 44),
+                    leading: ChatAvatar(
+                        url: m['avatar_url']?.toString(), size: 44),
                     title: Row(
                       children: [
                         Flexible(
                           child: Text(
                             '${(m['display_name'] ?? m['username'] ?? 'Member')}${m['user_id'].toString() == _me ? ' (You)' : ''}',
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600),
                           ),
                         ),
                         if (verifiedBadgeFor(m, size: 14) != null) ...[
@@ -268,7 +392,8 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                     ),
                     trailing: IconButton(
                       onPressed: () => _memberMenu(m),
-                      icon: const Icon(Icons.more_vert, color: Colors.white70, size: 19),
+                      icon: const Icon(Icons.more_vert,
+                          color: Colors.white70, size: 19),
                     ),
                   ),
               ],

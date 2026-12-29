@@ -89,6 +89,7 @@ class VTagInput extends StatefulWidget {
     this.buildCounter,
     this.stripPlacement = VTagStripPlacement.below,
     this.enabled = true,
+    this.enableHashtags = true,
     this.textInputAction,
     this.keyboardType,
   });
@@ -106,6 +107,7 @@ class VTagInput extends StatefulWidget {
   final InputCounterWidgetBuilder? buildCounter;
   final VTagStripPlacement stripPlacement;
   final bool enabled;
+  final bool enableHashtags;
   final TextInputAction? textInputAction;
   final TextInputType? keyboardType;
 
@@ -172,7 +174,7 @@ class _VTagInputState extends State<VTagInput> {
         return;
       }
       _setQuery('@', body, i, cursor);
-    } else if (token.startsWith('#')) {
+    } else if (widget.enableHashtags && token.startsWith('#')) {
       final body = token.substring(1);
       if (!_tagBodyRe.hasMatch(body)) {
         _hide();
