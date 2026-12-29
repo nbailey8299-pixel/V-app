@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'verified_badge.dart';
+import '../screens/verified_badge.dart';
 
 const _tagGreen = Color(0xFF22C55E);
 const _grey = Color(0xFF8A8A8A);
