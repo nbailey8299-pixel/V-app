@@ -42,6 +42,7 @@ class _CommsScreenState extends State<CommsScreen> {
   bool _offline = false;
   bool _groupsOffline = false;
   Set<String> _groupMuted = {};
+  Timer? _poll;
 
   @override
   void initState() {
@@ -49,6 +50,59 @@ class _CommsScreenState extends State<CommsScreen> {
     unawaited(_warmOffline());
     _loadGroupMutes();
     initCommBannerOpacity();
+    _poll = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (!mounted) return;
+      if (_tab == 0) {
+        unawaited(_reload());
+      } else if (_tab == 1) {
+        unawaited(_reloadGroups());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  bool _isOnlineMap(Map<String, dynamic> r, Map<String, DateTime> presence) {
+    if (r['other_online'] == true || r['is_online'] == true || r['online'] == true) {
+      return true;
+    }
+    final oid = r['other_id']?.toString() ?? '';
+    final seen = presence[oid] ??
+        DateTime.tryParse('${r['other_last_seen'] ?? r['last_seen'] ?? ''}')?.toLocal();
+    if (seen == null) return false;
+    return DateTime.now().difference(seen).inMinutes <= 5;
+  }
+
+  List<Map<String, dynamic>> _dedupeChats(List<Map<String, dynamic>> input) {
+    final byOther = <String, Map<String, dynamic>>{};
+    for (final r in input) {
+      final other = r['other_id']?.toString() ?? '';
+      final key = other.isEmpty ? r['conversation_id'].toString() : other;
+      final cur = byOther[key];
+      if (cur == null) {
+        byOther[key] = r;
+      } else {
+        final a = DateTime.tryParse('${cur['last_at'] ?? ''}');
+        final b = DateTime.tryParse('${r['last_at'] ?? ''}');
+        if (b != null && (a == null || b.isAfter(a))) {
+          byOther[key] = r;
+        }
+      }
+    }
+    final out = byOther.values.toList();
+    out.sort((a, b) {
+      final da = DateTime.tryParse('${a['last_at'] ?? ''}');
+      final db = DateTime.tryParse('${b['last_at'] ?? ''}');
+      if (da == null && db == null) return 0;
+      if (da == null) return 1;
+      if (db == null) return -1;
+      return db.compareTo(da);
+    });
+    return out;
   }
 
   Future<void> _loadGroupMutes() async {
@@ -144,9 +198,34 @@ class _CommsScreenState extends State<CommsScreen> {
   Future<List<Map<String, dynamic>>> _fetchChatsNetwork() async {
     try {
       final rows = await _sb.rpc('my_chats');
-      final list = [
+      final rawList = [
         for (final r in (rows as List)) Map<String, dynamic>.from(r as Map),
       ];
+
+      final ids = {
+        for (final r in rawList)
+          if (r['other_id'] != null) r['other_id'].toString()
+      }.toList();
+
+      final presence = <String, DateTime>{};
+      if (ids.isNotEmpty) {
+        try {
+          final pr = await _sb
+              .from('user_presence')
+              .select('user_id, last_seen')
+              .inFilter('user_id', ids);
+          for (final p in pr) {
+            final t = DateTime.tryParse('${p['last_seen'] ?? ''}')?.toLocal();
+            if (t != null) presence[p['user_id'].toString()] = t;
+          }
+        } catch (_) {}
+      }
+
+      for (final r in rawList) {
+        r['_online'] = _isOnlineMap(r, presence);
+      }
+
+      final list = _dedupeChats(rawList);
       _cachedChats = list;
       _offline = false;
       await OfflineCache.save('comms_chats', list);
@@ -155,10 +234,11 @@ class _CommsScreenState extends State<CommsScreen> {
     } catch (e) {
       final cached =
           _cachedChats ?? await OfflineCache.loadList('comms_chats');
-      if (cached.isNotEmpty) {
-        _cachedChats = cached;
+      final deduped = _dedupeChats(cached);
+      if (deduped.isNotEmpty) {
+        _cachedChats = deduped;
         _offline = true;
-        return cached;
+        return deduped;
       }
       rethrow;
     }
@@ -180,7 +260,7 @@ class _CommsScreenState extends State<CommsScreen> {
   }
 
   Future<List<Map<String, dynamic>>> _loadChats() async {
-    final cached = await OfflineCache.loadList('comms_chats');
+    final cached = _dedupeChats(await OfflineCache.loadList('comms_chats'));
     if (cached.isNotEmpty) {
       _cachedChats = cached;
       unawaited(_refreshChatsInBackground());
@@ -190,7 +270,7 @@ class _CommsScreenState extends State<CommsScreen> {
   }
 
   Future<void> _reload() async {
-    final cached = await OfflineCache.loadList('comms_chats');
+    final cached = _dedupeChats(await OfflineCache.loadList('comms_chats'));
     if (mounted && cached.isNotEmpty) {
       setState(() {
         _cachedChats = cached;
@@ -677,7 +757,11 @@ class _CommsScreenState extends State<CommsScreen> {
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => _tab = i),
+              onTap: () {
+                setState(() => _tab = i);
+                if (i == 0) _reload();
+                if (i == 1) _reloadGroups();
+              },
               child: Container(
                 height: 30,
                 alignment: Alignment.center,
@@ -1173,6 +1257,34 @@ class _CommsScreenState extends State<CommsScreen> {
     return r['last_sender'] == _me ? 'You: $text' : text;
   }
 
+  Widget _avatarWithDot(String? avatar, {required bool online}) {
+    const size = 48.0;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          ChatAvatar(url: avatar, size: size),
+          if (online)
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: Container(
+                width: 13,
+                height: 13,
+                decoration: BoxDecoration(
+                  color: _onlineGreen,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.black, width: 2),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _row(Map<String, dynamic> r) {
     final name =
         (r['other_name'] ?? r['other_username'] ?? 'V user').toString();
@@ -1181,6 +1293,7 @@ class _CommsScreenState extends State<CommsScreen> {
     final at = r['last_at'] == null
         ? null
         : DateTime.parse(r['last_at'].toString()).toLocal();
+    final online = r['_online'] == true;
 
     return InkWell(
       onTap: () => _open(
@@ -1194,7 +1307,7 @@ class _CommsScreenState extends State<CommsScreen> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
           child: Row(children: [
-            ChatAvatar(url: avatar, size: 48),
+            _avatarWithDot(avatar, online: online),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
