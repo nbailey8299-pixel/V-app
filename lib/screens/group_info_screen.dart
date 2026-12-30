@@ -12,6 +12,9 @@ import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _line = Color(0xFF1E1E1E);
+const _menuBg = Color(0xFF1B1B1E);
+const _menuBorder = Color(0xFF2E2E33);
+const _danger = Color(0xFFE5484D);
 
 class GroupInfoScreen extends StatefulWidget {
   const GroupInfoScreen({super.key, required this.conversationId});
@@ -26,7 +29,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
 
   Map<String, dynamic>? _conv;
   Map<String, dynamic>? _state;
-  List<Map<String, dynamic>> _members = [];
+  List> _members = [];
   bool _loading = true;
 
   String get _me => _sb.auth.currentUser?.id ?? '';
@@ -81,7 +84,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       if (r != null) c = Map<String, dynamic>.from(r);
     } catch (_) {}
 
-    List<Map<String, dynamic>> list = [];
+    List> list = [];
     try {
       final m = await _sb.rpc('group_members',
           params: {'p_cid': widget.conversationId});
@@ -176,7 +179,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
 
   Future<void> _openAddMembers() async {
     final me = _me;
-    List<Map<String, dynamic>> people = [];
+    List> people = [];
     try {
       final conns = await _sb
           .from('connections')
@@ -326,8 +329,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                   const Text('Cancel', style: TextStyle(color: Colors.white))),
           TextButton(
               onPressed: () => Navigator.pop(d, true),
-              child: const Text('Delete',
-                  style: TextStyle(color: Color(0xFFFF6B6B)))),
+              child: const Text('Delete', style: TextStyle(color: _danger))),
         ],
       ),
     );
@@ -361,8 +363,8 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           children: [
             ListTile(
               leading: const Icon(Icons.person_outline, color: Colors.white),
-              title:
-                  const Text('View profile', style: TextStyle(color: Colors.white)),
+              title: const Text('View profile',
+                  style: TextStyle(color: Colors.white)),
               onTap: () {
                 Navigator.pop(sheet);
                 Navigator.of(context).push(MaterialPageRoute(
@@ -384,10 +386,9 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
               ),
             if (canManage)
               ListTile(
-                leading: const Icon(Icons.person_remove_outlined,
-                    color: Color(0xFFE5484D)),
+                leading: const Icon(Icons.person_remove_outlined, color: _danger),
                 title: const Text('Remove from group',
-                    style: TextStyle(color: Color(0xFFE5484D))),
+                    style: TextStyle(color: _danger)),
                 onTap: () {
                   Navigator.pop(sheet);
                   _removeMember(m);
@@ -400,14 +401,41 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     );
   }
 
+  PopupMenuItem<String> _menuItem({
+    required String value,
+    required IconData icon,
+    required String label,
+    Color color = Colors.white,
+  }) {
+    return PopupMenuItem<String>(
+      value: value,
+      height: 46,
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 12),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = _conv ?? const {};
     final s = _state ?? const {};
     final rawName = (s['name'] ?? c['name'] ?? 'Group').toString().trim();
     final name = rawName.isEmpty ? 'Group' : rawName;
-    final desc =
-        (s['description'] ?? s['bio'] ?? c['description'] ?? '').toString().trim();
+    final desc = (s['description'] ?? s['bio'] ?? c['description'] ?? '')
+        .toString()
+        .trim();
     final banner = (c['banner_url'] ?? '').toString();
     final avatar = (s['avatar_url'] ?? c['avatar_url'] ?? '').toString();
 
@@ -417,6 +445,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         backgroundColor: Colors.black,
         elevation: 0,
         scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
         iconTheme: const IconThemeData(color: Colors.white),
         title: const Text('Group info',
             style: TextStyle(color: Colors.white, fontSize: 17)),
@@ -425,39 +454,57 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             onPressed: _copyLink,
             icon: const Icon(Icons.link_rounded, color: Colors.white),
           ),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, color: Colors.white),
-            color: const Color(0xFF14151A),
-            onSelected: (v) {
-              if (v == 'info') _load();
-              if (v == 'edit') _openEdit();
-              if (v == 'settings') _openSettings();
-              if (v == 'delete') _deleteGroup();
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(
-                value: 'info',
-                child: Text('Group info',
-                    style: TextStyle(color: Colors.white)),
+          Theme(
+            data: Theme.of(context).copyWith(
+              dividerTheme: const DividerThemeData(
+                color: _menuBorder,
+                thickness: 1,
+                space: 1,
               ),
-              if (_canManage)
-                const PopupMenuItem(
-                  value: 'edit',
-                  child:
-                      Text('Edit group', style: TextStyle(color: Colors.white)),
-                ),
-              const PopupMenuItem(
-                value: 'settings',
-                child:
-                    Text('Settings', style: TextStyle(color: Colors.white)),
+            ),
+            child: PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert, color: Colors.white, size: 21),
+              color: _menuBg,
+              surfaceTintColor: Colors.transparent,
+              elevation: 12,
+              offset: const Offset(0, 44),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: const BorderSide(color: _menuBorder),
               ),
-              if (_canManage)
-                const PopupMenuItem(
-                  value: 'delete',
-                  child: Text('Delete group',
-                      style: TextStyle(color: Color(0xFFFF6B6B))),
+              onSelected: (v) {
+                if (v == 'info') _load();
+                if (v == 'edit') _openEdit();
+                if (v == 'settings') _openSettings();
+                if (v == 'delete') _deleteGroup();
+              },
+              itemBuilder: (_) => [
+                _menuItem(
+                  value: 'info',
+                  icon: Icons.info_outline_rounded,
+                  label: 'Group info',
                 ),
-            ],
+                if (_canManage)
+                  _menuItem(
+                    value: 'edit',
+                    icon: Icons.edit_outlined,
+                    label: 'Edit group',
+                  ),
+                _menuItem(
+                  value: 'settings',
+                  icon: Icons.settings_outlined,
+                  label: 'Settings',
+                ),
+                if (_canManage) const PopupMenuDivider(height: 1),
+                if (_canManage)
+                  _menuItem(
+                    value: 'delete',
+                    icon: Icons.delete_outline_rounded,
+                    label: 'Delete group',
+                    color: _danger,
+                  ),
+              ],
+            ),
           ),
         ],
       ),
@@ -499,8 +546,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                               fontWeight: FontWeight.w700)),
                       const SizedBox(height: 4),
                       Text('${_members.length} members',
-                          style:
-                              const TextStyle(color: _grey, fontSize: 13)),
+                          style: const TextStyle(color: _grey, fontSize: 13)),
                       if (desc.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Padding(

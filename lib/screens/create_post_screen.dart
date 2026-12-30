@@ -96,6 +96,25 @@ List<double> _matrixFor(String name) {
   return _filters.first.matrix;
 }
 
+class _PollDraft {
+  const _PollDraft({
+    required this.options,
+    required this.durationDays,
+  });
+
+  final List<String> options;
+  final int durationDays;
+
+  Map<String, dynamic> toMap() => {
+        'options': options,
+        'duration_days': durationDays,
+        'expires_at': DateTime.now()
+            .toUtc()
+            .add(Duration(days: durationDays))
+            .toIso8601String(),
+      };
+}
+
 class CreatePostScreen extends StatefulWidget {
   const CreatePostScreen({super.key, this.communityId, this.communityName});
 
@@ -116,6 +135,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   double? _cropTarget;
 
   List<String> _gameTags = [];
+  _PollDraft? _poll;
+
   Uint8List? _audio;
   String _audioName = '';
   String _audioExt = 'm4a';
@@ -196,7 +217,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
   bool get _ok =>
       !_posting &&
       !_recording &&
-      (_text.text.trim().isNotEmpty || _pics.isNotEmpty || _audio != null) &&
+      (_text.text.trim().isNotEmpty ||
+          _pics.isNotEmpty ||
+          _audio != null ||
+          _poll != null) &&
       (!_isSponsored || (_sponsor != null && _sponsor!.link.isNotEmpty));
 
   Future<Uint8List> _compressBytes(Uint8List bytes) async {
@@ -391,6 +415,479 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
   }
 
+  Future<void> _pickGame() async {
+    List<String> options = [];
+    try {
+      final rows = await _sb.from('games').select('name').order('name');
+      options = [for (final r in rows) r['name'].toString()];
+    } catch (_) {}
+    if (options.isEmpty) {
+      options = [
+        'Call of Duty',
+        'Call of Duty: Mobile',
+        'Fortnite',
+        'GTA 6',
+        'Minecraft',
+        'EA FC',
+        'Valorant',
+        'PUBG',
+        'Free Fire',
+        'PUBG Mobile',
+        'PUBG Mobile Lite',
+      ];
+    }
+    if (!mounted) return;
+
+    final selected = <String>{..._gameTags};
+    final searchCtrl = TextEditingController();
+    String query = '';
+
+    final result = await showModalBottomSheet<List<String>>(
+      context: context,
+      backgroundColor: _panel,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheet) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final filtered = query.trim().isEmpty
+              ? options
+              : options
+                  .where((g) =>
+                      g.toLowerCase().contains(query.trim().toLowerCase()))
+                  .toList();
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: SizedBox(
+                height: MediaQuery.of(ctx).size.height * 0.64,
+                child: Column(
+                  children: [
+                    const SizedBox(height: 12),
+                    Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF33333A),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                      child: Row(
+                        children: [
+                          const Text(
+                            'Tag Game',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${selected.length}/3 selected',
+                            style: const TextStyle(color: _grey, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1A1A1F),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: _border),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.search, color: _grey, size: 18),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: searchCtrl,
+                                onChanged: (v) => setLocal(() => query = v),
+                                style: const TextStyle(
+                                    color: Colors.white, fontSize: 14),
+                                decoration: const InputDecoration(
+                                  hintText: 'Search games...',
+                                  hintStyle:
+                                      TextStyle(color: _grey, fontSize: 13.5),
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                            if (query.isNotEmpty)
+                              GestureDetector(
+                                onTap: () {
+                                  searchCtrl.clear();
+                                  setLocal(() => query = '');
+                                },
+                                child: const Icon(Icons.close,
+                                    color: _grey, size: 17),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'No games match your search.',
+                                style: TextStyle(color: _grey, fontSize: 13),
+                              ),
+                            )
+                          : ListView.builder(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                              itemCount: filtered.length,
+                              itemBuilder: (_, i) {
+                                final g = filtered[i];
+                                final on = selected.contains(g);
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () {
+                                    setLocal(() {
+                                      if (on) {
+                                        selected.remove(g);
+                                      } else if (selected.length < 3) {
+                                        selected.add(g);
+                                      }
+                                    });
+                                  },
+                                  child: Container(
+                                    height: 44,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10),
+                                    margin: const EdgeInsets.only(bottom: 4),
+                                    decoration: BoxDecoration(
+                                      color: on
+                                          ? Colors.white.withAlpha(22)
+                                          : const Color(0xFF16161A),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: on ? Colors.white : _border,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.sports_esports_outlined,
+                                          size: 16,
+                                          color: on ? Colors.white : _grey,
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            g,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13.5,
+                                              fontWeight: on
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w400,
+                                            ),
+                                          ),
+                                        ),
+                                        if (on)
+                                          const Icon(Icons.check,
+                                              color: Colors.white, size: 18),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      child: Row(
+                        children: [
+                          if (selected.isNotEmpty)
+                            TextButton(
+                              onPressed: () => setLocal(selected.clear),
+                              child: const Text('Clear',
+                                  style: TextStyle(color: _grey)),
+                            ),
+                          const Spacer(),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: Colors.black,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 22, vertical: 10),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(20)),
+                            ),
+                            onPressed: () =>
+                                Navigator.of(sheet).pop(selected.toList()),
+                            child: const Text(
+                              'Done',
+                              style: TextStyle(
+                                  fontSize: 13.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    searchCtrl.dispose();
+    if (result != null && mounted) setState(() => _gameTags = result);
+  }
+
+  Future<void> _openPollSheet() async {
+    final ctrls = <TextEditingController>[
+      for (var i = 0; i < (_poll?.options.length ?? 2).clamp(2, 4); i++)
+        TextEditingController(
+          text: (_poll != null && i < _poll!.options.length)
+              ? _poll!.options[i]
+              : '',
+        ),
+    ];
+    int durationDays = _poll?.durationDays ?? 1;
+
+    final result = await showModalBottomSheet<_PollDraft>(
+      context: context,
+      backgroundColor: _panel,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheet) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final validCount =
+              ctrls.where((c) => c.text.trim().isNotEmpty).length;
+          final canSave = validCount >= 2;
+
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                12,
+                16,
+                MediaQuery.of(ctx).viewInsets.bottom + 14,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF33333A),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        const Text(
+                          'Create poll',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (_poll != null)
+                          TextButton(
+                            onPressed: () =>
+                                Navigator.of(sheet).pop(const _PollDraft(
+                              options: [],
+                              durationDays: 1,
+                            )),
+                            child: const Text(
+                              'Remove',
+                              style: TextStyle(color: _grey, fontSize: 12.5),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    for (var i = 0; i < ctrls.length; i++) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1A1A1F),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: _border),
+                              ),
+                              child: TextField(
+                                controller: ctrls[i],
+                                maxLength: 60,
+                                onChanged: (_) => setLocal(() {}),
+                                cursorColor: Colors.white,
+                                style: const TextStyle(
+                                    color: Colors.white, fontSize: 14),
+                                decoration: InputDecoration(
+                                  counterText: '',
+                                  border: InputBorder.none,
+                                  hintText: 'Option ${i + 1}',
+                                  hintStyle: const TextStyle(
+                                      color: _grey, fontSize: 13.5),
+                                  contentPadding:
+                                      const EdgeInsets.symmetric(vertical: 11),
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (ctrls.length > 2) ...[
+                            const SizedBox(width: 6),
+                            IconButton(
+                              onPressed: () {
+                                final removed = ctrls.removeAt(i);
+                                removed.dispose();
+                                setLocal(() {});
+                              },
+                              icon: const Icon(Icons.close,
+                                  color: _grey, size: 18),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (ctrls.length < 4)
+                      TextButton.icon(
+                        onPressed: () {
+                          ctrls.add(TextEditingController());
+                          setLocal(() {});
+                        },
+                        icon: const Icon(Icons.add,
+                            color: Colors.white70, size: 18),
+                        label: const Text(
+                          'Add option',
+                          style:
+                              TextStyle(color: Colors.white70, fontSize: 13),
+                        ),
+                      ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'DURATION',
+                      style: TextStyle(
+                        color: _grey,
+                        fontSize: 11,
+                        letterSpacing: 0.8,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final d in const [1, 3, 7])
+                          InkWell(
+                            onTap: () => setLocal(() => durationDays = d),
+                            borderRadius: BorderRadius.circular(18),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: durationDays == d
+                                    ? Colors.white
+                                    : const Color(0xFF1A1A1F),
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: durationDays == d
+                                      ? Colors.white
+                                      : _border,
+                                ),
+                              ),
+                              child: Text(
+                                '${d}d',
+                                style: TextStyle(
+                                  color: durationDays == d
+                                      ? Colors.black
+                                      : Colors.white70,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: canSave
+                              ? Colors.white
+                              : const Color(0xFF222226),
+                          foregroundColor: canSave ? Colors.black : _grey,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                        ),
+                        onPressed: canSave
+                            ? () {
+                                final opts = ctrls
+                                    .map((c) => c.text.trim())
+                                    .where((t) => t.isNotEmpty)
+                                    .toList();
+                                Navigator.of(sheet).pop(
+                                  _PollDraft(
+                                    options: opts,
+                                    durationDays: durationDays,
+                                  ),
+                                );
+                              }
+                            : null,
+                        child: const Text(
+                          'Save poll',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    for (final c in ctrls) {
+      c.dispose();
+    }
+    if (result == null || !mounted) return;
+    setState(() {
+      _poll = result.options.isEmpty ? null : result;
+    });
+  }
+
   Future<void> _openSponsor() async {
     List<String> games = [];
     try {
@@ -436,6 +933,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       final body = _text.text.trim();
       final sponsor = _isSponsored ? _sponsor : null;
       final link = sponsor?.link ?? '';
+      final pollMap = _poll?.toMap();
+
       final profileMap = <String, dynamic>{
         if (_meProfile != null) ...Map<String, dynamic>.from(_meProfile!),
         'id': uid,
@@ -455,6 +954,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
         'image_ratios': ratios,
         'created_at': DateTime.now().toUtc().toIso8601String(),
         'game_tags': _gameTags,
+        if (pollMap != null) 'poll': pollMap,
         'community_id': _communityId,
         'audience': _communityId != null ? 'community' : _audience,
         'visibility': _communityId != null ? 'community' : _audience,
@@ -491,6 +991,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           'image_local_paths': localPaths,
           'image_ratios': ratios,
           'game_tags': _gameTags,
+          if (pollMap != null) 'poll': pollMap,
           'community_id': _communityId,
           'audience': _communityId != null ? 'community' : _audience,
           'visibility': _communityId != null ? 'community' : _audience,
@@ -508,6 +1009,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
           if (sponsor != null) 'sponsor_duration': sponsor.duration,
           if (sponsor != null && sponsor.targetGame.isNotEmpty)
             'sponsor_target_game': sponsor.targetGame,
+          if (sponsor != null && sponsor.targetApp.isNotEmpty)
+            'sponsor_target_app': sponsor.targetApp,
           if (sponsor != null && sponsor.targetCountry.isNotEmpty)
             'sponsor_target_country': sponsor.targetCountry,
           if (sponsor != null && sponsor.note.isNotEmpty)
@@ -807,6 +1310,110 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     );
   }
 
+  Widget _pillBtn({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool active = false,
+    double? maxWidth,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xFF222226) : const Color(0xFF111114),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: active ? Colors.white : _border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: active ? Colors.white : _grey),
+            const SizedBox(width: 6),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth ?? 160),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: active ? Colors.white : Colors.white,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pollPreviewCard() {
+    final poll = _poll;
+    if (poll == null) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.bar_chart_rounded,
+                  color: Colors.white70, size: 16),
+              const SizedBox(width: 6),
+              Text(
+                'Poll · ${poll.durationDays}d',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              GestureDetector(
+                onTap: _openPollSheet,
+                child: const Text(
+                  'Edit',
+                  style: TextStyle(color: _grey, fontSize: 12),
+                ),
+              ),
+              const SizedBox(width: 12),
+              GestureDetector(
+                onTap: () => setState(() => _poll = null),
+                child: const Icon(Icons.close, color: _grey, size: 16),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (final o in poll.options)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1A1A1F),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: _border),
+              ),
+              child: Text(
+                o,
+                style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _sponsorBlock() {
     final active = _isSponsored && _sponsor != null;
     return GestureDetector(
@@ -855,8 +1462,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                   _isSponsored = false;
                   _sponsor = null;
                 }),
-                child:
-                    const Icon(Icons.close, color: _grey, size: 17),
+                child: const Icon(Icons.close, color: _grey, size: 17),
               )
             else
               const Icon(Icons.chevron_right_rounded,
@@ -1158,39 +1764,28 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                       ],
                     ),
                     const SizedBox(height: 14),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
-                        GestureDetector(
-                          onTap: () => showAuthError(
-                              context, 'Polls are coming soon.'),
-                          child: Container(
-                            height: 34,
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF111114),
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(color: _border),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.bar_chart_rounded,
-                                    size: 15, color: _grey),
-                                SizedBox(width: 6),
-                                Text(
-                                  'Poll',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        _pillBtn(
+                          icon: Icons.bar_chart_rounded,
+                          label: _poll == null ? 'Poll' : 'Poll ready',
+                          active: _poll != null,
+                          onTap: _openPollSheet,
+                        ),
+                        _pillBtn(
+                          icon: Icons.sports_esports_outlined,
+                          label: _gameTags.isEmpty
+                              ? 'Tag game'
+                              : _gameTags.join(', '),
+                          active: _gameTags.isNotEmpty,
+                          maxWidth: 180,
+                          onTap: _pickGame,
                         ),
                       ],
                     ),
+                    _pollPreviewCard(),
                     if (_pics.isNotEmpty) ...[
                       const SizedBox(height: 14),
                       Wrap(
