@@ -15,6 +15,7 @@ typedef TileWrap = Widget Function(int index, Widget tile);
 const _red = Color(0xFFFF3B4F);
 const _iconWhite = Color(0xE6FFFFFF);
 const _actionIconSize = 24.0;
+const _heartSize = 27.0;
 
 class PostEngagement extends StatefulWidget {
   const PostEngagement({
@@ -466,7 +467,7 @@ class _PostEngagementState extends State<PostEngagement> {
       child: Icon(
         _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
         key: ValueKey(_liked),
-        size: _actionIconSize,
+        size: _heartSize,
         color: _liked ? _red : _iconWhite,
       ),
     );

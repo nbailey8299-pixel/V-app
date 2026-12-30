@@ -149,7 +149,7 @@ class StatusRow extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.only(right: 14),
         child: SizedBox(
-          width: 68,
+          width: 76,
           child: Column(
             children: [
               circle,
@@ -211,26 +211,26 @@ class StatusRow extends StatelessWidget {
 
     return _item(
       SizedBox(
-        width: 64,
-        height: 64,
+        width: 70,
+        height: 70,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
             GestureDetector(
               onTap: live ? open : () => create(context),
               child: live
-                  ? _StatusRing(child: VAvatar(url: myAvatarUrl, size: 54))
+                  ? _StatusRing(child: VAvatar(url: myAvatarUrl, size: 60))
                   : SizedBox(
-                      width: 64,
-                      height: 64,
+                      width: 70,
+                      height: 70,
                       child: Center(
-                        child: VAvatar(url: myAvatarUrl, size: 58),
+                        child: VAvatar(url: myAvatarUrl, size: 64),
                       ),
                     ),
             ),
             Positioned(
-              right: -3,
-              bottom: -3,
+              right: -2,
+              bottom: -2,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => create(context),
@@ -258,7 +258,7 @@ class StatusRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 100,
+      height: 106,
       child: FutureBuilder<List<Map<String, dynamic>>>(
         future: statuses,
         builder: (context, snap) {
@@ -287,7 +287,7 @@ class StatusRow extends StatelessWidget {
     final avatar = p?['avatar_url']?.toString();
 
     return _item(
-      _StatusRing(child: VAvatar(url: avatar, size: 58)),
+      _StatusRing(child: VAvatar(url: avatar, size: 64)),
       name,
       () => view(context,
           authorId: s['author_id'].toString(),

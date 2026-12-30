@@ -32,6 +32,7 @@ const _navIdle = Color(0xFF9B9DA9);
 const _navCyan = Color(0xFF3FC1E8);
 const _navIndigo = Color(0xFF6773E3);
 const _navViolet = Color(0xFF8E6BE8);
+const _liveRed = Color(0xFFFF3B4F);
 const _navGradient = LinearGradient(
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
@@ -279,6 +280,28 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _bellIcon(Color color, bool on) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Icon(Icons.notifications_none_rounded, size: 25, color: color),
+        if (_hasUnread)
+          Positioned(
+            right: -1,
+            top: -1,
+            child: Container(
+              width: 8,
+              height: 8,
+              decoration: const BoxDecoration(
+                color: _liveRed,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -291,14 +314,10 @@ class _HomeScreenState extends State<HomeScreen> {
               _HomeFeed(
                 key: ValueKey(_refresh),
                 active: _index == 0,
-                onNotifications: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const NotificationsPage()),
-                ),
-                hasUnread: _hasUnread,
               ),
               CommsScreen(),
-              const LiveScreen(),
               const SearchScreen(),
+              const NotificationsPage(),
               const TradeScreen(),
             ],
           ),
@@ -367,21 +386,21 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 _nav(
-                  Icons.sensors_rounded,
-                  Icons.sensors_rounded,
-                  'Live',
-                  () => _switchTab(2),
-                  on: _index == 2,
-                  builder: (color, on) => _LivePill(color: color),
-                ),
-                _nav(
                   Icons.search_rounded,
                   Icons.search_rounded,
                   'Search',
-                  () => _switchTab(3),
-                  on: _index == 3,
+                  () => _switchTab(2),
+                  on: _index == 2,
                   builder: (color, on) =>
                       _BigCircleSearchIcon(size: 27, color: color),
+                ),
+                _nav(
+                  Icons.notifications_none_rounded,
+                  Icons.notifications_none_rounded,
+                  'Notifications',
+                  () => _switchTab(3),
+                  on: _index == 3,
+                  builder: _bellIcon,
                 ),
                 _nav(
                   Icons.storefront_outlined,
@@ -396,37 +415,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _LivePill extends StatelessWidget {
-  const _LivePill({required this.color});
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 26,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color, width: 1.4),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            'LIVE',
-            style: TextStyle(
-              color: color,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.4,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -548,13 +536,9 @@ class _OfflineNotice extends StatelessWidget {
 class _HomeFeed extends StatefulWidget {
   const _HomeFeed({
     super.key,
-    required this.onNotifications,
-    this.hasUnread = false,
     this.active = true,
   });
 
-  final VoidCallback onNotifications;
-  final bool hasUnread;
   final bool active;
 
   @override
@@ -1388,6 +1372,14 @@ class _HomeFeedState extends State<_HomeFeed>
     );
   }
 
+  Future<void> _openLive() async {
+    HapticFeedback.selectionClick();
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const LiveScreen()),
+    );
+  }
+
   Widget _header() {
     return FutureBuilder<Map<String, dynamic>?>(
       future: _me,
@@ -1402,34 +1394,23 @@ class _HomeFeedState extends State<_HomeFeed>
                 alignment: Alignment.centerLeft,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: widget.onNotifications,
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Stack(
-                      clipBehavior: Clip.none,
+                  onTap: _openLive,
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
-                          Icons.notifications_none_rounded,
-                          size: 25,
-                          color: Colors.white,
-                        ),
-                        if (widget.hasUnread)
-                          Positioned(
-                            right: 1,
-                            top: 1,
-                            child: Container(
-                              width: 9,
-                              height: 9,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFF3B4F),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: Colors.black,
-                                  width: 1.6,
-                                ),
-                              ),
-                            ),
+                        _LiveDot(),
+                        SizedBox(width: 6),
+                        Text(
+                          'LIVE',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
                           ),
+                        ),
                       ],
                     ),
                   ),
@@ -1533,8 +1514,8 @@ class _HomeFeedState extends State<_HomeFeed>
       child: Column(
         children: [
           _header(),
-          const SizedBox(height: 8),
-          Container(height: 1, color: _navLine),
+          const SizedBox(height: 6),
+          Container(height: 1, color: const Color(0x12FFFFFF)),
           Expanded(
             child: NotificationListener<ScrollNotification>(
               onNotification: _onScrollNotification,
@@ -1562,6 +1543,22 @@ class _HomeFeedState extends State<_HomeFeed>
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _LiveDot extends StatelessWidget {
+  const _LiveDot();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 8,
+      height: 8,
+      decoration: const BoxDecoration(
+        color: _liveRed,
+        shape: BoxShape.circle,
       ),
     );
   }
