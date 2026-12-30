@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "736873539568",
+    "project_id": "vapp-972e7",
+    "storage_bucket": "vapp-972e7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:736873539568:android:b9c6b1dde82c0ce5805f35",
+        "android_client_info": {
+          "package_name": "com.vsocial.v_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDbWIgtl1c5I3NTo88RmLntCI54DMVwb9E"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

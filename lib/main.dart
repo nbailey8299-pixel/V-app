@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'config.dart';
 import 'screens/splash_screen.dart';
 import 'style.dart';
+import 'v_push.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -41,6 +42,7 @@ Future<void> main() async {
     debugPrint('Supabase init failed: $e');
   }
   runApp(VApp(signedIn: signedIn));
+  VPush.start();
 }
 
 class VApp extends StatelessWidget {

@@ -127,6 +127,8 @@ jobs:
               s = s.replace('<application', '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
           if 'android.permission.RECORD_AUDIO' not in s:
               s = s.replace('<application', '<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application', 1)
+          if 'android.permission.POST_NOTIFICATIONS' not in s:
+              s = s.replace('<application', '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application', 1)
           s = re.sub(r'android:label="[^"]*"', 'android:label="V"', s, count=1)
           open(p, 'w').write(s)
           print('manifest updated')
@@ -151,6 +153,25 @@ jobs:
               print('no source icon found, keeping the default one')
           PY
           rm -rf android/app/src/main/res/mipmap-anydpi-v26
+
+      - name: Firebase setup
+        run: |
+          python - <<'PY'
+          import os, re, shutil
+          shutil.copy('firebase/google-services.json', 'android/app/google-services.json')
+          kts = os.path.exists('android/settings.gradle.kts')
+          ext = '.kts' if kts else ''
+          plug = 'com.google.gms.google-services'
+          for path, line in (
+              ('android/settings.gradle' + ext, 'id("%s") version "4.4.2" apply false' % plug),
+              ('android/app/build.gradle' + ext, 'id("%s")' % plug),
+          ):
+              s = open(path).read()
+              if plug not in s:
+                  s, n = re.subn(r'^plugins\s*\{', lambda m: m.group(0) + '\n    ' + line, s, count=1, flags=re.M)
+                  assert n == 1, 'no plugins block in ' + path
+                  open(path, 'w').write(s)
+          PY
 
       - name: Turn off the release lint check
         run: |
