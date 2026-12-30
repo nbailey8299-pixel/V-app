@@ -52,15 +52,19 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
   Map<String, dynamic>? _state;
   Map<String, dynamic> _conv = {};
   Map<String, dynamic> _groupSettings = {};
-  List<Map<String, dynamic>> _members = [];
-  List<Map<String, dynamic>> _joinRequests = [];
+  List> _members = [];
+  List> _joinRequests = [];
   bool _loading = true;
   String? _error;
   double _bannerOpacity = 0.6;
   bool _canPin = false;
   bool _canAdd = true;
 
-  bool get _isAdmin => _state?['my_role'] == 'admin';
+  bool get _isAdmin {
+    final role = _state?['my_role']?.toString();
+    return role == 'admin' || role == 'owner';
+  }
+
   bool get _locked => _state?['locked'] == true;
   bool get _isPrivate => _conv['is_private'] == true;
 
@@ -107,7 +111,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
         }
       } catch (_) {}
 
-      List<Map<String, dynamic>> reqs = [];
+      List> reqs = [];
       try {
         final rows = await _sb
             .from('group_join_requests')
@@ -122,15 +126,17 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
       final stateList = s as List;
       if (!mounted) return;
 
+      final gsOpacity = (gs['banner_opacity'] as num?)?.toDouble();
+      final convOpacity = (conv['banner_opacity'] as num?)?.toDouble();
+      final initialOpacity = gsOpacity ?? convOpacity ?? 0.6;
+
       setState(() {
         _state = stateList.isEmpty
             ? null
             : Map<String, dynamic>.from(stateList.first as Map);
         _conv = conv;
         _groupSettings = gs;
-        _bannerOpacity =
-            ((conv['banner_opacity'] as num?)?.toDouble() ?? 0.6)
-                .clamp(0.0, 1.0);
+        _bannerOpacity = initialOpacity.clamp(0.0, 1.0);
         _canPin = gs['members_can_pin'] == true;
         _canAdd = gs['members_can_add'] != false;
         _members = [
@@ -234,7 +240,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
       return;
     }
 
-    final picked = await showModalBottomSheet<Map<String, dynamic>>(
+    final picked = await showModalBottomSheet>(
       context: context,
       backgroundColor: const Color(0xFF111111),
       isScrollControlled: true,
@@ -424,12 +430,22 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
               onChanged: (v) => setState(() => _bannerOpacity = v),
               onChangeEnd: (v) async {
                 try {
-                  await _sb
-                      .from('conversations')
-                      .update({'banner_opacity': v})
-                      .eq('id', widget.conversationId);
-                } catch (_) {
-                  _toast('Could not update banner opacity.');
+                  await _sb.rpc('group_set_banner_opacity', params: {
+                    'p_cid': widget.conversationId,
+                    'p_opacity': v,
+                  });
+                  try {
+                    await _sb
+                        .from('conversations')
+                        .update({'banner_opacity': v})
+                        .eq('id', widget.conversationId);
+                  } catch (_) {}
+                  _conv['banner_opacity'] = v;
+                  _groupSettings['banner_opacity'] = v;
+                } on PostgrestException catch (e) {
+                  _toast('Could not update banner opacity: ${e.message}');
+                } catch (e) {
+                  _toast('Could not update banner opacity: $e');
                 }
               },
             ),
