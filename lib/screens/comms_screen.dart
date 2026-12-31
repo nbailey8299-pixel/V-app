@@ -1,4 +1,4 @@
-// comms_screen.dart
+// comms_screen.dart (only change: divider removed from chat rows)
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -1333,75 +1333,68 @@ class _CommsScreenState extends State<CommsScreen> {
         avatar,
       ),
       onLongPress: () => _chatLongPress(r),
-      child: Column(children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-          child: Row(children: [
-            _avatarWithDot(avatar, online: online),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(children: [
-                    Flexible(
-                      child: Text(name,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600)),
-                    ),
-                    if (badge != null) ...[
-                      const SizedBox(width: 5),
-                      badge,
-                    ],
-                  ]),
-                  const SizedBox(height: 3),
-                  Text(_preview(r),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          color: unread > 0 ? Colors.white : _grey,
-                          fontSize: 14)),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(children: [
+          _avatarWithDot(avatar, online: online),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(at == null ? '' : chatAgo(at),
-                    style: const TextStyle(color: _grey, fontSize: 12)),
-                const SizedBox(height: 6),
-                if (unread > 0)
-                  Container(
-                    constraints: const BoxConstraints(minWidth: 21),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(unread > 99 ? '99+' : '$unread',
-                        textAlign: TextAlign.center,
+                Row(children: [
+                  Flexible(
+                    child: Text(name,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            color: Colors.black,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700)),
-                  )
-                else
-                  const SizedBox(height: 21),
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600)),
+                  ),
+                  if (badge != null) ...[
+                    const SizedBox(width: 5),
+                    badge,
+                  ],
+                ]),
+                const SizedBox(height: 3),
+                Text(_preview(r),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        color: unread > 0 ? Colors.white : _grey,
+                        fontSize: 14)),
               ],
             ),
-          ]),
-        ),
-        Container(
-          height: 1,
-          margin: const EdgeInsets.only(left: 76),
-          color: _line,
-        ),
-      ]),
+          ),
+          const SizedBox(width: 10),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(at == null ? '' : chatAgo(at),
+                  style: const TextStyle(color: _grey, fontSize: 12)),
+              const SizedBox(height: 6),
+              if (unread > 0)
+                Container(
+                  constraints: const BoxConstraints(minWidth: 21),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(unread > 99 ? '99+' : '$unread',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: Colors.black,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700)),
+                )
+              else
+                const SizedBox(height: 21),
+            ],
+          ),
+        ]),
+      ),
     );
   }
 }

@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:characters/characters.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -35,6 +36,40 @@ String chatAgo(DateTime t) {
   if (d.inHours < 24) return '${d.inHours}h';
   if (d.inDays < 7) return '${d.inDays}d';
   return '${(d.inDays / 7).floor()}w';
+}
+
+bool _isEmojiRune(int r) {
+  return (r >= 0x1F000 && r <= 0x1FAFF) ||
+      (r >= 0x2600 && r <= 0x27BF) ||
+      (r >= 0x2B00 && r <= 0x2BFF) ||
+      (r >= 0x1F1E6 && r <= 0x1F1FF) ||
+      (r >= 0x2190 && r <= 0x21FF) ||
+      (r >= 0x2300 && r <= 0x23FF) ||
+      (r >= 0x25A0 && r <= 0x25FF) ||
+      (r >= 0x2934 && r <= 0x2935) ||
+      (r >= 0x3030 && r <= 0x303D) ||
+      (r >= 0x3297 && r <= 0x3299);
+}
+
+bool _isEmojiCluster(String c) {
+  final runes = c.runes.toList();
+  if (runes.isEmpty) return false;
+  var hasEmoji = false;
+  for (final r in runes) {
+    if (r == 0xFE0F ||
+        r == 0xFE0E ||
+        r == 0x200D ||
+        (r >= 0x1F3FB && r <= 0x1F3FF) ||
+        r == 0x20E3) {
+      continue;
+    }
+    if (_isEmojiRune(r)) {
+      hasEmoji = true;
+    } else {
+      return false;
+    }
+  }
+  return hasEmoji;
 }
 
 class _ThemePreset {
@@ -255,7 +290,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     _reactSub = _sb
         .from('message_reactions')
-        .stream(primaryKey: ['message_id', 'user_id', 'emoji'])
+        .stream(primaryKey: ['message_id', 'user_id'])
         .eq('conversation_id', widget.conversationId)
         .listen((rows) {
       if (mounted) {
@@ -752,6 +787,7 @@ class _ChatScreenState extends State<ChatScreen> {
         .toList();
     final same = existing.any((r) => r['emoji'] == emoji);
 
+    final previous = List<Map<String, dynamic>>.from(_reactions);
     setState(() {
       _reactions.removeWhere((r) =>
           r['message_id'].toString() == mid &&
@@ -767,20 +803,22 @@ class _ChatScreenState extends State<ChatScreen> {
     });
 
     try {
-      await _sb
-          .from('message_reactions')
-          .delete()
-          .eq('message_id', mid)
-          .eq('user_id', _me);
-      if (!same) {
-        await _sb.from('message_reactions').insert({
+      if (same) {
+        await _sb
+            .from('message_reactions')
+            .delete()
+            .eq('message_id', mid)
+            .eq('user_id', _me);
+      } else {
+        await _sb.from('message_reactions').upsert({
           'message_id': mid,
           'conversation_id': widget.conversationId,
           'user_id': _me,
           'emoji': emoji,
-        });
+        }, onConflict: 'message_id,user_id');
       }
     } catch (_) {
+      if (mounted) setState(() => _reactions = previous);
       _toast('Could not react.');
     }
   }
@@ -1406,7 +1444,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _showThemeSheet() async {
-    const swatches = [
+    const bubbleSwatches = [
       Color(0xFF2C2C2E),
       Color(0xFF3A3A3D),
       Color(0xFF46464A),
@@ -1416,6 +1454,17 @@ class _ChatScreenState extends State<ChatScreen> {
       Color(0xFF403538),
       Color(0xFF353B42),
       Color(0xFF1E1E20),
+    ];
+    const bgSwatches = [
+      Color(0xFF000000),
+      Color(0xFF0B0B0D),
+      Color(0xFF141416),
+      Color(0xFF1B1A19),
+      Color(0xFF101418),
+      Color(0xFF121A14),
+      Color(0xFF1A1214),
+      Color(0xFF15121C),
+      Color(0xFF222222),
     ];
 
     await showModalBottomSheet<void>(
@@ -1453,7 +1502,8 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                const Text('Themes', style: TextStyle(color: _grey, fontSize: 12)),
+                const Text('Background themes',
+                    style: TextStyle(color: _grey, fontSize: 12)),
                 const SizedBox(height: 8),
                 SizedBox(
                   height: 76,
@@ -1468,10 +1518,8 @@ class _ChatScreenState extends State<ChatScreen> {
                         onTap: () {
                           setState(() {
                             _presetIndex = i;
-                            _bubbleColor = p.bubble;
                             _bgColor = p.bg;
                             _bgImageUrl = null;
-                            _bgOpacity = 1.0;
                           });
                           set(() {});
                           _saveChatPrefs();
@@ -1507,7 +1555,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                         child: Container(
                                           height: 14,
                                           decoration: BoxDecoration(
-                                            color: p.bubble,
+                                            color: _bubbleColor ??
+                                                const Color(0xFF2C2C2E),
                                             borderRadius:
                                                 BorderRadius.circular(7),
                                           ),
@@ -1537,6 +1586,44 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
+                const Text('Background color',
+                    style: TextStyle(color: _grey, fontSize: 12)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final c in bgSwatches)
+                      GestureDetector(
+                        onTap: () {
+                          setState(() {
+                            _bgColor = c;
+                            _presetIndex = -1;
+                            _bgImageUrl = null;
+                          });
+                          set(() {});
+                          _saveChatPrefs();
+                        },
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: _bgColor == c && _presetIndex == -1
+                                  ? Colors.white
+                                  : const Color(0xFF2A2A30),
+                              width: _bgColor == c && _presetIndex == -1
+                                  ? 2
+                                  : 1,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
                 const Text('Bubble color',
                     style: TextStyle(color: _grey, fontSize: 12)),
                 const SizedBox(height: 8),
@@ -1544,12 +1631,11 @@ class _ChatScreenState extends State<ChatScreen> {
                   spacing: 10,
                   runSpacing: 10,
                   children: [
-                    for (final c in swatches)
+                    for (final c in bubbleSwatches)
                       GestureDetector(
                         onTap: () {
                           setState(() {
                             _bubbleColor = c;
-                            _presetIndex = -1;
                           });
                           set(() {});
                           _saveChatPrefs();
@@ -1713,7 +1799,6 @@ class _ChatScreenState extends State<ChatScreen> {
                             _sb.storage.from('chat-media').getPublicUrl(path);
                         setState(() {
                           _bgImageUrl = url;
-                          _bgColor = null;
                           _presetIndex = -1;
                           _bgOpacity = 1.0;
                         });
@@ -2120,6 +2205,11 @@ class _ChatScreenState extends State<ChatScreen> {
         displayBody.trim() != '🖼️ Image' &&
         displayBody.trim() != '🎥 Video';
 
+    final sharedId =
+        (!deleted && !hasVoice && !hasMedia && !isStatusReply)
+            ? sharedPostId(displayBody)
+            : null;
+
     final canSwipe = !pending && !deleted;
 
     Widget rowWrap(Widget inner) {
@@ -2129,7 +2219,7 @@ class _ChatScreenState extends State<ChatScreen> {
         onHold: () => _options(m),
         onSwipe: canSwipe ? () => setState(() => _replyTo = m) : null,
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 18),
+          padding: const EdgeInsets.only(bottom: 26),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 200),
             decoration: hl
@@ -2148,6 +2238,14 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
+    Widget reactionBadge() {
+      return VWhatsAppReactionBadge(
+        counts: counts,
+        mine: myR,
+        onTap: (e) => _toggleReact(m['id'].toString(), e),
+      );
+    }
+
     if (isSticker) {
       final url = (m['attachment_url'] ?? '').toString();
       final video = url.contains('.mp4');
@@ -2159,12 +2257,8 @@ class _ChatScreenState extends State<ChatScreen> {
             Positioned(
               right: mine ? 6 : null,
               left: mine ? null : 6,
-              bottom: -18,
-              child: VWhatsAppReactionBadge(
-                counts: counts,
-                mine: myR,
-                onTap: (e) => _toggleReact(m['id'].toString(), e),
-              ),
+              bottom: -22,
+              child: reactionBadge(),
             ),
           Positioned(
             right: 4,
@@ -2191,12 +2285,8 @@ class _ChatScreenState extends State<ChatScreen> {
             Positioned(
               right: mine ? 8 : null,
               left: mine ? null : 8,
-              bottom: -18,
-              child: VWhatsAppReactionBadge(
-                counts: counts,
-                mine: myR,
-                onTap: (e) => _toggleReact(m['id'].toString(), e),
-              ),
+              bottom: -22,
+              child: reactionBadge(),
             ),
         ],
       ));
@@ -2216,21 +2306,13 @@ class _ChatScreenState extends State<ChatScreen> {
             Positioned(
               right: mine ? 6 : null,
               left: mine ? null : 6,
-              bottom: -18,
-              child: VWhatsAppReactionBadge(
-                counts: counts,
-                mine: myR,
-                onTap: (e) => _toggleReact(m['id'].toString(), e),
-              ),
+              bottom: -22,
+              child: reactionBadge(),
             ),
         ],
       ));
     }
 
-    final sharedId =
-        (!deleted && !hasVoice && !hasMedia && !isStatusReply)
-            ? sharedPostId(displayBody)
-            : null;
     if (sharedId != null && quoted.isEmpty) {
       return rowWrap(Stack(
         clipBehavior: Clip.none,
@@ -2258,12 +2340,62 @@ class _ChatScreenState extends State<ChatScreen> {
             Positioned(
               right: mine ? 6 : null,
               left: mine ? null : 6,
-              bottom: -18,
-              child: VWhatsAppReactionBadge(
-                counts: counts,
-                mine: myR,
-                onTap: (e) => _toggleReact(m['id'].toString(), e),
-              ),
+              bottom: -22,
+              child: reactionBadge(),
+            ),
+        ],
+      ));
+    }
+
+    final trimmed = displayBody.trim();
+    var emojiOnly = false;
+    var emojiCount = 0;
+    if (!deleted &&
+        trimmed.isNotEmpty &&
+        quoted.isEmpty &&
+        !isStatusReply &&
+        !hasMedia &&
+        !hasVoice &&
+        wholeLink == null &&
+        partialLink == null &&
+        sharedId == null) {
+      final clusters = trimmed.characters.toList();
+      if (clusters.length >= 1 &&
+          clusters.length <= 3 &&
+          clusters.every(_isEmojiCluster)) {
+        emojiOnly = true;
+        emojiCount = clusters.length;
+      }
+    }
+
+    if (emojiOnly) {
+      final double fontSize =
+          emojiCount == 1 ? 44.0 : (emojiCount == 2 ? 34.0 : 26.0);
+      return rowWrap(Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment:
+                  mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+              children: [
+                Text(
+                  displayBody,
+                  style: TextStyle(fontSize: fontSize, height: 1.05),
+                ),
+                const SizedBox(height: 2),
+                _timestampRow(m, light: false),
+              ],
+            ),
+          ),
+          if (hasBadge)
+            Positioned(
+              right: mine ? 6 : null,
+              left: mine ? null : 6,
+              bottom: -22,
+              child: reactionBadge(),
             ),
         ],
       ));
@@ -2377,12 +2509,8 @@ class _ChatScreenState extends State<ChatScreen> {
             Positioned(
               right: mine ? 6 : null,
               left: mine ? null : 6,
-              bottom: -18,
-              child: VWhatsAppReactionBadge(
-                counts: counts,
-                mine: myR,
-                onTap: (e) => _toggleReact(m['id'].toString(), e),
-              ),
+              bottom: -22,
+              child: reactionBadge(),
             ),
         ],
       ),

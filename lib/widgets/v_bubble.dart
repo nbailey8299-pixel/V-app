@@ -200,7 +200,7 @@ class VWhatsAppReactionBadge extends StatelessWidget {
           Text(
             primary.key,
             style: const TextStyle(
-              fontSize: 17,
+              fontSize: 18,
               shadows: [
                 Shadow(blurRadius: 6, color: Colors.black87),
                 Shadow(blurRadius: 2, color: Colors.black),
