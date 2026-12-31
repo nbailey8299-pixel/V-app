@@ -1,3 +1,4 @@
+// status_viewer_screen.dart
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -1086,6 +1087,26 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     return IgnorePointer(child: Stack(children: children));
   }
 
+  double _mediaRatio(Map<String, dynamic> item) {
+    final raw = double.tryParse(item['media_ratio']?.toString() ?? '');
+    if (raw != null && raw > 0.2 && raw < 3.0) return raw;
+    return 1.0;
+  }
+
+  Rect _mediaFrame(Size screen, double ratio) {
+    var w = screen.width;
+    var h = w / ratio;
+    if (h > screen.height) {
+      h = screen.height;
+      w = h * ratio;
+    }
+    return Rect.fromCenter(
+      center: Offset(screen.width / 2, screen.height / 2),
+      width: w,
+      height: h,
+    );
+  }
+
   Widget _media() {
     if (!_ready) {
       return const Center(
@@ -1094,95 +1115,52 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     }
     final item = _items[_index];
     final screenSize = MediaQuery.of(context).size;
-    final w = screenSize.width;
-    final h = screenSize.height;
+    final ratio = _mediaRatio(item);
+    final frame = _mediaFrame(screenSize, ratio);
     final dpr = MediaQuery.of(context).devicePixelRatio;
-    final cacheW = (w * dpr).clamp(360, 1440).round();
+    final cacheW = (frame.width * dpr).clamp(360, 1440).round();
 
     final rawOverlay = item['overlay_json'];
     final overlay = rawOverlay is Map
         ? Map<String, dynamic>.from(rawOverlay)
         : const <String, dynamic>{};
 
+    Widget mediaChild;
     if (item['media_type'] == 'video') {
       final v = _video;
       if (v == null || !v.value.isInitialized) {
-        return const Center(
+        mediaChild = const Center(
           child: Icon(Icons.videocam_off_outlined, color: _grey, size: 40),
         );
-      }
-      final ar = v.value.aspectRatio;
-      Widget sharp;
-      if (ar <= 0.85) {
-        sharp = SizedBox.expand(
-          child: FittedBox(
-            fit: BoxFit.cover,
-            child: SizedBox(
-              width: v.value.size.width,
-              height: v.value.size.height,
-              child: VideoPlayer(v),
-            ),
-          ),
-        );
       } else {
-        final mh = w / ar;
-        sharp = Center(
-          child: SizedBox(
-            width: w,
-            height: mh,
-            child: VideoPlayer(v),
+        mediaChild = SizedBox.expand(
+          child: ClipRect(
+            child: FittedBox(
+              fit: BoxFit.cover,
+              clipBehavior: Clip.hardEdge,
+              child: SizedBox(
+                width: v.value.size.width,
+                height: v.value.size.height,
+                child: VideoPlayer(v),
+              ),
+            ),
           ),
         );
       }
-
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          sharp,
-          _overlaysFor(overlay, w, h),
-        ],
-      );
-    }
-
-    final url = item['media_url'].toString();
-    final ratio = double.tryParse(item['media_ratio']?.toString() ?? '');
-    Widget img;
-    if (ratio != null && ratio <= 0.85) {
-      img = SizedBox.expand(
-        child: Image.network(
-          url,
-          fit: BoxFit.cover,
-          cacheWidth: cacheW,
-          loadingBuilder: (c, child, p) => p == null
-              ? child
-              : const Center(
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2, color: Colors.white54),
-                ),
-          errorBuilder: (c, e, s) => const Center(
-            child: Icon(Icons.broken_image_outlined, color: _grey, size: 40),
-          ),
-        ),
-      );
     } else {
-      img = Center(
-        child: AspectRatio(
-          aspectRatio: ratio ?? 1,
-          child: Image.network(
-            url,
-            fit: BoxFit.contain,
-            cacheWidth: cacheW,
-            loadingBuilder: (c, child, p) => p == null
-                ? child
-                : const Center(
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white54),
-                  ),
-            errorBuilder: (c, e, s) => const Center(
-              child:
-                  Icon(Icons.broken_image_outlined, color: _grey, size: 40),
-            ),
-          ),
+      final url = item['media_url'].toString();
+      mediaChild = Image.network(
+        url,
+        fit: BoxFit.cover,
+        cacheWidth: cacheW,
+        loadingBuilder: (c, child, p) => p == null
+            ? child
+            : const Center(
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: Colors.white54),
+              ),
+        errorBuilder: (c, e, s) => const Center(
+          child: Icon(Icons.broken_image_outlined, color: _grey, size: 40),
         ),
       );
     }
@@ -1190,8 +1168,18 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     return Stack(
       fit: StackFit.expand,
       children: [
-        img,
-        _overlaysFor(overlay, w, h),
+        Positioned.fromRect(
+          rect: frame,
+          child: ClipRect(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                mediaChild,
+                _overlaysFor(overlay, frame.width, frame.height),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }

@@ -1,3 +1,4 @@
+// create_status_screen.dart
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -20,6 +21,37 @@ const _panel = Color(0xFF141416);
 const _line = Color(0xFF262626);
 const _maxVideoSeconds = 30;
 const _maxBytes = 25 * 1024 * 1024;
+
+const List<Color> _textBgColors = [
+  Color(0xFF111111),
+  Color(0xFF2A2A2A),
+  Color(0xFF3A2E4A),
+  Color(0xFF2E3A3A),
+  Color(0xFFF2F2F2),
+];
+
+const List<Color> _textColorOptions = [
+  Colors.white,
+  Color(0xFFD5DAE3),
+  Color(0xFF8A8A8A),
+  Colors.black,
+];
+
+class _RatioOption {
+  const _RatioOption(this.label, this.value);
+  final String label;
+  final double? value; // null = full screen
+}
+
+const List<_RatioOption> _ratioOptions = [
+  _RatioOption('1:1', 1.0),
+  _RatioOption('4:5', 4 / 5),
+  _RatioOption('3:4', 3 / 4),
+  _RatioOption('9:16', 9 / 16),
+  _RatioOption('16:9', 16 / 9),
+  _RatioOption('4:3', 4 / 3),
+  _RatioOption('Full', null),
+];
 
 class _BlurSpot {
   _BlurSpot({
@@ -50,7 +82,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   Uint8List? _origBytes;
   Uint8List? _bytes;
   double? _origRatio;
-  double? _ratio;
+  double? _ratio = 1.0;
 
   bool _isVideo = false;
   File? _videoFile;
@@ -77,9 +109,18 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   Offset _stickerPos = const Offset(0.5, 0.5);
   double _stickerScale = 0.28;
 
+  // Text-only studio state
+  bool _textOnly = false;
+  Color _textBg = const Color(0xFF111111);
+  Color _textColor = Colors.white;
+  TextAlign _textAlign = TextAlign.center;
+  double _textSize = 26;
+  String _textRail = ''; // '' | 'bg' | 'fg'
+
   @override
   void initState() {
     super.initState();
+    _ratio = 1.0;
     _caption.addListener(() {
       if (mounted) setState(() {});
     });
@@ -124,6 +165,35 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     return r;
   }
 
+  double _fullScreenRatio(BuildContext context) {
+    final s = MediaQuery.of(context).size;
+    if (s.height <= 0) return 1.0;
+    return s.width / s.height;
+  }
+
+  double _nearestRatio(double r, BuildContext context) {
+    final full = _fullScreenRatio(context);
+    final candidates = <double>[
+      1.0,
+      4 / 5,
+      3 / 4,
+      9 / 16,
+      16 / 9,
+      4 / 3,
+      full,
+    ];
+    var best = 1.0;
+    var bestDiff = double.infinity;
+    for (final c in candidates) {
+      final d = (c - r).abs();
+      if (d < bestDiff) {
+        bestDiff = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
   void _clearEdits() {
     _editMode = false;
     _activeTool = 'none';
@@ -137,6 +207,8 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
     _stickerIsVideo = false;
     _stickerPos = const Offset(0.5, 0.5);
     _stickerScale = 0.28;
+    _textOnly = false;
+    _textRail = '';
   }
 
   /// Fast WhatsApp-style image compression -> JPEG
@@ -190,6 +262,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
       final ratio = await _ratioOf(orig);
       final old = _video;
       if (!mounted) return;
+      final nearest = _nearestRatio(ratio, context);
       setState(() {
         _video = null;
         _videoFile = null;
@@ -198,7 +271,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
         _origBytes = orig;
         _bytes = orig;
         _origRatio = ratio;
-        _ratio = ratio;
+        _ratio = nearest;
         _isVideo = false;
       });
       _dropOld(old);
@@ -241,6 +314,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
         await c.dispose();
         return;
       }
+      final nearest = _nearestRatio(c.value.aspectRatio, context);
       setState(() {
         _clearEdits();
         _file = f;
@@ -250,12 +324,139 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
         _videoDurMs = ms < 500 ? 500 : ms;
         _trimStartMs = 0;
         _trimEndMs = _videoDurMs;
-        _ratio = c.value.aspectRatio;
+        _ratio = nearest;
+        _origRatio = null;
       });
       _dropOld(old);
     } catch (_) {
       _snack('Could not open that video.');
     }
+  }
+
+  void _startTextOnly() {
+    if (_posting) return;
+    final old = _video;
+    if (_file != null || _isVideo) {
+      if (!mounted) return;
+      setState(() {
+        _video = null;
+        _videoFile = null;
+        _file = null;
+        _origBytes = null;
+        _bytes = null;
+        _origRatio = null;
+        _isVideo = false;
+        _clearEdits();
+        _textOnly = true;
+        _ratio = 1.0;
+      });
+      _dropOld(old);
+    } else {
+      setState(() {
+        _textOnly = true;
+        _ratio ??= 1.0;
+      });
+    }
+    if (_overlayText.trim().isEmpty) {
+      _editText();
+    }
+  }
+
+  void _setRatio(double? value) {
+    if (_posting) return;
+    final r = value ?? _fullScreenRatio(context);
+    setState(() {
+      _ratio = r;
+      _textRail = '';
+    });
+  }
+
+  void _cycleAlign() {
+    setState(() {
+      if (_textAlign == TextAlign.left) {
+        _textAlign = TextAlign.center;
+      } else if (_textAlign == TextAlign.center) {
+        _textAlign = TextAlign.right;
+      } else {
+        _textAlign = TextAlign.left;
+      }
+    });
+  }
+
+  Future<void> _openTextSizeSheet() async {
+    double v = _textSize;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _panel,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF3A3A3A),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Text size • ${v.round()}',
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w600),
+                  ),
+                  SliderTheme(
+                    data: SliderThemeData(
+                      trackHeight: 4,
+                      activeTrackColor: Colors.white,
+                      inactiveTrackColor: _line,
+                      thumbColor: Colors.white,
+                      overlayColor: const Color(0x22FFFFFF),
+                    ),
+                    child: Slider(
+                      value: v.clamp(16.0, 48.0).toDouble(),
+                      min: 16,
+                      max: 48,
+                      divisions: 32,
+                      onChanged: (nv) {
+                        setSheet(() => v = nv);
+                        setState(() => _textSize = nv);
+                      },
+                    ),
+                  ),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: Colors.black,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      child: const Text('Done',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _resetEdits() {
@@ -318,7 +519,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
                     cursorColor: Colors.white,
                     style: const TextStyle(color: Colors.white, fontSize: 15),
                     decoration: InputDecoration(
-                      hintText: 'Add text...',
+                      hintText: _textOnly ? 'Type a thought...' : 'Add text...',
                       hintStyle: const TextStyle(color: _grey),
                       counterText: '',
                       filled: true,
@@ -535,10 +736,15 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   }
 
   Future<Uint8List?> _bakePhotoIfNeeded() async {
-    final needsBake = _overlayText.trim().isNotEmpty ||
+    final ratioChanged = _origRatio != null &&
+        _ratio != null &&
+        (_ratio! - _origRatio!).abs() > 0.01;
+    final needsBake = _textOnly ||
+        _overlayText.trim().isNotEmpty ||
         _stickerPath != null ||
         _blurSpots.isNotEmpty ||
-        (_zoom - 1.0).abs() > 0.01;
+        (_zoom - 1.0).abs() > 0.01 ||
+        ratioChanged;
     if (!needsBake) return _bytes;
     try {
       await Future.delayed(const Duration(milliseconds: 40));
@@ -575,8 +781,12 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   }
 
   Future<void> _post() async {
-    final f = _file;
-    if (f == null || _posting) return;
+    if (_posting) return;
+    if (!_textOnly && _file == null) return;
+    if (_textOnly && _overlayText.trim().isEmpty) {
+      _snack('Type something first.');
+      return;
+    }
     setState(() => _posting = true);
     try {
       final me = _sb.auth.currentUser!.id;
@@ -657,7 +867,16 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
           'overlay_json': overlay.isEmpty ? null : overlay,
         });
       } else {
-        var bytes = await _bakePhotoIfNeeded() ?? _bytes!;
+        Uint8List? bytes;
+        if (_textOnly) {
+          bytes = await _bakePhotoIfNeeded();
+        } else {
+          bytes = await _bakePhotoIfNeeded() ?? _bytes;
+        }
+        if (bytes == null || bytes.isEmpty) {
+          _snack('Could not prepare your status.');
+          return;
+        }
         if (bytes.length > 700 * 1024) {
           bytes = await _compressImageBytes(bytes);
         }
@@ -1011,256 +1230,457 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   }
 
   Widget _previewFrame() {
-    final hasFile = _file != null;
+    final hasContent = _file != null || _textOnly;
+    final ratio = (_ratio ?? 1.0).clamp(0.3, 3.0).toDouble();
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14),
-      child: Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFF0D0D0D),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: Colors.white12),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxW = constraints.maxWidth;
+          final maxH = constraints.maxHeight;
+          var w = maxW;
+          var h = w / ratio;
+          if (h > maxH) {
+            h = maxH;
+            w = h * ratio;
+          }
+
+          return Center(
+            child: Container(
+              width: w,
+              height: h,
+              decoration: BoxDecoration(
+                color: const Color(0xFF0D0D0D),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: Colors.white12),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: hasContent ? _previewContent(w, h) : _emptyPreview(),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _previewContent(double w, double h) {
+    if (_textOnly) return _textOnlyPreview(w, h);
+    return _mediaPreview(w, h);
+  }
+
+  Widget _emptyPreview() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(Icons.image_outlined,
+            color: Colors.white.withOpacity(0.35), size: 42),
+        const SizedBox(height: 10),
+        Text(
+          'Tap Text to write, or Photo / Video below',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: Colors.white.withOpacity(0.55),
+            fontSize: 13.5,
+          ),
         ),
-        clipBehavior: Clip.antiAlias,
-        child: hasFile
-            ? LayoutBuilder(
-                builder: (context, constraints) {
-                  final w = constraints.maxWidth;
-                  final h = constraints.maxHeight;
-                  return Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onTapDown: (d) {
-                          if (_editMode && _activeTool == 'blur') {
-                            _addBlurSpotAt(d.localPosition, w, h);
-                          }
-                        },
-                        onPanUpdate: (d) {
-                          if (_editMode && _activeTool == 'blur') {
-                            _paintBlurAt(d.localPosition, w, h);
-                          }
-                        },
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(24),
-                          child: RepaintBoundary(
-                            key: _previewKey,
-                            child: ClipRect(
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  if (_isVideo && _video != null)
-                                    Center(
-                                      child: FittedBox(
-                                        fit: BoxFit.cover,
-                                        clipBehavior: Clip.hardEdge,
-                                        child: SizedBox(
-                                          width: _video!.value.size.width,
-                                          height: _video!.value.size.height,
-                                          child: VideoPlayer(_video!),
-                                        ),
-                                      ),
-                                    )
-                                  else if (_bytes != null)
-                                    Center(
-                                      child: Transform.scale(
-                                        scale: _zoom,
-                                        child: Image.memory(
-                                          _bytes!,
-                                          fit: BoxFit.cover,
-                                          width: w,
-                                          height: h,
-                                          filterQuality: FilterQuality.high,
-                                        ),
-                                      ),
-                                    ),
-                                  _blurOverlays(w, h),
-                                  _textOverlay(w, h),
-                                  _stickerOverlay(w, h),
-                                ],
-                              ),
-                            ),
+        const SizedBox(height: 6),
+        const Text(
+          'Your status disappears after 24 hours.\nVideos can be up to 30 seconds.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: _grey, fontSize: 12, height: 1.4),
+        ),
+      ],
+    );
+  }
+
+  Alignment _textAlignment() {
+    if (_textAlign == TextAlign.left) return Alignment.centerLeft;
+    if (_textAlign == TextAlign.right) return Alignment.centerRight;
+    return Alignment.center;
+  }
+
+  Widget _textOnlyPreview(double w, double h) {
+    final text = _overlayText.trim();
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _editText,
+          child: RepaintBoundary(
+            key: _previewKey,
+            child: Container(
+              color: _textBg,
+              padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 26),
+              alignment: _textAlignment(),
+              child: Text(
+                text.isEmpty ? 'Type a thought...' : text,
+                textAlign: _textAlign,
+                style: TextStyle(
+                  color: text.isEmpty
+                      ? _textColor.withOpacity(0.4)
+                      : _textColor,
+                  fontSize: _textSize,
+                  fontWeight: FontWeight.w600,
+                  height: 1.25,
+                ),
+              ),
+            ),
+          ),
+        ),
+        _textStyleRail(),
+      ],
+    );
+  }
+
+  Widget _mediaPreview(double w, double h) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTapDown: (d) {
+            if (_editMode && _activeTool == 'blur') {
+              _addBlurSpotAt(d.localPosition, w, h);
+            }
+          },
+          onPanUpdate: (d) {
+            if (_editMode && _activeTool == 'blur') {
+              _paintBlurAt(d.localPosition, w, h);
+            }
+          },
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: RepaintBoundary(
+              key: _previewKey,
+              child: ClipRect(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (_isVideo && _video != null)
+                      Center(
+                        child: FittedBox(
+                          fit: BoxFit.cover,
+                          clipBehavior: Clip.hardEdge,
+                          child: SizedBox(
+                            width: _video!.value.size.width,
+                            height: _video!.value.size.height,
+                            child: VideoPlayer(_video!),
+                          ),
+                        ),
+                      )
+                    else if (_bytes != null)
+                      Center(
+                        child: Transform.scale(
+                          scale: _zoom,
+                          child: Image.memory(
+                            _bytes!,
+                            fit: BoxFit.cover,
+                            width: w,
+                            height: h,
+                            filterQuality: FilterQuality.high,
                           ),
                         ),
                       ),
-                      if (_isVideo)
-                        Center(
-                          child: GestureDetector(
-                            onTap: () {
-                              final v = _video;
-                              if (v == null) return;
-                              setState(() {
-                                if (v.value.isPlaying) {
-                                  v.pause();
-                                } else {
-                                  v.seekTo(Duration(
-                                      milliseconds: _trimStartMs.round()));
-                                  v.play();
-                                }
-                              });
-                            },
-                            child: Container(
-                              width: 58,
-                              height: 58,
-                              decoration: const BoxDecoration(
-                                color: Color(0x88000000),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                (_video?.value.isPlaying ?? false)
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                                color: Colors.white,
-                                size: 34,
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (_isVideo)
-                        Positioned(
-                          right: 12,
-                          top: 12,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: Colors.black54,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Text(
-                              _fmtMs(_trimEndMs - _trimStartMs),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (!_isVideo && _editMode)
-                        Positioned(
-                          right: 12,
-                          top: 12,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: Colors.black54,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Text(
-                              '${_zoom.toStringAsFixed(1)}×',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (!_isVideo && !_editMode)
-                        Positioned(
-                          right: 12,
-                          top: 0,
-                          bottom: 0,
-                          child: Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  vertical: 6, horizontal: 5),
-                              decoration: BoxDecoration(
-                                color: Colors.black54,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: Colors.white24),
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  GestureDetector(
-                                    onTap: () => setState(() => _zoom =
-                                        (_zoom + 0.2).clamp(0.8, 2.5)),
-                                    child: const Padding(
-                                      padding: EdgeInsets.all(4),
-                                      child: Icon(Icons.add,
-                                          color: Colors.white, size: 18),
-                                    ),
-                                  ),
-                                  Text(
-                                    '${_zoom.toStringAsFixed(1)}×',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  GestureDetector(
-                                    onTap: () => setState(() => _zoom =
-                                        (_zoom - 0.2).clamp(0.8, 2.5)),
-                                    child: const Padding(
-                                      padding: EdgeInsets.all(4),
-                                      child: Icon(Icons.remove,
-                                          color: Colors.white, size: 18),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (_editMode && _activeTool == 'blur')
-                        Positioned(
-                          left: 12,
-                          top: 12,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: Colors.black54,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: const Text(
-                              'Drag to blur',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ),
-                      _blurIntensityRail(),
-                      if (_editMode)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: _editToolbar(),
-                        ),
-                    ],
-                  );
-                },
-              )
-            : Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.image_outlined,
-                      color: Colors.white.withOpacity(0.35), size: 42),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Tap Photo or Video below',
+                    _blurOverlays(w, h),
+                    _textOverlay(w, h),
+                    _stickerOverlay(w, h),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (_isVideo)
+          Center(
+            child: GestureDetector(
+              onTap: () {
+                final v = _video;
+                if (v == null) return;
+                setState(() {
+                  if (v.value.isPlaying) {
+                    v.pause();
+                  } else {
+                    v.seekTo(Duration(
+                        milliseconds: _trimStartMs.round()));
+                    v.play();
+                  }
+                });
+              },
+              child: Container(
+                width: 58,
+                height: 58,
+                decoration: const BoxDecoration(
+                  color: Color(0x88000000),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  (_video?.value.isPlaying ?? false)
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
+                  color: Colors.white,
+                  size: 34,
+                ),
+              ),
+            ),
+          ),
+        if (_isVideo)
+          Positioned(
+            right: 12,
+            top: 12,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: Colors.black54,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                _fmtMs(_trimEndMs - _trimStartMs),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        if (!_isVideo && _editMode)
+          Positioned(
+            right: 12,
+            top: 12,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: Colors.black54,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                '${_zoom.toStringAsFixed(1)}×',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        if (!_isVideo && !_editMode)
+          Positioned(
+            right: 12,
+            top: 0,
+            bottom: 0,
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                    vertical: 6, horizontal: 5),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: Colors.white24),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GestureDetector(
+                      onTap: () => setState(() => _zoom =
+                          (_zoom + 0.2).clamp(0.8, 2.5)),
+                      child: const Padding(
+                        padding: EdgeInsets.all(4),
+                        child: Icon(Icons.add,
+                            color: Colors.white, size: 18),
+                      ),
+                    ),
+                    Text(
+                      '${_zoom.toStringAsFixed(1)}×',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () => setState(() => _zoom =
+                          (_zoom - 0.2).clamp(0.8, 2.5)),
+                      child: const Padding(
+                        padding: EdgeInsets.all(4),
+                        child: Icon(Icons.remove,
+                            color: Colors.white, size: 18),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        if (_editMode && _activeTool == 'blur')
+          Positioned(
+            left: 12,
+            top: 12,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: Colors.black54,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Text(
+                'Drag to blur',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        _blurIntensityRail(),
+        if (_editMode)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: _editToolbar(),
+          ),
+      ],
+    );
+  }
+
+  Widget _railButton(IconData icon, bool active, VoidCallback onTap) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _posting ? null : onTap,
+      child: Container(
+        width: 34,
+        height: 34,
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        decoration: BoxDecoration(
+          color: active ? Colors.white : Colors.white12,
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white24),
+        ),
+        child: Icon(icon, size: 17, color: active ? Colors.black : Colors.white),
+      ),
+    );
+  }
+
+  Widget _swatch(Color c, bool selected, VoidCallback onTap) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _posting ? null : onTap,
+      child: Container(
+        width: 22,
+        height: 22,
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        decoration: BoxDecoration(
+          color: c,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: selected ? Colors.white : Colors.white24,
+            width: selected ? 2 : 1,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _textStyleRail() {
+    final alignIcon = _textAlign == TextAlign.left
+        ? Icons.format_align_left_rounded
+        : _textAlign == TextAlign.right
+            ? Icons.format_align_right_rounded
+            : Icons.format_align_center_rounded;
+
+    return Positioned(
+      right: 8,
+      top: 8,
+      bottom: 8,
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: SingleChildScrollView(
+          child: Container(
+            width: 44,
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.black54,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: Colors.white24),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _railButton(Icons.wallpaper_rounded, _textRail == 'bg', () {
+                  setState(() => _textRail = _textRail == 'bg' ? '' : 'bg');
+                }),
+                if (_textRail == 'bg')
+                  for (final c in _textBgColors)
+                    _swatch(c, _textBg == c, () {
+                      setState(() {
+                        _textBg = c;
+                        _textRail = '';
+                      });
+                    }),
+                _railButton(
+                    Icons.format_color_text_rounded, _textRail == 'fg', () {
+                  setState(() => _textRail = _textRail == 'fg' ? '' : 'fg');
+                }),
+                if (_textRail == 'fg')
+                  for (final c in _textColorOptions)
+                    _swatch(c, _textColor == c, () {
+                      setState(() {
+                        _textColor = c;
+                        _textRail = '';
+                      });
+                    }),
+                _railButton(Icons.text_fields_rounded, false, _editText),
+                _railButton(
+                    Icons.format_size_rounded, false, _openTextSizeSheet),
+                _railButton(alignIcon, false, _cycleAlign),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _ratioBar() {
+    final full = _fullScreenRatio(context);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Row(
+        children: [
+          for (final o in _ratioOptions)
+            Builder(builder: (context) {
+              final target = o.value ?? full;
+              final sel =
+                  _ratio != null && (target - _ratio!).abs() < 0.015;
+              return GestureDetector(
+                onTap: _posting ? null : () => _setRatio(o.value),
+                child: Container(
+                  margin: const EdgeInsets.only(right: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: sel ? Colors.white : const Color(0xFF141414),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: sel ? Colors.white : _line),
+                  ),
+                  child: Text(
+                    o.label,
                     style: TextStyle(
-                      color: Colors.white.withOpacity(0.45),
-                      fontSize: 13.5,
+                      color: sel ? Colors.black : Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Your status disappears after 24 hours.\nVideos can be up to 30 seconds.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: _grey, fontSize: 12, height: 1.4),
-                  ),
-                ],
-              ),
+                ),
+              );
+            }),
+        ],
       ),
     );
   }
@@ -1271,6 +1691,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
         onTap: _posting ? null : onTap,
         child: Container(
           height: 42,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
           decoration: BoxDecoration(
             color: active ? Colors.white : const Color(0xFF141414),
             borderRadius: BorderRadius.circular(21),
@@ -1282,14 +1703,20 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(icon,
-                  size: 17, color: active ? Colors.black : Colors.white),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  color: active ? Colors.black : Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+                  size: 16, color: active ? Colors.black : Colors.white),
+              const SizedBox(width: 4),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: active ? Colors.black : Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -1302,7 +1729,10 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   @override
   Widget build(BuildContext context) {
     final hasFile = _file != null;
-    final canPost = hasFile && !_posting;
+    final hasContent = hasFile || _textOnly;
+    final canPost = hasContent &&
+        !_posting &&
+        (!_textOnly || _overlayText.trim().isNotEmpty);
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -1367,30 +1797,43 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
               ),
             ),
             Expanded(child: _previewFrame()),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
+            _ratioBar(),
+            const SizedBox(height: 8),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Row(
                 children: [
+                  _pill(
+                    'Text',
+                    Icons.text_fields_rounded,
+                    _textOnly,
+                    _startTextOnly,
+                  ),
+                  const SizedBox(width: 6),
                   _pill(
                     'Photo',
                     Icons.photo_outlined,
                     hasFile && !_isVideo,
                     _pickPhoto,
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   _pill(
                     'Video',
                     Icons.videocam_outlined,
                     hasFile && _isVideo,
                     _pickVideo,
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   _pill(
                     'Edit / Crop',
                     Icons.crop_rounded,
-                    _editMode,
+                    _textOnly ? _activeTool == 'text' : _editMode,
                     () {
+                      if (_textOnly) {
+                        _editText();
+                        return;
+                      }
                       if (!hasFile) return;
                       setState(() {
                         _editMode = !_editMode;
