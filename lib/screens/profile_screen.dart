@@ -995,13 +995,15 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
 
   Widget _singlePostsTab() {
     return const Padding(
-      padding: EdgeInsets.fromLTRB(19, 20, 19, 0),
-      child: Text(
-        'Posts',
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: 15,
-          fontWeight: FontWeight.w600,
+      padding: EdgeInsets.fromLTRB(19, 30, 19, 0),
+      child: Center(
+        child: Text(
+          'Posts',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
     );

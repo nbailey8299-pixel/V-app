@@ -485,17 +485,16 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _officialPill() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
       decoration: BoxDecoration(
-        color: const Color(0x1F4CAF7A),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0x554CAF7A)),
+        color: const Color(0x1A4CAF7A),
+        borderRadius: BorderRadius.circular(6),
       ),
       child: const Text(
         'Official account',
         style: TextStyle(
           color: _officialGreen,
-          fontSize: 9.5,
+          fontSize: 8.5,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -888,17 +887,21 @@ class _SearchScreenState extends State<SearchScreen> {
       child: Row(
         children: [
           for (var i = 0; i < labels.length; i++)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => _tab = i),
-              child: Padding(
-                padding: const EdgeInsets.only(right: 18, top: 4, bottom: 4),
-                child: Text(
-                  labels[i],
-                  style: TextStyle(
-                    color: _tab == i ? Colors.white : _grey,
-                    fontSize: 14.5,
-                    fontWeight: _tab == i ? FontWeight.w700 : FontWeight.w500,
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _tab = i),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Text(
+                    labels[i],
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: _tab == i ? Colors.white : _grey,
+                      fontSize: 14.5,
+                      fontWeight:
+                          _tab == i ? FontWeight.w700 : FontWeight.w500,
+                    ),
                   ),
                 ),
               ),
