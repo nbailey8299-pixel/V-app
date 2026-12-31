@@ -1,3 +1,4 @@
+// v_rich_text.dart
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,7 +9,7 @@ import '../screens/search_screen.dart';
 import '../v_links.dart';
 
 const _linkColor = Color(0xFFD5DAE3);
-const _tagColor = Color(0xFF22C55E);
+const _tagColor = Color(0xFF4CAF7A);
 
 class VRichText extends StatefulWidget {
   const VRichText(

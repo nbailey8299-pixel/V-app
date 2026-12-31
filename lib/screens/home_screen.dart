@@ -1,3 +1,4 @@
+// home_screen.dart
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -26,8 +27,8 @@ import 'verified_create_post_screen.dart';
 import 'video_post_player.dart';
 
 const _grey = Color(0xFF8A8A8A);
-const _navBar = Color(0xFF0F1014);
-const _navLine = Color(0xFF242529);
+const _navBar = Color(0xFF000000);
+const _navLine = Color(0xFF1E1E1E);
 const _navIdle = Color(0xFF9B9DA9);
 const _navCyan = Color(0xFF3FC1E8);
 const _navIndigo = Color(0xFF6773E3);
@@ -169,22 +170,22 @@ class _HomeScreenState extends State<HomeScreen> {
     VoidCallback onTap, {
     bool on = false,
     bool tile = false,
-    double size = 24,
+    double size = 22,
     Widget Function(Color color, bool on)? builder,
   }) {
     final color = on ? Colors.white : _navIdle;
 
     Widget glyph = tile
         ? Container(
-            width: 20.5,
-            height: 20.5,
+            width: 18.5,
+            height: 18.5,
             decoration: BoxDecoration(
-              border: Border.all(color: _navIdle, width: 1.4),
-              borderRadius: BorderRadius.circular(6.5),
+              border: Border.all(color: _navIdle, width: 1.3),
+              borderRadius: BorderRadius.circular(6),
             ),
             child: const Icon(
               Icons.add_rounded,
-              size: 13.5,
+              size: 12.5,
               color: _navIdle,
             ),
           )
@@ -230,8 +231,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         stops: [0.0, 0.5, 1.0],
                       ).createShader(rect),
                       child: Container(
-                        width: 84,
-                        height: 10,
+                        width: 76,
+                        height: 8,
                         decoration: const BoxDecoration(
                           gradient: LinearGradient(
                             begin: Alignment.topCenter,
@@ -256,8 +257,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     opacity: on ? 1 : 0,
                     duration: const Duration(milliseconds: 180),
                     child: Container(
-                      width: 40,
-                      height: 2.5,
+                      width: 36,
+                      height: 2.2,
                       decoration: const BoxDecoration(
                         gradient: LinearGradient(
                           colors: [_navCyan, _navViolet],
@@ -284,14 +285,14 @@ class _HomeScreenState extends State<HomeScreen> {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        Icon(Icons.notifications_none_rounded, size: 25, color: color),
+        Icon(Icons.notifications_none_rounded, size: 22, color: color),
         if (_hasUnread)
           Positioned(
             right: -1,
             top: -1,
             child: Container(
-              width: 8,
-              height: 8,
+              width: 7,
+              height: 7,
               decoration: const BoxDecoration(
                 color: _liveRed,
                 shape: BoxShape.circle,
@@ -363,7 +364,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: SafeArea(
           top: false,
           child: SizedBox(
-            height: 50,
+            height: 43,
             child: Row(
               children: [
                 _nav(
@@ -372,7 +373,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   'Home',
                   () => _switchTab(0),
                   on: _index == 0,
-                  size: 27,
+                  size: 24,
                 ),
                 _nav(
                   Icons.chat_bubble_outline_rounded,
@@ -381,7 +382,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   () => _switchTab(1),
                   on: _index == 1,
                   builder: (color, on) => VCommsIcon(
-                    size: 21,
+                    size: 19,
                     color: color,
                   ),
                 ),
@@ -392,7 +393,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   () => _switchTab(2),
                   on: _index == 2,
                   builder: (color, on) =>
-                      _BigCircleSearchIcon(size: 27, color: color),
+                      _BigCircleSearchIcon(size: 24, color: color),
                 ),
                 _nav(
                   Icons.notifications_none_rounded,
@@ -409,7 +410,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   () => _switchTab(4),
                   on: _index == 4,
                   builder: (color, on) =>
-                      _ThinStoreIcon(size: 25, color: color),
+                      _ThinStoreIcon(size: 22, color: color),
                 ),
               ],
             ),
@@ -421,7 +422,7 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 class _BigCircleSearchIcon extends StatelessWidget {
-  const _BigCircleSearchIcon({this.size = 30, this.color = Colors.white});
+  const _BigCircleSearchIcon({this.size = 27, this.color = Colors.white});
   final double size;
   final Color color;
 
@@ -462,7 +463,7 @@ class _BigCircleSearchPainter extends CustomPainter {
 }
 
 class _ThinStoreIcon extends StatelessWidget {
-  const _ThinStoreIcon({this.size = 25, this.color = Colors.white});
+  const _ThinStoreIcon({this.size = 22, this.color = Colors.white});
   final double size;
   final Color color;
 
@@ -1204,7 +1205,8 @@ class _HomeFeedState extends State<_HomeFeed>
     await OfflineCache.save('home_statuses', out);
     VMediaCache.prefetch([
       for (final s in out)
-        if (s['profiles'] is Map) (s['profiles'] as Map)['avatar_url']?.toString()
+        if (s['profiles'] is Map)
+          (s['profiles'] as Map)['avatar_url']?.toString()
     ]);
     return out;
   }
@@ -1401,14 +1403,14 @@ class _HomeFeedState extends State<_HomeFeed>
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         _LiveDot(),
-                        SizedBox(width: 6),
+                        SizedBox(width: 5),
                         Text(
-                          'LIVE',
+                          'Live',
                           style: TextStyle(
                             color: Colors.white,
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.6,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.2,
                           ),
                         ),
                       ],
@@ -1514,7 +1516,7 @@ class _HomeFeedState extends State<_HomeFeed>
       child: Column(
         children: [
           _header(),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           Container(height: 1, color: const Color(0x12FFFFFF)),
           Expanded(
             child: NotificationListener<ScrollNotification>(
@@ -1526,7 +1528,7 @@ class _HomeFeedState extends State<_HomeFeed>
                   parent: AlwaysScrollableScrollPhysics(),
                 ),
                 children: [
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 8),
                   FutureBuilder<Map<String, dynamic>?>(
                     future: _me,
                     builder: (context, snap) => StatusRow(
@@ -1535,7 +1537,7 @@ class _HomeFeedState extends State<_HomeFeed>
                       onChanged: _reload,
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 6),
                   _feedBody(),
                   const SizedBox(height: 30),
                 ],
@@ -1554,8 +1556,8 @@ class _LiveDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 8,
-      height: 8,
+      width: 7,
+      height: 7,
       decoration: const BoxDecoration(
         color: _liveRed,
         shape: BoxShape.circle,

@@ -1,3 +1,4 @@
+// home_widgets.dart
 import 'dart:async';
 import 'dart:io';
 
@@ -149,11 +150,11 @@ class StatusRow extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.only(right: 14),
         child: SizedBox(
-          width: 76,
+          width: 78,
           child: Column(
             children: [
               circle,
-              const SizedBox(height: 6),
+              const SizedBox(height: 5),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -211,20 +212,20 @@ class StatusRow extends StatelessWidget {
 
     return _item(
       SizedBox(
-        width: 70,
-        height: 70,
+        width: 74,
+        height: 74,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
             GestureDetector(
               onTap: live ? open : () => create(context),
               child: live
-                  ? _StatusRing(child: VAvatar(url: myAvatarUrl, size: 60))
+                  ? _StatusRing(child: VAvatar(url: myAvatarUrl, size: 64))
                   : SizedBox(
-                      width: 70,
-                      height: 70,
+                      width: 74,
+                      height: 74,
                       child: Center(
-                        child: VAvatar(url: myAvatarUrl, size: 64),
+                        child: VAvatar(url: myAvatarUrl, size: 68),
                       ),
                     ),
             ),
@@ -258,7 +259,7 @@ class StatusRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 106,
+      height: 104,
       child: FutureBuilder<List<Map<String, dynamic>>>(
         future: statuses,
         builder: (context, snap) {
@@ -269,7 +270,7 @@ class StatusRow extends StatelessWidget {
 
           return ListView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.only(left: 16, top: 4),
+            padding: const EdgeInsets.only(left: 16, top: 2),
             children: [
               _own(context, live),
               for (final s in others) _other(context, s),
@@ -287,7 +288,7 @@ class StatusRow extends StatelessWidget {
     final avatar = p?['avatar_url']?.toString();
 
     return _item(
-      _StatusRing(child: VAvatar(url: avatar, size: 64)),
+      _StatusRing(child: VAvatar(url: avatar, size: 68)),
       name,
       () => view(context,
           authorId: s['author_id'].toString(),
