@@ -1,3 +1,4 @@
+// chat_screen.dart
 import 'dart:async';
 import 'dart:io';
 
@@ -54,16 +55,16 @@ class _ThemePreset {
 }
 
 const _presets = <_ThemePreset>[
-  _ThemePreset('Midnight', Color(0xFF1D3B66), Color(0xFF060B14),
-      Color(0xFF14284B), Color(0xFF0B3D66), true),
-  _ThemePreset('Aurora', Color(0xFF0E5A4A), Color(0xFF04120F),
-      Color(0xFF0B4F40), Color(0xFF145C6B), true),
-  _ThemePreset('Nebula', Color(0xFF4B2A7A), Color(0xFF0B0616),
-      Color(0xFF3B1A66), Color(0xFF6A1B9A), true),
-  _ThemePreset('Solar', Color(0xFF7A3B1A), Color(0xFF120904),
-      Color(0xFF6B2D0E), Color(0xFF4A1C05), false),
-  _ThemePreset('Earth', Color(0xFF1B4D8C), Color(0xFF020A14),
-      Color(0xFF0A2547), Color(0xFF14532D), true),
+  _ThemePreset('Graphite', Color(0xFF2C2C2E), Color(0xFF070708),
+      Color(0xFF242426), Color(0xFF141416), true),
+  _ThemePreset('Ember', Color(0xFF4A2E1F), Color(0xFF100906),
+      Color(0xFF3B2114), Color(0xFF26140B), false),
+  _ThemePreset('Moss', Color(0xFF2A3A2B), Color(0xFF060B07),
+      Color(0xFF203022), Color(0xFF152017), true),
+  _ThemePreset('Dusk', Color(0xFF3A2F3C), Color(0xFF0B080C),
+      Color(0xFF2E2230), Color(0xFF1E1620), true),
+  _ThemePreset('Sand', Color(0xFF3D3830), Color(0xFF0C0A07),
+      Color(0xFF2F2A22), Color(0xFF1F1B15), false),
 ];
 
 class _PresetBackground extends StatelessWidget {
@@ -227,6 +228,10 @@ class _ChatScreenState extends State<ChatScreen> {
   Set<String> _hidden = {};
   List<String> _favs = [];
 
+  final Map<String, GlobalKey> _msgKeys = {};
+  String? _highlightedId;
+  Timer? _highlightTimer;
+
   String get _me => _sb.auth.currentUser!.id;
 
   @override
@@ -254,7 +259,14 @@ class _ChatScreenState extends State<ChatScreen> {
         .eq('conversation_id', widget.conversationId)
         .listen((rows) {
       if (mounted) {
-        setState(() => _reactions = List<Map<String, dynamic>>.from(rows));
+        final seen = <String>{};
+        final list = <Map<String, dynamic>>[];
+        for (final r in rows) {
+          final map = Map<String, dynamic>.from(r);
+          final key = '${map['message_id']}|${map['user_id']}';
+          if (seen.add(key)) list.add(map);
+        }
+        setState(() => _reactions = list);
       }
     }, onError: (_) {});
 
@@ -603,6 +615,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     _tick?.cancel();
     _typingDebounce?.cancel();
+    _highlightTimer?.cancel();
     _sendTyping(false);
     _typingChannel?.unsubscribe();
     _scroll.dispose();
@@ -1394,14 +1407,15 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _showThemeSheet() async {
     const swatches = [
-      Color(0xFF1D3B66),
-      Color(0xFF0E5A4A),
-      Color(0xFF4B2A7A),
-      Color(0xFF7A3B1A),
-      Color(0xFF1B4D8C),
-      Color(0xFF37474F),
-      Color(0xFF5D2A42),
-      Color(0xFF2E4638),
+      Color(0xFF2C2C2E),
+      Color(0xFF3A3A3D),
+      Color(0xFF46464A),
+      Color(0xFF3B3530),
+      Color(0xFF443830),
+      Color(0xFF364037),
+      Color(0xFF403538),
+      Color(0xFF353B42),
+      Color(0xFF1E1E20),
     ];
 
     await showModalBottomSheet<void>(
@@ -1457,6 +1471,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             _bubbleColor = p.bubble;
                             _bgColor = p.bg;
                             _bgImageUrl = null;
+                            _bgOpacity = 1.0;
                           });
                           set(() {});
                           _saveChatPrefs();
@@ -1478,9 +1493,27 @@ class _ChatScreenState extends State<ChatScreen> {
                                 child: ClipRRect(
                                   borderRadius: const BorderRadius.vertical(
                                       top: Radius.circular(13)),
-                                  child: _PresetBackground(
-                                    preset: p,
-                                    opacity: 1,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      _PresetBackground(
+                                        preset: p,
+                                        opacity: 1,
+                                      ),
+                                      Positioned(
+                                        left: 8,
+                                        right: 8,
+                                        bottom: 8,
+                                        child: Container(
+                                          height: 14,
+                                          decoration: BoxDecoration(
+                                            color: p.bubble,
+                                            borderRadius:
+                                                BorderRadius.circular(7),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -1575,7 +1608,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
                 Slider(
                   value: _bubbleOpacity,
-                  min: 0.35,
+                  min: 0.25,
                   max: 1.0,
                   activeColor: Colors.white,
                   inactiveColor: const Color(0xFF2A2A30),
@@ -1585,28 +1618,54 @@ class _ChatScreenState extends State<ChatScreen> {
                   },
                   onChangeEnd: (_) => _saveChatPrefs(),
                 ),
-                Row(
-                  children: [
-                    const Text('Background opacity',
-                        style: TextStyle(color: _grey, fontSize: 12)),
-                    const Spacer(),
-                    Text('${(_bgOpacity * 100).round()}%',
-                        style: const TextStyle(
-                            color: Colors.white70, fontSize: 12)),
-                  ],
-                ),
-                Slider(
-                  value: _bgOpacity,
-                  min: 0.1,
-                  max: 1.0,
-                  activeColor: Colors.white,
-                  inactiveColor: const Color(0xFF2A2A30),
-                  onChanged: (v) {
-                    setState(() => _bgOpacity = v);
-                    set(() {});
-                  },
-                  onChangeEnd: (_) => _saveChatPrefs(),
-                ),
+                if (_bgImageUrl != null && _bgImageUrl!.isNotEmpty) ...[
+                  Row(
+                    children: [
+                      const Text('Background opacity',
+                          style: TextStyle(color: _grey, fontSize: 12)),
+                      const Spacer(),
+                      Text('${(_bgOpacity * 100).round()}%',
+                          style: const TextStyle(
+                              color: Colors.white70, fontSize: 12)),
+                    ],
+                  ),
+                  Slider(
+                    value: _bgOpacity,
+                    min: 0.1,
+                    max: 1.0,
+                    activeColor: Colors.white,
+                    inactiveColor: const Color(0xFF2A2A30),
+                    onChanged: (v) {
+                      setState(() => _bgOpacity = v);
+                      set(() {});
+                    },
+                    onChangeEnd: (_) => _saveChatPrefs(),
+                  ),
+                  const SizedBox(height: 4),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        setState(() {
+                          _bgImageUrl = null;
+                          _bgColor = null;
+                          _presetIndex = -1;
+                          _bgOpacity = 1.0;
+                        });
+                        set(() {});
+                        _saveChatPrefs();
+                      },
+                      icon: const Icon(Icons.close,
+                          color: Colors.white, size: 16),
+                      label: const Text('Remove background image',
+                          style: TextStyle(color: Colors.white)),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: Color(0xFF2A2F3D)),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                    ),
+                  ),
+                ],
                 Row(
                   children: [
                     const Text('Profile picture opacity',
@@ -1656,6 +1715,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           _bgImageUrl = url;
                           _bgColor = null;
                           _presetIndex = -1;
+                          _bgOpacity = 1.0;
                         });
                         set(() {});
                         _saveChatPrefs();
@@ -1821,6 +1881,59 @@ class _ChatScreenState extends State<ChatScreen> {
       raw.trim() == '🎤 Voice message' ||
       raw.trim() == '🎤';
 
+  String _quoteText(Map<String, dynamic> q) {
+    final raw = (q['body'] ?? '').toString();
+    final cleaned = _stripStatusReply(raw);
+    if (sharedPostId(cleaned) != null) return 'Shared a post';
+    final audio = (q['audio_url'] ?? '').toString();
+    if (audio.isNotEmpty || _isVoiceBody(cleaned)) return 'Voice message';
+    final type = (q['attachment_type'] ?? '').toString();
+    if (type == 'image') return 'Photo';
+    if (type == 'video') return 'Video';
+    if (type == 'sticker') return 'Sticker';
+    if (cleaned.trim().isEmpty) return 'Message';
+    return cleaned;
+  }
+
+  void _jumpToMessage(String id) {
+    final key = _msgKeys[id];
+    final ctx = key?.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOut,
+        alignment: 0.5,
+      );
+    } else {
+      final idx = _msgs.indexWhere((m) => m['id'].toString() == id);
+      if (idx >= 0 && _scroll.hasClients) {
+        final pendingCount = _pendingMedia.length + _pendingLocal.length;
+        final est = ((pendingCount + idx) * 72.0)
+            .clamp(0.0, _scroll.position.maxScrollExtent);
+        _scroll
+            .animateTo(est,
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOut)
+            .then((_) {
+          Future.delayed(const Duration(milliseconds: 140), () {
+            final c2 = _msgKeys[id]?.currentContext;
+            if (c2 != null) {
+              Scrollable.ensureVisible(c2,
+                  duration: const Duration(milliseconds: 200),
+                  alignment: 0.5);
+            }
+          });
+        });
+      }
+    }
+    setState(() => _highlightedId = id);
+    _highlightTimer?.cancel();
+    _highlightTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _highlightedId = null);
+    });
+  }
+
   Widget _bezellessMedia(Map<String, dynamic> m) {
     final url = (m['attachment_url'] ?? '').toString();
     final type = (m['attachment_type'] ?? '').toString();
@@ -1943,9 +2056,6 @@ class _ChatScreenState extends State<ChatScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFF101114),
         borderRadius: BorderRadius.circular(10),
-        border: const Border(
-          left: BorderSide(color: _soft, width: 3),
-        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -2013,15 +2123,26 @@ class _ChatScreenState extends State<ChatScreen> {
     final canSwipe = !pending && !deleted;
 
     Widget rowWrap(Widget inner) {
+      final hl = _highlightedId == m['id'].toString();
       return VHold(
         fullWidth: true,
         onHold: () => _options(m),
         onSwipe: canSwipe ? () => setState(() => _replyTo = m) : null,
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Align(
-            alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-            child: inner,
+          padding: const EdgeInsets.only(bottom: 18),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            decoration: hl
+                ? BoxDecoration(
+                    color: const Color(0x26FFFFFF),
+                    borderRadius: BorderRadius.circular(20),
+                  )
+                : null,
+            padding: hl ? const EdgeInsets.all(4) : EdgeInsets.zero,
+            child: Align(
+              alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+              child: inner,
+            ),
           ),
         ),
       );
@@ -2036,8 +2157,9 @@ class _ChatScreenState extends State<ChatScreen> {
           VStickerView(url: url, video: video, size: 132),
           if (hasBadge)
             Positioned(
-              right: 6,
-              bottom: -10,
+              right: mine ? 6 : null,
+              left: mine ? null : 6,
+              bottom: -18,
               child: VWhatsAppReactionBadge(
                 counts: counts,
                 mine: myR,
@@ -2067,8 +2189,9 @@ class _ChatScreenState extends State<ChatScreen> {
           _bezellessMedia(m),
           if (hasBadge)
             Positioned(
-              right: 8,
-              bottom: -10,
+              right: mine ? 8 : null,
+              left: mine ? null : 8,
+              bottom: -18,
               child: VWhatsAppReactionBadge(
                 counts: counts,
                 mine: myR,
@@ -2091,8 +2214,9 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           if (hasBadge)
             Positioned(
-              right: 6,
-              bottom: -10,
+              right: mine ? 6 : null,
+              left: mine ? null : 6,
+              bottom: -18,
               child: VWhatsAppReactionBadge(
                 counts: counts,
                 mine: myR,
@@ -2108,30 +2232,40 @@ class _ChatScreenState extends State<ChatScreen> {
             ? sharedPostId(displayBody)
             : null;
     if (sharedId != null && quoted.isEmpty) {
-      return rowWrap(Container(
-        constraints: BoxConstraints(maxWidth: maxW),
-        padding: const EdgeInsets.all(8),
-        decoration: vBubbleDecoration(
-          mine,
-          customMine: _bubbleColor,
-          customOther: _bubbleColor,
-          opacity: _bubbleOpacity,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: SharedPost(postId: sharedId, color: Colors.white),
-            ),
-            const SizedBox(height: 6),
-            Row(
+      return rowWrap(Stack(
+        clipBehavior: Clip.none,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxW),
+            child: Column(
               mainAxisSize: MainAxisSize.min,
-              children: [_timestampRow(m, light: true)],
+              crossAxisAlignment:
+                  mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: SharedPost(postId: sharedId, color: Colors.white),
+                ),
+                const SizedBox(height: 3),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: _timestampRow(m, light: false),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+          if (hasBadge)
+            Positioned(
+              right: mine ? 6 : null,
+              left: mine ? null : 6,
+              bottom: -18,
+              child: VWhatsAppReactionBadge(
+                counts: counts,
+                mine: myR,
+                onTap: (e) => _toggleReact(m['id'].toString(), e),
+              ),
+            ),
+        ],
       ));
     }
 
@@ -2163,12 +2297,24 @@ class _ChatScreenState extends State<ChatScreen> {
                     name: quoted.first['sender_id'].toString() == _me
                         ? 'You'
                         : widget.name,
-                    text: (quoted.first['body'] ?? '').toString(),
+                    text: _quoteText(quoted.first),
+                    onTap: () {
+                      final qid = quoted.first['id']?.toString();
+                      if (qid != null) _jumpToMessage(qid);
+                    },
                   ),
                 if (hasMedia)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
                     child: _bezellessMedia(m),
+                  ),
+                if (sharedId != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: SharedPost(postId: sharedId, color: Colors.white),
+                    ),
                   ),
                 if (hasVoice)
                   VVoicePlayer(
@@ -2179,7 +2325,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   )
                 else if (wholeLink != null)
                   VLinkCard(link: wholeLink)
-                else
+                else if (sharedId == null)
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.end,
@@ -2213,7 +2359,10 @@ class _ChatScreenState extends State<ChatScreen> {
                       _timestampRow(m, light: mine && !deleted),
                     ],
                   ),
-                if (hasMedia || hasVoice || wholeLink != null) ...[
+                if (hasMedia ||
+                    hasVoice ||
+                    wholeLink != null ||
+                    sharedId != null) ...[
                   const SizedBox(height: 3),
                   if (!hasVoice)
                     Row(
@@ -2226,8 +2375,9 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           if (hasBadge)
             Positioned(
-              right: 6,
-              bottom: -10,
+              right: mine ? 6 : null,
+              left: mine ? null : 6,
+              bottom: -18,
               child: VWhatsAppReactionBadge(
                 counts: counts,
                 mine: myR,
@@ -2314,7 +2464,11 @@ class _ChatScreenState extends State<ChatScreen> {
                         name: _replyTo!['sender_id'].toString() == _me
                             ? 'You'
                             : widget.name,
-                        text: (_replyTo!['body'] ?? '').toString(),
+                        text: _quoteText(_replyTo!),
+                        onTap: () {
+                          final id = _replyTo?['id']?.toString();
+                          if (id != null) _jumpToMessage(id);
+                        },
                       ),
                     ),
                     IconButton(
@@ -2452,25 +2606,22 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_presetIndex >= 0 && _presetIndex < _presets.length) {
       return _PresetBackground(
         preset: _presets[_presetIndex],
-        opacity: _bgOpacity,
+        opacity: 1.0,
       );
     }
     final base = _bgColor ?? Colors.black;
     if (base == Colors.black) return const ColoredBox(color: Colors.black);
-    return Opacity(
-      opacity: _bgOpacity.clamp(0.0, 1.0),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: RadialGradient(
-            center: const Alignment(-0.4, -0.6),
-            radius: 1.5,
-            colors: [
-              Color.lerp(base, Colors.white, 0.12)!,
-              base,
-              Colors.black,
-            ],
-            stops: const [0.0, 0.55, 1.0],
-          ),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          center: const Alignment(-0.4, -0.6),
+          radius: 1.5,
+          colors: [
+            Color.lerp(base, Colors.white, 0.12)!,
+            base,
+            Colors.black,
+          ],
+          stops: const [0.0, 0.55, 1.0],
         ),
       ),
     );
@@ -2593,11 +2744,14 @@ class _ChatScreenState extends State<ChatScreen> {
                             final mi = i - pendingAll.length;
                             if (mi < visibleMsgs.length) {
                               final m = visibleMsgs[mi];
-                              if (_hidden.contains(m['id'].toString())) {
+                              final msgId = m['id'].toString();
+                              if (_hidden.contains(msgId)) {
                                 return const SizedBox.shrink();
                               }
+                              final gKey = _msgKeys.putIfAbsent(
+                                  msgId, () => GlobalKey());
                               return KeyedSubtree(
-                                key: ValueKey('m_${m['id']}'),
+                                key: gKey,
                                 child: _bubbleFor(m),
                               );
                             }

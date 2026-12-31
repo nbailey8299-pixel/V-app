@@ -1,3 +1,4 @@
+// comms_screen.dart
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -208,6 +209,7 @@ class _CommsScreenState extends State<CommsScreen> {
       }.toList();
 
       final presence = <String, DateTime>{};
+      final verifyMap = <String, Map<String, dynamic>>{};
       if (ids.isNotEmpty) {
         try {
           final pr = await _sb
@@ -219,10 +221,26 @@ class _CommsScreenState extends State<CommsScreen> {
             if (t != null) presence[p['user_id'].toString()] = t;
           }
         } catch (_) {}
+        try {
+          final vr = await _sb
+              .from('profiles')
+              .select('id, is_verified, account_type, paid_verified_until')
+              .inFilter('id', ids);
+          for (final p in vr) {
+            verifyMap[p['id'].toString()] = Map<String, dynamic>.from(p);
+          }
+        } catch (_) {}
       }
 
       for (final r in rawList) {
         r['_online'] = _isOnlineMap(r, presence);
+        final oid = r['other_id']?.toString();
+        final v = oid == null ? null : verifyMap[oid];
+        if (v != null) {
+          r['is_verified'] = v['is_verified'];
+          r['account_type'] = v['account_type'];
+          r['paid_verified_until'] = v['paid_verified_until'];
+        }
       }
 
       final list = _dedupeChats(rawList);
@@ -537,7 +555,8 @@ class _CommsScreenState extends State<CommsScreen> {
 
     final ps = await _sb
         .from('profiles')
-        .select('id, username, display_name, avatar_url')
+        .select(
+            'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until')
         .or(ids.map((i) => 'id.eq.$i').join(','));
 
     return List<Map<String, dynamic>>.from(ps);
@@ -600,11 +619,21 @@ class _CommsScreenState extends State<CommsScreen> {
                     final name =
                         (p['display_name'] ?? p['username'] ?? 'V user')
                             .toString();
+                    final badge = verifiedBadgeFor(p, size: 14);
                     return ListTile(
                       leading: ChatAvatar(
                           url: p['avatar_url']?.toString(), size: 44),
-                      title: Text(name,
-                          style: const TextStyle(color: Colors.white)),
+                      title: Row(children: [
+                        Flexible(
+                          child: Text(name,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white)),
+                        ),
+                        if (badge != null) ...[
+                          const SizedBox(width: 5),
+                          badge,
+                        ],
+                      ]),
                       subtitle: Text('@${p['username'] ?? ''}',
                           style: const TextStyle(color: _grey)),
                       onTap: () => Navigator.of(sheet).pop(p),
@@ -1294,6 +1323,7 @@ class _CommsScreenState extends State<CommsScreen> {
         ? null
         : DateTime.parse(r['last_at'].toString()).toLocal();
     final online = r['_online'] == true;
+    final badge = verifiedBadgeFor(r, size: 14);
 
     return InkWell(
       onTap: () => _open(
@@ -1313,12 +1343,20 @@ class _CommsScreenState extends State<CommsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(name,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600)),
+                  Row(children: [
+                    Flexible(
+                      child: Text(name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600)),
+                    ),
+                    if (badge != null) ...[
+                      const SizedBox(width: 5),
+                      badge,
+                    ],
+                  ]),
                   const SizedBox(height: 3),
                   Text(_preview(r),
                       maxLines: 1,
@@ -1487,6 +1525,7 @@ class _NewGroupSheetState extends State<_NewGroupSheet> {
                     final name =
                         (p['display_name'] ?? p['username'] ?? 'V user')
                             .toString();
+                    final badge = verifiedBadgeFor(p, size: 14);
                     return CheckboxListTile(
                       value: _picked.contains(id),
                       activeColor: Colors.white,
@@ -1494,8 +1533,17 @@ class _NewGroupSheetState extends State<_NewGroupSheet> {
                       controlAffinity: ListTileControlAffinity.trailing,
                       secondary: ChatAvatar(
                           url: p['avatar_url']?.toString(), size: 42),
-                      title: Text(name,
-                          style: const TextStyle(color: Colors.white)),
+                      title: Row(children: [
+                        Flexible(
+                          child: Text(name,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white)),
+                        ),
+                        if (badge != null) ...[
+                          const SizedBox(width: 5),
+                          badge,
+                        ],
+                      ]),
                       subtitle: Text('@${p['username'] ?? ''}',
                           style: const TextStyle(color: _grey)),
                       onChanged: (v) => setState(() {
@@ -1895,11 +1943,20 @@ class _CommsSearchPageState extends State<_CommsSearchPage> {
         final r = list[i];
         final name =
             (r['other_name'] ?? r['other_username'] ?? 'V user').toString();
+        final badge = verifiedBadgeFor(r, size: 14);
         return ListTile(
           leading: ChatAvatar(url: r['other_avatar']?.toString(), size: 44),
-          title: Text(name,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white, fontSize: 15)),
+          title: Row(children: [
+            Flexible(
+              child: Text(name,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 15)),
+            ),
+            if (badge != null) ...[
+              const SizedBox(width: 5),
+              badge,
+            ],
+          ]),
           subtitle: Text(
             (r['last_body'] ?? 'Say hi').toString().replaceAll('\n', ' '),
             maxLines: 1,

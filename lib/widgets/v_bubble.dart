@@ -1,3 +1,4 @@
+// v_bubble.dart
 import 'package:flutter/material.dart';
 
 const _grey = Color(0xFF8A8A8A);
@@ -10,9 +11,9 @@ BoxDecoration vBubbleDecoration(
   double opacity = 1,
 }) {
   final base = mine
-      ? (customMine ?? const Color(0xFF1F3A5F))
-      : (customOther ?? const Color(0xFF1B1D22));
-  final bg = base.withOpacity(opacity.clamp(0.0, 1.0));
+      ? (customMine ?? const Color(0xFF2C2C2E))
+      : (customOther ?? const Color(0xFF18181B));
+  final bg = base.withOpacity(opacity.clamp(0.25, 1.0));
   return BoxDecoration(
     color: bg,
     borderRadius: BorderRadius.only(
@@ -22,36 +23,44 @@ BoxDecoration vBubbleDecoration(
       bottomRight: Radius.circular(mine ? 4 : 18),
     ),
     border: Border.all(
-      color: Colors.white.withOpacity(0.06),
+      color: Colors.white.withOpacity(0.07),
       width: 1,
     ),
   );
 }
 
-Widget vQuoteBox({required String name, required String text}) {
+Widget vQuoteBox({
+  required String name,
+  required String text,
+  VoidCallback? onTap,
+}) {
   final one = text.replaceAll('\n', ' ').trim();
-  final short = one.length > 80 ? '${one.substring(0, 80)}...' : one;
-  return Container(
-    margin: const EdgeInsets.only(bottom: 6),
-    padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
-    decoration: const BoxDecoration(
-      color: Color(0xFF101114),
-      borderRadius: BorderRadius.all(Radius.circular(10)),
-      border: Border(left: BorderSide(color: _soft, width: 3)),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(name,
-            style: const TextStyle(
-                color: _soft, fontSize: 11.5, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 2),
-        Text(short,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
-      ],
+  final short = one.length > 100 ? '${one.substring(0, 100)}...' : one;
+  return GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: onTap,
+    child: Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
+      decoration: BoxDecoration(
+        color: const Color(0x99101318),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(name,
+              style: const TextStyle(
+                  color: _soft, fontSize: 11.5, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 2),
+          Text(short,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+        ],
+      ),
     ),
   );
 }
@@ -178,37 +187,39 @@ class VWhatsAppReactionBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     if (counts.isEmpty) return const SizedBox.shrink();
     final entries = counts.entries.toList();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1A1A1E),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF2C2C33)),
-      ),
+    final primary = entries.firstWhere(
+      (e) => mine.contains(e.key),
+      orElse: () => entries.first,
+    );
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onTap?.call(primary.key),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final e in entries.take(3)) ...[
-            GestureDetector(
-              onTap: () => onTap?.call(e.key),
+          Text(
+            primary.key,
+            style: const TextStyle(
+              fontSize: 17,
+              shadows: [
+                Shadow(blurRadius: 6, color: Colors.black87),
+                Shadow(blurRadius: 2, color: Colors.black),
+              ],
+            ),
+          ),
+          if (primary.value > 1)
+            Padding(
+              padding: const EdgeInsets.only(left: 2),
               child: Text(
-                e.key,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: mine.contains(e.key) ? Colors.white : Colors.white70,
+                '${primary.value}',
+                style: const TextStyle(
+                  color: _soft,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  shadows: [Shadow(blurRadius: 4, color: Colors.black)],
                 ),
               ),
             ),
-            if (e.value > 1)
-              Padding(
-                padding: const EdgeInsets.only(left: 2),
-                child: Text(
-                  '${e.value}',
-                  style: const TextStyle(color: _grey, fontSize: 10),
-                ),
-              ),
-            const SizedBox(width: 2),
-          ],
         ],
       ),
     );
