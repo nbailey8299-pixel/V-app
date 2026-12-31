@@ -52,8 +52,8 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
   Map<String, dynamic>? _state;
   Map<String, dynamic> _conv = {};
   Map<String, dynamic> _groupSettings = {};
-  List> _members = [];
-  List> _joinRequests = [];
+  List<Map<String, dynamic>> _members = [];
+  List<Map<String, dynamic>> _joinRequests = [];
   bool _loading = true;
   String? _error;
   double _bannerOpacity = 0.6;
@@ -111,7 +111,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
         }
       } catch (_) {}
 
-      List> reqs = [];
+      List<Map<String, dynamic>> reqs = [];
       try {
         final rows = await _sb
             .from('group_join_requests')
@@ -240,7 +240,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
       return;
     }
 
-    final picked = await showModalBottomSheet>(
+    final picked = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       backgroundColor: const Color(0xFF111111),
       isScrollControlled: true,

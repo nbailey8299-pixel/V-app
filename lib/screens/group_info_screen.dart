@@ -29,7 +29,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
 
   Map<String, dynamic>? _conv;
   Map<String, dynamic>? _state;
-  List> _members = [];
+  List<Map<String, dynamic>> _members = [];
   bool _loading = true;
 
   String get _me => _sb.auth.currentUser?.id ?? '';
@@ -84,7 +84,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       if (r != null) c = Map<String, dynamic>.from(r);
     } catch (_) {}
 
-    List> list = [];
+    List<Map<String, dynamic>> list = [];
     try {
       final m = await _sb.rpc('group_members',
           params: {'p_cid': widget.conversationId});
@@ -179,7 +179,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
 
   Future<void> _openAddMembers() async {
     final me = _me;
-    List> people = [];
+    List<Map<String, dynamic>> people = [];
     try {
       final conns = await _sb
           .from('connections')
