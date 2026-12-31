@@ -1,8 +1,10 @@
+// search_screen.dart
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'chat_screen.dart';
 import 'community_screen.dart';
 import 'community_widgets.dart' show CommunityAvatar, fmtCount;
 import 'post_view_screen.dart';
@@ -11,6 +13,7 @@ import 'verified_badge.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _dark = Color(0xFF111111);
+const _officialGreen = Color(0xFF6FCB97);
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key, this.initialQuery});
@@ -29,12 +32,20 @@ class _SearchScreenState extends State<SearchScreen> {
   int _reqId = 0;
 
   bool _homeLoading = true;
-  List<Map<String, dynamic>> _suggested = [];
+  List<Map<String, dynamic>> _suggestions = [];
 
+  int _tab = 0; // 0 People, 1 Posts, 2 Communities, 3 Events
   bool _loading = false;
   List<Map<String, dynamic>> _people = [];
   List<Map<String, dynamic>> _posts = [];
   List<Map<String, dynamic>> _communities = [];
+  List<Map<String, dynamic>> _events = [];
+
+  final Map<String, Map<String, dynamic>> _conns = {};
+  final Set<String> _following = {};
+  final Set<String> _busy = {};
+
+  String get _me => _sb.auth.currentUser?.id ?? '';
 
   @override
   void initState() {
@@ -58,6 +69,7 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   void _toast(String msg) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
@@ -71,21 +83,21 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _loadHome() async {
     try {
-      final me = _sb.auth.currentUser?.id;
-      final rows = await _sb
-          .from('profiles')
-          .select(
-              'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until, game_tags')
-          .limit(120);
-      final all = List<Map<String, dynamic>>.from(rows)
-          .where((p) =>
-              p['id'] != me && (p['username'] ?? '').toString().isNotEmpty)
-          .toList();
-      final verified = all.where((p) => p['is_verified'] == true).toList();
-      final suggested = (verified.isNotEmpty ? verified : all).take(5).toList();
+      dynamic raw;
+      try {
+        raw = await _sb.rpc('get_search_suggestions', params: {'p_limit': 6});
+      } catch (_) {
+        raw = null;
+      }
+      final list = <Map<String, dynamic>>[];
+      if (raw is List) {
+        for (final r in raw) {
+          if (r is Map) list.add(Map<String, dynamic>.from(r));
+        }
+      }
       if (!mounted) return;
       setState(() {
-        _suggested = suggested;
+        _suggestions = list;
         _homeLoading = false;
       });
     } catch (_) {
@@ -94,8 +106,15 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   void _onChanged(String v) {
+    if (mounted) setState(() {});
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 300), () => _run(v));
+  }
+
+  Future<void> _logSearch(String q) async {
+    try {
+      await _sb.rpc('log_search', params: {'p_query': q});
+    } catch (_) {}
   }
 
   Future<List<Map<String, dynamic>>> _searchPeople(String q) async {
@@ -106,7 +125,22 @@ class _SearchScreenState extends State<SearchScreen> {
               'id, username, display_name, avatar_url, is_verified, account_type, paid_verified_until')
           .or('username.ilike.%$q%,display_name.ilike.%$q%')
           .limit(20);
-      return [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+      final list = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+      list.sort((a, b) {
+        final av = (a['is_verified'] == true ||
+                (a['account_type'] ?? '').toString() == 'official')
+            ? 1
+            : 0;
+        final bv = (b['is_verified'] == true ||
+                (b['account_type'] ?? '').toString() == 'official')
+            ? 1
+            : 0;
+        if (av != bv) return bv - av;
+        return (a['username'] ?? '')
+            .toString()
+            .compareTo((b['username'] ?? '').toString());
+      });
+      return list;
     } catch (_) {
       return [];
     }
@@ -117,11 +151,39 @@ class _SearchScreenState extends State<SearchScreen> {
       final rows = await _sb
           .from('posts')
           .select(
-              'id, author_id, body, image_urls, created_at, profiles!author_id(username, display_name, avatar_url, is_verified, account_type, paid_verified_until)')
+              'id, author_id, body, image_urls, image_ratios, created_at, profiles!author_id(username, display_name, avatar_url, is_verified, account_type, paid_verified_until)')
           .ilike('body', '%$q%')
           .order('created_at', ascending: false)
           .limit(20);
-      return [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+      final list = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+      if (list.isEmpty) return list;
+
+      final ids = [for (final p in list) p['id'].toString()];
+      final stats = <String, Map<String, dynamic>>{};
+      try {
+        final sr = await _sb
+            .from('post_stats')
+            .select('post_id, like_count')
+            .inFilter('post_id', ids);
+        for (final s in sr) {
+          stats[s['post_id'].toString()] = Map<String, dynamic>.from(s as Map);
+        }
+      } catch (_) {}
+
+      for (final p in list) {
+        final s = stats[p['id'].toString()];
+        p['like_count'] = (s?['like_count'] as num?)?.toInt() ?? 0;
+      }
+
+      list.sort((a, b) {
+        final la = (a['like_count'] as num?)?.toInt() ?? 0;
+        final lb = (b['like_count'] as num?)?.toInt() ?? 0;
+        if (la != lb) return lb - la;
+        return (b['created_at'] ?? '')
+            .toString()
+            .compareTo((a['created_at'] ?? '').toString());
+      });
+      return list;
     } catch (_) {
       return [];
     }
@@ -157,6 +219,19 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
+  Future<List<Map<String, dynamic>>> _searchEvents(String q) async {
+    try {
+      final rows = await _sb
+          .from('events')
+          .select('id, title, starts_at, location, cover_url')
+          .ilike('title', '%$q%')
+          .limit(20);
+      return [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+    } catch (_) {
+      return [];
+    }
+  }
+
   Future<void> _run(String raw) async {
     final q = _clean(raw);
     final id = ++_reqId;
@@ -166,24 +241,178 @@ class _SearchScreenState extends State<SearchScreen> {
           _people = [];
           _posts = [];
           _communities = [];
+          _events = [];
           _loading = false;
         });
       }
       return;
     }
     setState(() => _loading = true);
+    if (q.length >= 2) unawaited(_logSearch(q));
     final results = await Future.wait([
       _searchPeople(q),
       _searchPosts(q),
       _searchCommunities(q),
+      _searchEvents(q),
     ]);
     if (!mounted || id != _reqId) return;
     setState(() {
       _people = results[0];
       _posts = results[1];
       _communities = results[2];
+      _events = results[3];
       _loading = false;
     });
+    unawaited(_loadRelations(_people));
+  }
+
+  Future<void> _loadRelations(List<Map<String, dynamic>> people) async {
+    final me = _me;
+    if (people.isEmpty || me.isEmpty) return;
+    final ids = [for (final p in people) p['id'].toString()];
+    final officialIds = [
+      for (final p in people)
+        if ((p['account_type'] ?? '').toString() == 'official')
+          p['id'].toString()
+    ];
+
+    final conns = Map<String, Map<String, dynamic>>.from(_conns);
+    final follow = Set<String>.from(_following);
+
+    try {
+      final rows = await _sb
+          .from('connections')
+          .select('id, requester, addressee, status')
+          .or('requester.eq.$me,addressee.eq.$me');
+      for (final r in rows) {
+        final other = r['requester'].toString() == me
+            ? r['addressee'].toString()
+            : r['requester'].toString();
+        if (ids.contains(other)) {
+          conns[other] = Map<String, dynamic>.from(r as Map);
+        }
+      }
+    } catch (_) {}
+
+    if (officialIds.isNotEmpty) {
+      try {
+        final rows = await _sb
+            .from('follows')
+            .select('following_id')
+            .eq('follower_id', me)
+            .inFilter('following_id', officialIds);
+        follow.addAll({for (final r in rows) r['following_id'].toString()});
+      } catch (_) {}
+    }
+
+    if (mounted) {
+      setState(() {
+        _conns
+          ..clear()
+          ..addAll(conns);
+        _following
+          ..clear()
+          ..addAll(follow);
+      });
+    }
+  }
+
+  Future<void> _refreshConn(String id) async {
+    try {
+      final row = await _sb
+          .from('connections')
+          .select('id, requester, addressee, status')
+          .or('and(requester.eq.$_me,addressee.eq.$id),and(requester.eq.$id,addressee.eq.$_me)')
+          .maybeSingle();
+      if (!mounted) return;
+      setState(() {
+        if (row != null) {
+          _conns[id] = Map<String, dynamic>.from(row);
+        } else {
+          _conns.remove(id);
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _connTap(Map<String, dynamic> p) async {
+    final id = p['id'].toString();
+    if (_busy.contains(id) || _me.isEmpty) return;
+    setState(() => _busy.add(id));
+    try {
+      final c = _conns[id];
+      if (c == null) {
+        await _sb
+            .from('connections')
+            .insert({'requester': _me, 'addressee': id});
+        _toast('Request sent');
+      } else if (c['status'] == 'pending' && c['addressee'] == _me) {
+        await _sb
+            .from('connections')
+            .update({'status': 'accepted'}).eq('id', c['id']);
+        _toast('Connected');
+      } else if (c['status'] == 'pending') {
+        await _sb.from('connections').delete().eq('id', c['id']);
+        _toast('Request cancelled');
+      }
+      await _refreshConn(id);
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Something went wrong. Try again.');
+    } finally {
+      if (mounted) setState(() => _busy.remove(id));
+    }
+  }
+
+  Future<void> _openMessage(Map<String, dynamic> p) async {
+    final id = p['id'].toString();
+    if (_busy.contains(id)) return;
+    setState(() => _busy.add(id));
+    try {
+      final cid = await _sb.rpc('start_chat', params: {'other': id});
+      if (!mounted) return;
+      final name =
+          (p['display_name'] ?? p['username'] ?? 'V user').toString();
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          conversationId: cid.toString(),
+          otherId: id,
+          name: name,
+          avatarUrl: p['avatar_url']?.toString(),
+        ),
+      ));
+    } catch (_) {
+      _toast('Could not open chat.');
+    } finally {
+      if (mounted) setState(() => _busy.remove(id));
+    }
+  }
+
+  Future<void> _toggleFollow(String id) async {
+    if (_busy.contains(id) || _me.isEmpty) return;
+    setState(() => _busy.add(id));
+    final was = _following.contains(id);
+    try {
+      if (was) {
+        await _sb
+            .from('follows')
+            .delete()
+            .eq('follower_id', _me)
+            .eq('following_id', id);
+        if (mounted) setState(() => _following.remove(id));
+      } else {
+        await _sb.from('follows').insert({
+          'follower_id': _me,
+          'following_id': id,
+        });
+        if (mounted) setState(() => _following.add(id));
+      }
+    } catch (_) {
+      _toast('Could not update follow.');
+    } finally {
+      if (mounted) setState(() => _busy.remove(id));
+    }
   }
 
   void _openProfile(String id) {
@@ -221,66 +450,99 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _title(String t) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 22, 16, 8),
-        child: Text(t,
-            style: const TextStyle(
-                color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600)),
-      );
-
-  Widget _personTile(Map<String, dynamic> p) {
-    final name = (p['display_name'] ?? p['username'] ?? 'V user').toString();
-    final username = (p['username'] ?? '').toString();
-    final badge = verifiedBadgeFor(p, size: 16);
-    return InkWell(
-      onTap: () => _openProfile(p['id'].toString()),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(children: [
-          _avatar(p['avatar_url']?.toString(), 52),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  Flexible(
-                    child: Text(name,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600)),
-                  ),
-                  if (badge != null) ...[
-                    const SizedBox(width: 5),
-                    badge,
-                  ],
-                ]),
-                if (username.isNotEmpty)
-                  Text('@$username',
-                      style: const TextStyle(color: _grey, fontSize: 14)),
-              ],
-            ),
+  Widget _pill(
+    String label,
+    VoidCallback? onTap, {
+    bool primary = false,
+    bool dim = false,
+  }) {
+    final bg = primary ? Colors.white : const Color(0xFF141414);
+    final fg = primary ? Colors.black : (dim ? _grey : Colors.white);
+    final border = primary ? Colors.white : const Color(0xFF2E2E2E);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: border),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: fg,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
           ),
-        ]),
+        ),
       ),
     );
   }
 
-  Widget _postTile(Map<String, dynamic> p) {
-    final prof = p['profiles'] as Map?;
-    final name =
-        (prof?['display_name'] ?? prof?['username'] ?? 'V user').toString();
-    final body = (p['body'] ?? '').toString().trim();
-    final imgs = List<String>.from(p['image_urls'] ?? const []);
-    final badge = verifiedBadgeFor(prof, size: 15);
+  Widget _officialPill() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: const Color(0x1F4CAF7A),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0x554CAF7A)),
+      ),
+      child: const Text(
+        'Official account',
+        style: TextStyle(
+          color: _officialGreen,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  Widget? _personAction(Map<String, dynamic> p) {
+    final id = p['id'].toString();
+    final busy = _busy.contains(id);
+    final official = (p['account_type'] ?? '').toString() == 'official';
+
+    if (official) {
+      final following = _following.contains(id);
+      return _pill(
+        following ? 'Following' : 'Follow',
+        busy ? null : () => _toggleFollow(id),
+        primary: !following,
+        dim: following,
+      );
+    }
+
+    final c = _conns[id];
+    if (c == null) {
+      return _pill('Connect', busy ? null : () => _connTap(p));
+    }
+    if (c['status'] == 'accepted') {
+      return _pill('Message', busy ? null : () => _openMessage(p));
+    }
+    if (c['addressee'] == _me) {
+      return _pill('Accept', busy ? null : () => _connTap(p), primary: true);
+    }
+    return _pill('Pending', busy ? null : () => _connTap(p), dim: true);
+  }
+
+  Widget _personTile(Map<String, dynamic> p) {
+    final name = (p['display_name'] ?? p['username'] ?? 'V user').toString();
+    final username = (p['username'] ?? '').toString();
+    final badge = verifiedBadgeFor(p, size: 14);
+    final official = (p['account_type'] ?? '').toString() == 'official';
+    final action = _personAction(p);
+
     return InkWell(
-      onTap: () => _openPost(p['id'].toString()),
+      onTap: () => _openProfile(p['id'].toString()),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _avatar(prof?['avatar_url']?.toString(), 42),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        child: Row(children: [
+          _avatar(p['avatar_url']?.toString(), 44),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -292,7 +554,7 @@ class _SearchScreenState extends State<SearchScreen> {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 14.5,
+                            fontSize: 15.5,
                             fontWeight: FontWeight.w600)),
                   ),
                   if (badge != null) ...[
@@ -300,38 +562,119 @@ class _SearchScreenState extends State<SearchScreen> {
                     badge,
                   ],
                 ]),
-                if (body.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    body.replaceAll('\n', ' '),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        color: Colors.white70, fontSize: 14, height: 1.3),
+                if (username.isNotEmpty)
+                  Text('@$username',
+                      style: const TextStyle(color: _grey, fontSize: 12.5)),
+                if (official)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: _officialPill(),
                   ),
-                ],
               ],
             ),
           ),
-          if (imgs.isNotEmpty) ...[
+          if (action != null) ...[
+            const SizedBox(width: 8),
+            action,
+          ],
+        ]),
+      ),
+    );
+  }
+
+  String _timeAgo(String iso) {
+    final t = DateTime.tryParse(iso)?.toLocal();
+    if (t == null) return '';
+    final d = DateTime.now().difference(t);
+    if (d.inMinutes < 1) return 'now';
+    if (d.inMinutes < 60) return '${d.inMinutes}m';
+    if (d.inHours < 24) return '${d.inHours}h';
+    return '${d.inDays}d';
+  }
+
+  Widget _postTileFull(Map<String, dynamic> p) {
+    final prof = p['profiles'] as Map?;
+    final name =
+        (prof?['display_name'] ?? prof?['username'] ?? 'V user').toString();
+    final username = (prof?['username'] ?? '').toString();
+    final badge = verifiedBadgeFor(prof, size: 13);
+    final body = (p['body'] ?? '').toString().trim();
+    final imgs = List<String>.from(p['image_urls'] ?? const []);
+    final time = _timeAgo((p['created_at'] ?? '').toString());
+
+    return InkWell(
+      onTap: () => _openPost(p['id'].toString()),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            _avatar(prof?['avatar_url']?.toString(), 34),
             const SizedBox(width: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Image.network(
-                imgs.first,
-                width: 52,
-                height: 52,
-                fit: BoxFit.cover,
-                errorBuilder: (c, e, s) => Container(
-                  width: 52,
-                  height: 52,
-                  color: const Color(0xFF1C1C1C),
-                  child: const Icon(Icons.image_outlined,
-                      color: _grey, size: 22),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Flexible(
+                      child: Text(name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600)),
+                    ),
+                    if (badge != null) ...[
+                      const SizedBox(width: 4),
+                      badge,
+                    ],
+                  ]),
+                  Row(children: [
+                    if (username.isNotEmpty)
+                      Text('@$username',
+                          style:
+                              const TextStyle(color: _grey, fontSize: 11.5)),
+                    if (username.isNotEmpty && time.isNotEmpty)
+                      const SizedBox(width: 6),
+                    if (time.isNotEmpty)
+                      Text(time,
+                          style:
+                              const TextStyle(color: _grey, fontSize: 11.5)),
+                  ]),
+                ],
+              ),
+            ),
+          ]),
+          if (body.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                body,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    color: Colors.white, fontSize: 13.5, height: 1.35),
+              ),
+            ),
+          if (imgs.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 220,
+                  child: Image.network(
+                    imgs.first,
+                    fit: BoxFit.cover,
+                    errorBuilder: (c, e, s) => Container(
+                      color: const Color(0xFF1C1C1C),
+                      child: const Icon(Icons.image_outlined,
+                          color: _grey, size: 26),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ],
         ]),
       ),
     );
@@ -342,9 +685,9 @@ class _SearchScreenState extends State<SearchScreen> {
     return InkWell(
       onTap: () => _openCommunity(c['id'].toString()),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
         child: Row(children: [
-          CommunityAvatar(url: c['avatar_url']?.toString(), size: 48),
+          CommunityAvatar(url: c['avatar_url']?.toString(), size: 40),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -356,17 +699,164 @@ class _SearchScreenState extends State<SearchScreen> {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 15.5,
+                            fontSize: 14.5,
                             fontWeight: FontWeight.w600)),
                   ),
                   if (c['is_verified'] == true) ...[
                     const SizedBox(width: 4),
-                    const VerifiedBadge(size: 15),
+                    const VerifiedBadge(size: 13),
                   ],
                 ]),
                 const SizedBox(height: 2),
                 Text('• ${fmtCount(members)} members',
-                    style: const TextStyle(color: _grey, fontSize: 12.5)),
+                    style: const TextStyle(color: _grey, fontSize: 11.5)),
+              ],
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  String _eventDate(String? iso) {
+    final t = DateTime.tryParse(iso ?? '')?.toLocal();
+    if (t == null) return '';
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    final h = t.hour.toString().padLeft(2, '0');
+    final m = t.minute.toString().padLeft(2, '0');
+    return '${months[t.month - 1]} ${t.day} · $h:$m';
+  }
+
+  Widget _eventTile(Map<String, dynamic> e) {
+    final title = (e['title'] ?? 'Event').toString();
+    final date = _eventDate(e['starts_at']?.toString());
+    final loc = (e['location'] ?? '').toString();
+    final cover = (e['cover_url'] ?? '').toString();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+      child: Row(children: [
+        cover.isNotEmpty
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.network(cover,
+                    width: 40,
+                    height: 40,
+                    fit: BoxFit.cover,
+                    errorBuilder: (c, e2, s) => _eventIconBox()),
+              )
+            : _eventIconBox(),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600)),
+              if (date.isNotEmpty || loc.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  [if (date.isNotEmpty) date, if (loc.isNotEmpty) loc]
+                      .join(' · '),
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: _grey, fontSize: 11.5),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _eventIconBox() {
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: const Color(0xFF1C1C1C),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: const Icon(Icons.event_rounded, color: Colors.white70, size: 20),
+    );
+  }
+
+  void _openSuggestion(Map<String, dynamic> s) {
+    final kind = (s['kind'] ?? '').toString();
+    final id = s['id']?.toString() ?? '';
+    if (id.isEmpty) return;
+    if (kind == 'person') {
+      _openProfile(id);
+    } else if (kind == 'post') {
+      _openPost(id);
+    } else if (kind == 'community') {
+      _openCommunity(id);
+    }
+  }
+
+  Widget _suggestionTile(Map<String, dynamic> s) {
+    final kind = (s['kind'] ?? '').toString();
+    final title = (s['title'] ?? '').toString();
+    final subtitle = (s['subtitle'] ?? '').toString();
+    final avatar = (s['avatar_url'] ?? '').toString();
+    final verified = s['is_verified'] == true;
+
+    final leading = kind == 'community'
+        ? CommunityAvatar(url: avatar, size: 38)
+        : kind == 'post'
+            ? Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1C1C1C),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.article_outlined,
+                    color: Colors.white70, size: 19),
+              )
+            : _avatar(avatar, 38);
+
+    return InkWell(
+      onTap: () => _openSuggestion(s),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Row(children: [
+          leading,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Flexible(
+                    child: Text(
+                      kind == 'post'
+                          ? (title.isEmpty ? 'Post' : title)
+                          : (title.isEmpty ? 'V user' : title),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (verified && kind != 'post') ...[
+                    const SizedBox(width: 4),
+                    const VerifiedBadge(size: 12),
+                  ],
+                ]),
+                if (subtitle.isNotEmpty)
+                  Text(subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: _grey, fontSize: 11.5)),
               ],
             ),
           ),
@@ -391,38 +881,82 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
       );
 
-  List<Widget> _content() {
-    if (_clean(_q.text).isEmpty) {
-      if (_homeLoading) return [_spinner()];
-      if (_suggested.isEmpty) {
-        return [
-          _empty('Search for people, posts, or public communities.')
-        ];
-      }
-      return [
-        _title('Suggested accounts'),
-        for (final p in _suggested) _personTile(p),
-      ];
-    }
+  Widget _tabs() {
+    const labels = ['People', 'Posts', 'Communities', 'Events'];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+      child: Row(
+        children: [
+          for (var i = 0; i < labels.length; i++)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _tab = i),
+              child: Padding(
+                padding: const EdgeInsets.only(right: 18, top: 4, bottom: 4),
+                child: Text(
+                  labels[i],
+                  style: TextStyle(
+                    color: _tab == i ? Colors.white : _grey,
+                    fontSize: 14.5,
+                    fontWeight: _tab == i ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
-    if (_loading && _people.isEmpty && _posts.isEmpty && _communities.isEmpty) {
-      return [_spinner()];
-    }
-    if (_people.isEmpty && _posts.isEmpty && _communities.isEmpty) {
-      return [_empty('No results for "${_q.text.trim()}".')];
+  List<Widget> _homeView() {
+    if (_homeLoading) return [_spinner()];
+    if (_suggestions.isEmpty) {
+      return [_empty('Search for people, posts, or public communities.')];
     }
     return [
-      if (_people.isNotEmpty) _title('People'),
-      for (final p in _people) _personTile(p),
-      if (_posts.isNotEmpty) _title('Posts'),
-      for (final p in _posts) _postTile(p),
-      if (_communities.isNotEmpty) _title('Public communities'),
-      for (final c in _communities) _communityTile(c),
+      const Padding(
+        padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
+        child: Text('Suggested',
+            style: TextStyle(
+                color: Colors.white,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600)),
+      ),
+      for (final s in _suggestions) _suggestionTile(s),
     ];
+  }
+
+  List<Widget> _tabView() {
+    final q = _q.text.trim();
+    if (_loading &&
+        _people.isEmpty &&
+        _posts.isEmpty &&
+        _communities.isEmpty &&
+        _events.isEmpty) {
+      return [_spinner()];
+    }
+
+    switch (_tab) {
+      case 0:
+        if (_people.isEmpty) return [_empty('No people for "$q".')];
+        return [for (final p in _people) _personTile(p)];
+      case 1:
+        if (_posts.isEmpty) return [_empty('No posts for "$q".')];
+        return [for (final p in _posts) _postTileFull(p)];
+      case 2:
+        if (_communities.isEmpty) {
+          return [_empty('No public communities for "$q".')];
+        }
+        return [for (final c in _communities) _communityTile(c)];
+      default:
+        if (_events.isEmpty) return [_empty('No events for "$q".')];
+        return [for (final e in _events) _eventTile(e)];
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final searching = _clean(_q.text).isNotEmpty;
     return Material(
       color: Colors.black,
       child: SafeArea(
@@ -465,6 +999,7 @@ class _SearchScreenState extends State<SearchScreen> {
               ]),
             ),
           ),
+          if (searching) _tabs(),
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -473,7 +1008,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 padding: const EdgeInsets.only(bottom: 30),
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
-                children: _content(),
+                children: searching ? _tabView() : _homeView(),
               ),
             ),
           ),
