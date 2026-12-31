@@ -1,3 +1,5 @@
+// profile_parts.dart
+
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -154,28 +156,54 @@ Uri? linkUri(String raw) {
   return u.host.contains('.') ? u : null;
 }
 
-Widget linkIcon(String url, {Color color = _grey}) {
+Widget linkIcon(String url, {Color? color}) {
   final host = linkUri(url)?.host.toLowerCase() ?? '';
   bool on(String d) => host == d || host.endsWith('.$d');
   FaIconData? icon;
-  if (on('twitch.tv')) icon = FontAwesomeIcons.twitch;
-  if (on('youtube.com') || on('youtu.be')) icon = FontAwesomeIcons.youtube;
-  if (on('discord.gg') || on('discord.com')) icon = FontAwesomeIcons.discord;
-  if (on('tiktok.com')) icon = FontAwesomeIcons.tiktok;
-  if (on('instagram.com')) icon = FontAwesomeIcons.instagram;
-  if (on('x.com') || on('twitter.com')) icon = FontAwesomeIcons.xTwitter;
-  if (on('facebook.com')) icon = FontAwesomeIcons.facebook;
-  if (icon != null) return FaIcon(icon, size: 22, color: color);
+  Color? brand;
+  if (on('twitch.tv')) {
+    icon = FontAwesomeIcons.twitch;
+    brand = const Color(0xFF9146FF);
+  }
+  if (on('youtube.com') || on('youtu.be')) {
+    icon = FontAwesomeIcons.youtube;
+    brand = const Color(0xFFFF0000);
+  }
+  if (on('discord.gg') || on('discord.com')) {
+    icon = FontAwesomeIcons.discord;
+    brand = const Color(0xFF5865F2);
+  }
+  if (on('tiktok.com')) {
+    icon = FontAwesomeIcons.tiktok;
+    brand = Colors.white;
+  }
+  if (on('instagram.com')) {
+    icon = FontAwesomeIcons.instagram;
+    brand = const Color(0xFFE1306C);
+  }
+  if (on('x.com') || on('twitter.com')) {
+    icon = FontAwesomeIcons.xTwitter;
+    brand = Colors.white;
+  }
+  if (on('facebook.com')) {
+    icon = FontAwesomeIcons.facebook;
+    brand = const Color(0xFF1877F2);
+  }
+  final c = color ?? brand ?? _grey;
+  if (icon != null) return FaIcon(icon, size: 18, color: c);
   if (on('kick.com')) {
     return SizedBox(
-      width: 22,
+      width: 18,
       child: Text('K',
           textAlign: TextAlign.center,
           style: TextStyle(
-              color: color, fontSize: 22, height: 1, fontWeight: FontWeight.w900)),
+              color: color ?? const Color(0xFF53FC18),
+              fontSize: 18,
+              height: 1,
+              fontWeight: FontWeight.w900)),
     );
   }
-  return Icon(Icons.link, size: 24, color: color);
+  return Icon(Icons.link, size: 18, color: c);
 }
 
 class PAvatar extends StatelessWidget {
@@ -252,16 +280,16 @@ class PChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
       decoration: BoxDecoration(
         color: const Color(0xFF0C1116),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: const Color(0xFF2C3A47)),
       ),
       child: Text(label.toUpperCase(),
           style: const TextStyle(
               color: Color(0xFFE0E0E0),
-              fontSize: 11.5,
+              fontSize: 10.5,
               fontWeight: FontWeight.w500)),
     );
   }
@@ -285,7 +313,7 @@ class PUidLine extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onCopy,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         decoration: BoxDecoration(
           color: const Color(0xFF0E0E10),
           borderRadius: BorderRadius.circular(9),
@@ -294,7 +322,7 @@ class PUidLine extends StatelessWidget {
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Text.rich(
             TextSpan(
-              style: const TextStyle(fontSize: 12.2, fontWeight: FontWeight.w500),
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500),
               children: [
                 TextSpan(
                   text: '${shortGame(game)} UID  |  ',
@@ -307,8 +335,8 @@ class PUidLine extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 6),
-          const Icon(Icons.copy_rounded, size: 14, color: _grey),
+          const SizedBox(width: 5),
+          const Icon(Icons.copy_rounded, size: 12, color: _grey),
         ]),
       ),
     );

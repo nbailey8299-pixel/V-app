@@ -1,3 +1,5 @@
+// profile_setup_screen.dart
+
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -113,7 +115,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     }
     if (visibleText(_display.text).isEmpty) return 'Add a display name';
     if (_words > 30) return 'Bio is over 30 words';
-    if (_tags.length < 2) return 'Pick at least 2 game tags';
+    if (_tags.isEmpty) return 'Pick at least 1 game tag';
     if (_links.any(
         (c) => c.text.trim().isNotEmpty && linkUri(c.text) == null)) {
       return 'One of your links is not valid';
@@ -184,10 +186,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       if (_tags.contains(g)) {
         _tags.remove(g);
         if (_uidGame == g) _uidGame = null;
-      } else if (_tags.length < 7) {
+      } else if (_tags.length < 5) {
         _tags.add(g);
       } else {
-        _snack('You can pick up to 7 game tags.');
+        _snack('You can pick up to 5 game tags.');
       }
     });
   }
@@ -522,7 +524,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 Padding(
                   padding: const EdgeInsets.only(top: 22, bottom: 10),
                   child: Row(children: [
-                    Text('GAME TAGS  ${_tags.length}/7',
+                    Text('GAME TAGS  ${_tags.length}/5',
                         style: const TextStyle(
                             color: _grey, fontSize: 11.5, letterSpacing: 1.1)),
                     const SizedBox(width: 10),

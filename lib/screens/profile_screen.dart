@@ -1,3 +1,5 @@
+// profile_screen.dart
+
 import 'dart:async';
 import 'dart:io';
 
@@ -740,7 +742,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
               },
             ),
             _singlePostsTab(),
-            const SizedBox(height: 14),
+            const SizedBox(height: 18),
             _body(_posts),
             const SizedBox(height: 30),
           ],
@@ -878,7 +880,7 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
             ),
           ),
           Positioned(
-            left: 19,
+            left: 12,
             top: bannerH - 49,
             child: FutureBuilder<bool>(
               future: _hasStatus,
@@ -958,14 +960,14 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (tags.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.only(bottom: 6),
               child: Wrap(spacing: 6, runSpacing: 6, children: [
                 for (final t in tags) PChip(t),
               ]),
             ),
           if (bio.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(bottom: 4),
+              padding: const EdgeInsets.only(bottom: 6),
               child: Text(bio,
                   style: const TextStyle(
                       color: Colors.white, fontSize: 14, height: 1.35)),
@@ -992,30 +994,15 @@ class _ProfileScreenState extends State<NormalProfileScreen> {
   }
 
   Widget _singlePostsTab() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(19, 18, 19, 0),
-      child: Column(
-        children: [
-          const Text(
-            'Posts',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 9),
-          Container(
-            width: 44,
-            height: 2,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(height: 2),
-          Container(height: 1, color: const Color(0xFF222222)),
-        ],
+    return const Padding(
+      padding: EdgeInsets.fromLTRB(19, 20, 19, 0),
+      child: Text(
+        'Posts',
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+        ),
       ),
     );
   }
@@ -1143,7 +1130,7 @@ class _ProfileHeaderSkeletonState extends State<_ProfileHeaderSkeleton>
           children: [
             _box(double.infinity, h, r: 0),
             Positioned(
-              left: 19,
+              left: 12,
               top: h - 49,
               child: _box(90, 90, r: 45),
             ),
