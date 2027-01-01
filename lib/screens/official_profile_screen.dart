@@ -1,3 +1,4 @@
+// official_profile_screen.dart
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -461,4 +462,3 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
       ),
     );
   }
-}
