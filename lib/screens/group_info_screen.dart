@@ -1,3 +1,4 @@
+// group_info_screen.dart
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -30,6 +31,9 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   Map<String, dynamic>? _conv;
   Map<String, dynamic>? _state;
   List<Map<String, dynamic>> _members = [];
+  List<Map<String, dynamic>> _joinRequests = [];
+  Map<String, bool> _canSpeak = {};
+  int _onlineCount = 0;
   bool _loading = true;
 
   String get _me => _sb.auth.currentUser?.id ?? '';
@@ -58,10 +62,40 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   bool get _isOwner => _ownerId == _me || _myRole == 'owner';
   bool get _canManage => _isOwner || _myRole == 'admin';
 
+  bool get _locked =>
+      _state?['locked'] == true || _conv?['locked'] == true;
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  int _roleRank(String? role) {
+    switch (role) {
+      case 'owner':
+        return 0;
+      case 'admin':
+        return 1;
+      default:
+        return 2;
+    }
+  }
+
+  List<Map<String, dynamic>> _sortedMembers(
+      List<Map<String, dynamic>> input) {
+    final list = List<Map<String, dynamic>>.from(input);
+    list.sort((a, b) {
+      final ra = _roleRank(a['role']?.toString());
+      final rb = _roleRank(b['role']?.toString());
+      if (ra != rb) return ra.compareTo(rb);
+      final an =
+          (a['display_name'] ?? a['username'] ?? '').toString().toLowerCase();
+      final bn =
+          (b['display_name'] ?? b['username'] ?? '').toString().toLowerCase();
+      return an.compareTo(bn);
+    });
+    return list;
   }
 
   Future<void> _load() async {
@@ -106,6 +140,44 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       } catch (_) {}
     }
 
+    Map<String, bool> canSpeak = {};
+    try {
+      final cs = await _sb
+          .from('conversation_members')
+          .select('user_id, can_speak')
+          .eq('conversation_id', widget.conversationId);
+      for (final r in cs) {
+        canSpeak[r['user_id'].toString()] = r['can_speak'] == true;
+      }
+    } catch (_) {}
+
+    List<Map<String, dynamic>> reqs = [];
+    try {
+      final rows = await _sb
+          .from('group_join_requests')
+          .select(
+              'id, user_id, created_at, profiles!user_id(username, display_name, avatar_url)')
+          .eq('conversation_id', widget.conversationId)
+          .eq('status', 'pending')
+          .order('created_at', ascending: false);
+      reqs = [for (final r in rows) Map<String, dynamic>.from(r as Map)];
+    } catch (_) {}
+
+    int online = 0;
+    try {
+      final gs = await _sb.rpc('my_groups');
+      for (final g in (gs as List)) {
+        final gm = g as Map;
+        if (gm['conversation_id']?.toString() != widget.conversationId) {
+          continue;
+        }
+        online = int.tryParse(
+                '${gm['online_count'] ?? gm['online'] ?? gm['active_count'] ?? 0}') ??
+            0;
+        break;
+      }
+    } catch (_) {}
+
     final ids = [
       for (final x in list)
         if (x['user_id'] != null) x['user_id'].toString(),
@@ -134,6 +206,9 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       _state = state;
       _conv = c;
       _members = merged;
+      _canSpeak = canSpeak;
+      _joinRequests = reqs;
+      _onlineCount = online;
       _loading = false;
     });
   }
@@ -311,6 +386,45 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     }
   }
 
+  Future<void> _toggleSpeak(Map<String, dynamic> m) async {
+    final uid = m['user_id'].toString();
+    final current = _canSpeak[uid] == true;
+    final next = !current;
+    try {
+      await _sb.rpc('group_set_can_speak', params: {
+        'p_cid': widget.conversationId,
+        'p_user': uid,
+        'p_can': next,
+      });
+      if (mounted) {
+        setState(() => _canSpeak[uid] = next);
+        vToast(context, next ? 'Can speak' : 'Cannot speak');
+      }
+    } catch (_) {
+      if (mounted) vToast(context, 'Could not update.');
+    }
+  }
+
+  Future<void> _approveRequest(Map<String, dynamic> r) async {
+    try {
+      await _sb.rpc('approve_group_request', params: {'p_req_id': r['id']});
+      await _load();
+      if (mounted) vToast(context, 'Approved');
+    } catch (_) {
+      if (mounted) vToast(context, 'Could not approve.');
+    }
+  }
+
+  Future<void> _rejectRequest(Map<String, dynamic> r) async {
+    try {
+      await _sb.rpc('reject_group_request', params: {'p_req_id': r['id']});
+      await _load();
+      if (mounted) vToast(context, 'Rejected');
+    } catch (_) {
+      if (mounted) vToast(context, 'Could not reject.');
+    }
+  }
+
   Future<void> _deleteGroup() async {
     final name =
         (_state?['name'] ?? _conv?['name'] ?? 'this group').toString();
@@ -345,11 +459,18 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     }
   }
 
+  void _openProfile(String uid) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ProfileScreen(userId: uid),
+    ));
+  }
+
   Future<void> _memberMenu(Map<String, dynamic> m) async {
     final uid = m['user_id'].toString();
     final isOwnerTarget = uid == _ownerId || m['role'] == 'owner';
     final isAdmin = m['role'] == 'admin';
     final canManage = _canManage && !isOwnerTarget;
+    final speaks = _canSpeak[uid] == true;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -367,9 +488,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                   style: TextStyle(color: Colors.white)),
               onTap: () {
                 Navigator.pop(sheet);
-                Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => ProfileScreen(userId: uid),
-                ));
+                _openProfile(uid);
               },
             ),
             if (_isOwner && !isOwnerTarget)
@@ -382,6 +501,21 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                 onTap: () {
                   Navigator.pop(sheet);
                   _makeAdmin(m, !isAdmin);
+                },
+              ),
+            if (_locked && canManage)
+              ListTile(
+                leading: Icon(
+                  speaks ? Icons.mic_off_outlined : Icons.mic_none_rounded,
+                  color: Colors.white,
+                ),
+                title: Text(
+                  speaks ? 'Disallow speaking' : 'Allow speaking',
+                  style: const TextStyle(color: Colors.white),
+                ),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  _toggleSpeak(m);
                 },
               ),
             if (canManage)
@@ -397,6 +531,130 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             const SizedBox(height: 8),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _openJoinRequests() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF14151A),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(sheet).size.height * 0.7,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 12),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF3A3A3A),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Join requests',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              if (_joinRequests.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('No pending requests',
+                      style: TextStyle(color: _grey, fontSize: 13)),
+                )
+              else
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.only(bottom: 12),
+                    itemCount: _joinRequests.length,
+                    itemBuilder: (_, i) {
+                      final r = _joinRequests[i];
+                      final p = r['profiles'] as Map?;
+                      final name =
+                          (p?['display_name'] ?? p?['username'] ?? 'V user')
+                              .toString();
+                      return ListTile(
+                        dense: true,
+                        leading: ChatAvatar(
+                            url: p?['avatar_url']?.toString(), size: 40),
+                        title: Text(
+                          name,
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 14),
+                        ),
+                        subtitle: const Text('wants to join',
+                            style: TextStyle(color: _grey, fontSize: 11.5)),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _reqBtn(
+                              icon: Icons.check_rounded,
+                              bg: Colors.white,
+                              fg: Colors.black,
+                              onTap: () {
+                                Navigator.pop(sheet);
+                                _approveRequest(r);
+                              },
+                            ),
+                            const SizedBox(width: 8),
+                            _reqBtn(
+                              icon: Icons.close_rounded,
+                              bg: const Color(0xFF23232A),
+                              fg: Colors.white,
+                              onTap: () {
+                                Navigator.pop(sheet);
+                                _rejectRequest(r);
+                              },
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _reqBtn({
+    required IconData icon,
+    required Color bg,
+    required Color fg,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(
+          color: bg,
+          shape: BoxShape.circle,
+          border: Border.all(color: _menuBorder),
+        ),
+        child: Icon(icon, color: fg, size: 18),
       ),
     );
   }
@@ -439,6 +697,15 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     final banner = (c['banner_url'] ?? '').toString();
     final avatar = (s['avatar_url'] ?? c['avatar_url'] ?? '').toString();
 
+    final membersCount = _members.length;
+    final countBase =
+        membersCount == 1 ? '1 member' : '$membersCount members';
+    final countText = _onlineCount > 0
+        ? '$countBase  •  $_onlineCount online'
+        : countBase;
+
+    final sorted = _sortedMembers(_members);
+
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -474,6 +741,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
               ),
               onSelected: (v) {
                 if (v == 'info') _load();
+                if (v == 'requests') _openJoinRequests();
                 if (v == 'edit') _openEdit();
                 if (v == 'settings') _openSettings();
                 if (v == 'delete') _deleteGroup();
@@ -484,6 +752,12 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                   icon: Icons.info_outline_rounded,
                   label: 'Group info',
                 ),
+                if (_canManage && _joinRequests.isNotEmpty)
+                  _menuItem(
+                    value: 'requests',
+                    icon: Icons.person_add_alt_1_rounded,
+                    label: 'Join requests (${_joinRequests.length})',
+                  ),
                 if (_canManage)
                   _menuItem(
                     value: 'edit',
@@ -517,7 +791,11 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
               children: [
                 if (banner.isNotEmpty)
                   Image.network(banner,
-                      height: 160, width: double.infinity, fit: BoxFit.cover)
+                      height: 160,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                          height: 160, color: const Color(0xFF111111)))
                 else
                   Container(height: 160, color: const Color(0xFF111111)),
                 Transform.translate(
@@ -534,7 +812,15 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                                   child: const Icon(Icons.groups_rounded,
                                       color: _grey, size: 40),
                                 )
-                              : Image.network(avatar, fit: BoxFit.cover),
+                              : Image.network(avatar,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => Container(
+                                        color: const Color(0xFF1C1C1C),
+                                        child: const Icon(
+                                            Icons.groups_rounded,
+                                            color: _grey,
+                                            size: 40),
+                                      )),
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -545,7 +831,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                               fontSize: 20,
                               fontWeight: FontWeight.w700)),
                       const SizedBox(height: 4),
-                      Text('${_members.length} members',
+                      Text(countText,
                           style: const TextStyle(color: _grey, fontSize: 13)),
                       if (desc.isNotEmpty) ...[
                         const SizedBox(height: 8),
@@ -597,41 +883,53 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                           fontSize: 11.5,
                           letterSpacing: 1.0)),
                 ),
-                for (final m in _members)
-                  ListTile(
-                    onTap: () => _memberMenu(m),
-                    leading: ChatAvatar(
-                        url: m['avatar_url']?.toString(), size: 44),
-                    title: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '${(m['display_name'] ?? m['username'] ?? 'Member')}${m['user_id'].toString() == _me ? ' (You)' : ''}',
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600),
+                for (final m in sorted)
+                  Builder(builder: (context) {
+                    final uid = m['user_id'].toString();
+                    final isSelf = uid == _me;
+                    final isOwnerTarget =
+                        uid == _ownerId || m['role'] == 'owner';
+                    final isAdmin = m['role'] == 'admin';
+                    final row = ListTile(
+                      onTap: isSelf
+                          ? () => _openProfile(uid)
+                          : () => _memberMenu(m),
+                      leading: ChatAvatar(
+                          url: m['avatar_url']?.toString(), size: 44),
+                      title: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              '${(m['display_name'] ?? m['username'] ?? 'Member')}${isSelf ? ' (You)' : ''}',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600),
+                            ),
                           ),
-                        ),
-                        if (verifiedBadgeFor(m, size: 14) != null) ...[
-                          const SizedBox(width: 4),
-                          verifiedBadgeFor(m, size: 14)!,
+                          if (verifiedBadgeFor(m, size: 14) != null) ...[
+                            const SizedBox(width: 4),
+                            verifiedBadgeFor(m, size: 14)!,
+                          ],
                         ],
-                      ],
-                    ),
-                    subtitle: Text(
-                      m['user_id'].toString() == _ownerId
-                          ? 'Owner'
-                          : (m['role'] == 'admin' ? 'Admin' : 'Member'),
-                      style: const TextStyle(color: _grey, fontSize: 12),
-                    ),
-                    trailing: IconButton(
-                      onPressed: () => _memberMenu(m),
-                      icon: const Icon(Icons.more_vert,
-                          color: Colors.white70, size: 19),
-                    ),
-                  ),
+                      ),
+                      subtitle: Text(
+                        isOwnerTarget
+                            ? 'Owner'
+                            : (isAdmin ? 'Admin' : 'Member'),
+                        style: const TextStyle(color: _grey, fontSize: 12),
+                      ),
+                      trailing: isSelf
+                          ? null
+                          : IconButton(
+                              onPressed: () => _memberMenu(m),
+                              icon: const Icon(Icons.more_vert,
+                                  color: Colors.white70, size: 19),
+                            ),
+                    );
+                    return row;
+                  }),
               ],
             ),
     );

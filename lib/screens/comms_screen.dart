@@ -1,4 +1,4 @@
-// comms_screen.dart (only change: divider removed from chat rows)
+// comms_screen.dart
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -51,7 +51,7 @@ class _CommsScreenState extends State<CommsScreen> {
     unawaited(_warmOffline());
     _loadGroupMutes();
     initCommBannerOpacity();
-    _poll = Timer.periodic(const Duration(seconds: 8), (_) {
+    _poll = Timer.periodic(const Duration(seconds: 10), (_) {
       if (!mounted) return;
       if (_tab == 0) {
         unawaited(_reload());
@@ -68,12 +68,15 @@ class _CommsScreenState extends State<CommsScreen> {
   }
 
   bool _isOnlineMap(Map<String, dynamic> r, Map<String, DateTime> presence) {
-    if (r['other_online'] == true || r['is_online'] == true || r['online'] == true) {
+    if (r['other_online'] == true ||
+        r['is_online'] == true ||
+        r['online'] == true) {
       return true;
     }
     final oid = r['other_id']?.toString() ?? '';
     final seen = presence[oid] ??
-        DateTime.tryParse('${r['other_last_seen'] ?? r['last_seen'] ?? ''}')?.toLocal();
+        DateTime.tryParse('${r['other_last_seen'] ?? r['last_seen'] ?? ''}')
+            ?.toLocal();
     if (seen == null) return false;
     return DateTime.now().difference(seen).inMinutes <= 5;
   }
@@ -303,27 +306,28 @@ class _CommsScreenState extends State<CommsScreen> {
 
   Future<List<Map<String, dynamic>>> _fetchGroupsNetwork() async {
     try {
-      try {
-        await _sb.rpc('process_due_removals');
-      } catch (_) {}
+      unawaited(
+        _sb.rpc('process_due_removals').catchError((_) => null),
+      );
 
       final rows = await _sb.rpc('my_groups');
       final list = [
         for (final r in (rows as List)) Map<String, dynamic>.from(r as Map),
       ];
 
-      final missing = [
+      final allIds = [
         for (final g in list)
-          if ((g['banner_url'] ?? '').toString().isEmpty &&
-              g['conversation_id'] != null)
+          if (g['conversation_id'] != null)
             g['conversation_id'].toString()
       ];
-      if (missing.isNotEmpty) {
+
+      if (allIds.isNotEmpty) {
         try {
           final convs = await _sb
               .from('conversations')
-              .select()
-              .inFilter('id', missing);
+              .select(
+                  'id, banner_url, group_banner_url, cover_url, banner_opacity, description, is_private, locked')
+              .inFilter('id', allIds);
           final map = {
             for (final c in convs) c['id'].toString(): c,
           };
@@ -331,6 +335,7 @@ class _CommsScreenState extends State<CommsScreen> {
             final cid = g['conversation_id']?.toString();
             final c = cid == null ? null : map[cid];
             if (c == null) continue;
+
             final b = (c['banner_url'] ??
                     c['group_banner_url'] ??
                     c['cover_url'] ??
@@ -339,15 +344,20 @@ class _CommsScreenState extends State<CommsScreen> {
             if ((g['banner_url'] ?? '').toString().isEmpty && b.isNotEmpty) {
               g['banner_url'] = b;
             }
-            if (g['banner_opacity'] == null && c['banner_opacity'] != null) {
+
+            if (c['banner_opacity'] != null) {
               g['banner_opacity'] = c['banner_opacity'];
             }
+
             if ((g['description'] ?? '').toString().isEmpty &&
                 (c['description'] ?? '').toString().isNotEmpty) {
               g['description'] = c['description'];
             }
             if (g['is_private'] == null) {
               g['is_private'] = c['is_private'] == true;
+            }
+            if (g['locked'] == null && c['locked'] != null) {
+              g['locked'] = c['locked'] == true;
             }
           }
         } catch (_) {}
@@ -362,7 +372,7 @@ class _CommsScreenState extends State<CommsScreen> {
           g['banner_url']?.toString(),
         ],
       ]);
-      await _loadGroupMutes();
+      unawaited(_loadGroupMutes());
       return list;
     } catch (e) {
       final cached =
@@ -853,14 +863,17 @@ class _CommsScreenState extends State<CommsScreen> {
       child: FutureBuilder<List<Map<String, dynamic>>>(
         future: _groups,
         builder: (context, snap) {
+          final cached = _cachedGroups;
           if (snap.connectionState != ConnectionState.done) {
+            if (cached != null && cached.isNotEmpty) {
+              return _groupRows(cached, bannerOpacity);
+            }
             return const Center(
               child: CircularProgressIndicator(
                   strokeWidth: 2, color: Colors.white),
             );
           }
           if (snap.hasError) {
-            final cached = _cachedGroups;
             if (cached != null && cached.isNotEmpty) {
               return _groupRows(cached, bannerOpacity);
             }
@@ -1625,8 +1638,7 @@ class _CommsSearchPageState extends State<_CommsSearchPage> {
 
   void _onChanged(String v) {
     _debounce?.cancel();
-    _debounce =
-        Timer(const Duration(milliseconds: 280), () => _search(v));
+    _debounce = Timer(const Duration(milliseconds: 280), () => _search(v));
     setState(() {});
   }
 
@@ -1731,8 +1743,9 @@ class _CommsSearchPageState extends State<_CommsSearchPage> {
     final q = _q.text.trim().toLowerCase();
     if (q.isEmpty) return widget.groups;
     return widget.groups.where((g) {
-      final s = '${g['name'] ?? ''} ${g['description'] ?? ''} ${g['last_body'] ?? ''}'
-          .toLowerCase();
+      final s =
+          '${g['name'] ?? ''} ${g['description'] ?? ''} ${g['last_body'] ?? ''}'
+              .toLowerCase();
       return s.contains(q);
     }).toList();
   }

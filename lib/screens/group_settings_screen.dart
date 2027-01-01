@@ -1,6 +1,8 @@
+// group_settings_screen.dart
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../offline_cache.dart';
 import 'chat_screen.dart' show ChatAvatar;
 
 const _grey = Color(0xFF8A8A8A);
@@ -85,6 +87,12 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
       ));
   }
 
+  double? _parseOpacity(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is num) return raw.toDouble().clamp(0.0, 1.0);
+    return double.tryParse(raw.toString())?.clamp(0.0, 1.0);
+  }
+
   Future<void> _load() async {
     try {
       final s = await _sb
@@ -96,11 +104,21 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
       try {
         final c = await _sb
             .from('conversations')
-            .select('is_private, description, name, banner_opacity')
+            .select(
+                'is_private, description, name, banner_url, banner_opacity, locked')
             .eq('id', widget.conversationId)
             .maybeSingle();
         if (c != null) conv = Map<String, dynamic>.from(c);
-      } catch (_) {}
+      } catch (_) {
+        try {
+          final c = await _sb
+              .from('conversations')
+              .select('is_private, description, name, banner_url')
+              .eq('id', widget.conversationId)
+              .maybeSingle();
+          if (c != null) conv = Map<String, dynamic>.from(c);
+        } catch (_) {}
+      }
 
       Map<String, dynamic> gs = {};
       try {
@@ -126,17 +144,20 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
       final stateList = s as List;
       if (!mounted) return;
 
-      final gsOpacity = (gs['banner_opacity'] as num?)?.toDouble();
-      final convOpacity = (conv['banner_opacity'] as num?)?.toDouble();
-      final initialOpacity = gsOpacity ?? convOpacity ?? 0.6;
+      final stateMap = stateList.isEmpty
+          ? null
+          : Map<String, dynamic>.from(stateList.first as Map);
+
+      final initialOpacity = _parseOpacity(gs['banner_opacity']) ??
+          _parseOpacity(conv['banner_opacity']) ??
+          _parseOpacity(stateMap?['banner_opacity']) ??
+          0.6;
 
       setState(() {
-        _state = stateList.isEmpty
-            ? null
-            : Map<String, dynamic>.from(stateList.first as Map);
+        _state = stateMap;
         _conv = conv;
         _groupSettings = gs;
-        _bannerOpacity = initialOpacity.clamp(0.0, 1.0);
+        _bannerOpacity = initialOpacity;
         _canPin = gs['members_can_pin'] == true;
         _canAdd = gs['members_can_add'] != false;
         _members = [
@@ -212,6 +233,51 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
     }
   }
 
+  Future<void> _saveBannerOpacity(double v) async {
+    setState(() => _bannerOpacity = v.clamp(0.0, 1.0));
+
+    var rpcOk = false;
+    var dbOk = false;
+
+    try {
+      await _sb.rpc('group_set_banner_opacity', params: {
+        'p_cid': widget.conversationId,
+        'p_opacity': v,
+      });
+      rpcOk = true;
+    } catch (_) {}
+
+    try {
+      await _sb
+          .from('conversations')
+          .update({'banner_opacity': v}).eq('id', widget.conversationId);
+      dbOk = true;
+    } catch (_) {}
+
+    _conv['banner_opacity'] = v;
+    _groupSettings['banner_opacity'] = v;
+
+    try {
+      final cached = await OfflineCache.loadList('comms_groups');
+      if (cached.isNotEmpty) {
+        var changed = false;
+        for (final g in cached) {
+          if (g['conversation_id']?.toString() == widget.conversationId) {
+            g['banner_opacity'] = v;
+            changed = true;
+          }
+        }
+        if (changed) {
+          await OfflineCache.save('comms_groups', cached);
+        }
+      }
+    } catch (_) {}
+
+    if (!rpcOk && !dbOk) {
+      _toast('Could not save banner opacity.');
+    }
+  }
+
   Future<void> _approveRequest(Map<String, dynamic> r) async {
     try {
       await _sb.rpc('approve_group_request', params: {'p_req_id': r['id']});
@@ -232,11 +298,16 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
     }
   }
 
-  Future<void> _passAdmin() async {
-    final others = _members.where((m) => m['role'] != 'admin').toList();
+  Future<void> _passOwnership() async {
+    final me = _sb.auth.currentUser?.id;
+    final others = _members
+        .where((m) =>
+            m['user_id']?.toString() != me &&
+            m['role']?.toString() != 'owner')
+        .toList();
 
     if (others.isEmpty) {
-      _toast('There is no one to pass admin to yet');
+      _toast('There is no one to pass ownership to yet');
       return;
     }
 
@@ -250,7 +321,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
           children: [
             const SizedBox(height: 16),
             const Text(
-              'Pass admin to',
+              'Pass ownership to',
               style: TextStyle(
                 color: Colors.white,
                 fontSize: 17,
@@ -297,10 +368,10 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
 
     final ok = await _ask(
       context,
-      title: 'Pass admin to $name?',
-      body: '$name becomes the admin and you become a normal member. '
+      title: 'Pass ownership to $name?',
+      body: '$name becomes the owner and you become an admin. '
           'You cannot undo this yourself.',
-      action: 'Pass admin',
+      action: 'Pass ownership',
     );
     if (!ok) return;
 
@@ -308,7 +379,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
       'p_cid': widget.conversationId,
       'p_user': picked['user_id'],
     })) {
-      _toast('$name is now the admin');
+      _toast('$name is now the owner');
     }
   }
 
@@ -327,6 +398,21 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
     })) {
       _toast('All messages deleted');
     }
+  }
+
+  Widget _sectionLabel(String label) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: _grey,
+          fontSize: 11.5,
+          letterSpacing: 0.9,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
   }
 
   Widget _card(List<Widget> children) {
@@ -421,33 +507,14 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
               style: TextStyle(color: _grey, fontSize: 12, height: 1.3),
             ),
             Slider(
-              value: _bannerOpacity,
+              value: _bannerOpacity.clamp(0.0, 1.0),
               min: 0,
               max: 1,
               divisions: 10,
               activeColor: Colors.white,
               inactiveColor: const Color(0xFF2A2F3A),
               onChanged: (v) => setState(() => _bannerOpacity = v),
-              onChangeEnd: (v) async {
-                try {
-                  await _sb.rpc('group_set_banner_opacity', params: {
-                    'p_cid': widget.conversationId,
-                    'p_opacity': v,
-                  });
-                  try {
-                    await _sb
-                        .from('conversations')
-                        .update({'banner_opacity': v})
-                        .eq('id', widget.conversationId);
-                  } catch (_) {}
-                  _conv['banner_opacity'] = v;
-                  _groupSettings['banner_opacity'] = v;
-                } on PostgrestException catch (e) {
-                  _toast('Could not update banner opacity: ${e.message}');
-                } catch (e) {
-                  _toast('Could not update banner opacity: $e');
-                }
-              },
+              onChangeEnd: _saveBannerOpacity,
             ),
           ],
         ),
@@ -492,9 +559,10 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
                   ),
                 )
               : ListView(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  padding: const EdgeInsets.only(top: 8, bottom: 24),
                   children: [
                     if (_isAdmin) ...[
+                      _sectionLabel('ACCESS'),
                       _card([
                         SwitchListTile(
                           value: _locked,
@@ -522,8 +590,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
                             'p_locked': v,
                           }),
                         ),
-                      ]),
-                      _card([
+                        const Divider(color: _line, height: 1),
                         SwitchListTile(
                           value: _isPrivate,
                           activeColor: Colors.white,
@@ -546,7 +613,9 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
                           ),
                           onChanged: _setPrivate,
                         ),
-                        const Divider(color: _line, height: 1),
+                      ]),
+                      _sectionLabel('PERMISSIONS'),
+                      _card([
                         SwitchListTile(
                           value: _canAdd,
                           activeColor: Colors.white,
@@ -593,33 +662,22 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
                           onChanged: _setCanPin,
                         ),
                       ]),
+                      _sectionLabel('APPEARANCE'),
                       _bannerOpacityCard(),
-                      if (_joinRequests.isNotEmpty)
+                      if (_joinRequests.isNotEmpty) ...[
+                        _sectionLabel('JOIN REQUESTS'),
                         _card([
-                          const Padding(
-                            padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                'JOIN REQUESTS',
-                                style: TextStyle(
-                                  color: _grey,
-                                  fontSize: 11.5,
-                                  letterSpacing: 0.8,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ),
                           for (final r in _joinRequests) _requestRow(r),
                           const SizedBox(height: 6),
                         ]),
+                      ],
+                      _sectionLabel('GROUP MANAGEMENT'),
                       _card([
                         _tile(
                           Icons.swap_horiz_rounded,
-                          'Pass admin',
-                          'Hand leadership of this group to another member',
-                          _passAdmin,
+                          'Pass ownership',
+                          'Hand ownership of this group to another member',
+                          _passOwnership,
                         ),
                       ]),
                       _card([
@@ -632,6 +690,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
                         ),
                       ]),
                     ] else ...[
+                      _sectionLabel('GROUP STATUS'),
                       _card([
                         ListTile(
                           leading: Icon(

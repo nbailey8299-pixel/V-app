@@ -1,3 +1,4 @@
+// group_chat_screen.dart
 import 'dart:async';
 import 'dart:io';
 
@@ -64,7 +65,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   bool _sending = false;
   bool _left = false;
   bool _recording = false;
-  bool _messagesLoaded = false;
+  bool _messagesLoaded = true;
   bool _offline = false;
   bool _flushing = false;
   Timer? _poll;
@@ -100,27 +101,33 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   @override
   void initState() {
     super.initState();
+    _messagesLoaded = true;
     unawaited(VMediaCache.warm());
     _setActive(true);
     _loadLocal();
-    _hydrateCache();
-    _loadPendingMedia();
-    _loadMute();
+    unawaited(_hydrateCache());
+    unawaited(_loadPendingMedia());
     _cacheSub = OfflineCache.changes.listen((_) {
       unawaited(_loadPendingMedia());
     });
     _watchMessages();
     _watchReactions();
-    _loadState();
-    _loadPeople();
-    _loadSettings();
-    _loadRooms();
-    _markRead();
-    _poll = Timer.periodic(const Duration(seconds: 6), (_) {
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _loadState();
+      _loadPeople();
+      _loadSettings();
       _loadRooms();
-      _setActive(true);
+      _loadMute();
+      _markRead();
+    });
+
+    _poll = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (!mounted) return;
+      unawaited(_flushPending());
       unawaited(_flushOutbox());
+      unawaited(VMediaOutbox.flush());
     });
   }
 
@@ -162,98 +169,123 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   Future<void> _hydrateCache() async {
-    final cachedMsgs = await OfflineCache.loadList(_k('msgs'));
-    final cachedReacts = await OfflineCache.loadList(_k('reacts'));
-    final cachedState = await OfflineCache.load(_k('state'));
-    final cachedSettings = await OfflineCache.load(_k('settings'));
-    final cachedPeople = await OfflineCache.load(_k('people'));
-    final pending = await OfflineCache.pending();
+    try {
+      final results = await Future.wait<dynamic>([
+        OfflineCache.loadList(_k('msgs')),
+        OfflineCache.loadList(_k('reacts')),
+        OfflineCache.load(_k('state')),
+        OfflineCache.load(_k('settings')),
+        OfflineCache.load(_k('people')),
+        OfflineCache.pending(),
+      ]);
 
-    final pendingThis = <Map<String, dynamic>>[
-      for (final m in pending)
-        if (m['conversation_id']?.toString() == _cid)
-          {
-            ...m,
-            'id': (m['_client_id'] ?? m['_local_id']).toString(),
-            '_local_id': (m['_client_id'] ?? m['_local_id']).toString(),
-            '_pending': true,
-            'created_at': (m['created_at'] ??
-                    m['_queued_at'] ??
-                    DateTime.now().toUtc().toIso8601String())
-                .toString(),
-          }
-    ];
+      final cachedMsgsRaw = results[0] as List;
+      final cachedMsgs = [
+        for (final e in cachedMsgsRaw) Map<String, dynamic>.from(e as Map)
+      ];
 
-    if (!mounted) return;
-    setState(() {
-      _msgs = _dedupe(cachedMsgs);
-      _reactions = cachedReacts;
-      if (cachedState is Map) {
-        _state = Map<String, dynamic>.from(cachedState);
-        _title = (_state?['name'] ?? _title).toString();
-      }
-      if (cachedSettings is Map) {
-        _settings = Map<String, dynamic>.from(cachedSettings);
-      }
-      if (cachedPeople is Map) {
-        final out = <String, Map<String, dynamic>>{};
-        for (final e in cachedPeople.entries) {
-          if (e.value is Map) {
-            out[e.key.toString()] = Map<String, dynamic>.from(e.value as Map);
-          }
+      final cachedReactsRaw = results[1] as List;
+      final cachedReacts = [
+        for (final e in cachedReactsRaw) Map<String, dynamic>.from(e as Map)
+      ];
+
+      final cachedState = results[2];
+      final cachedSettings = results[3];
+      final cachedPeople = results[4];
+
+      final pendingRaw = results[5] as List;
+      final pending = [
+        for (final e in pendingRaw) Map<String, dynamic>.from(e as Map)
+      ];
+
+      final pendingThis = <Map<String, dynamic>>[
+        for (final m in pending)
+          if (m['conversation_id']?.toString() == _cid)
+            {
+              ...m,
+              'id': (m['_client_id'] ?? m['_local_id']).toString(),
+              '_local_id': (m['_client_id'] ?? m['_local_id']).toString(),
+              '_pending': true,
+              'created_at': (m['created_at'] ??
+                      m['_queued_at'] ??
+                      DateTime.now().toUtc().toIso8601String())
+                  .toString(),
+            }
+      ];
+
+      if (!mounted) return;
+      setState(() {
+        _msgs = _dedupe(cachedMsgs);
+        _reactions = cachedReacts;
+        if (cachedState is Map) {
+          _state = Map<String, dynamic>.from(cachedState);
+          _title = (_state?['name'] ?? _title).toString();
         }
-        _people = out;
-      }
-      _optimistic = pendingThis;
-      _messagesLoaded = true;
-    });
+        if (cachedSettings is Map) {
+          _settings = Map<String, dynamic>.from(cachedSettings);
+        }
+        if (cachedPeople is Map) {
+          final out = <String, Map<String, dynamic>>{};
+          for (final e in cachedPeople.entries) {
+            if (e.value is Map) {
+              out[e.key.toString()] = Map<String, dynamic>.from(e.value as Map);
+            }
+          }
+          _people = out;
+        }
+        _optimistic = pendingThis;
+        _messagesLoaded = true;
+      });
+    } catch (_) {}
   }
 
   Future<void> _loadPendingMedia() async {
-    final actions = await OfflineCache.outbox();
-    final media = <Map<String, dynamic>>[];
-    for (final a in actions.reversed) {
-      final type = a['type']?.toString();
-      final p = a['payload'];
-      if (p is! Map) continue;
-      if (p['conversation_id']?.toString() != _cid) continue;
+    try {
+      final actions = await OfflineCache.outbox();
+      final media = <Map<String, dynamic>>[];
+      for (final a in actions.reversed) {
+        final type = a['type']?.toString();
+        final p = a['payload'];
+        if (p is! Map) continue;
+        if (p['conversation_id']?.toString() != _cid) continue;
 
-      if (type == 'chat_media') {
-        final localPath = a['local_media_path']?.toString() ??
-            p['local_path']?.toString() ??
-            '';
-        if (localPath.isEmpty) continue;
-        media.add({
-          'id': a['_local_id']?.toString() ?? '',
-          '_local_id': a['_local_id']?.toString() ?? '',
-          '_pending': true,
-          'sender_id': p['sender_id']?.toString() ?? _me,
-          'body': p['body']?.toString() ?? '',
-          'attachment_url': localPath,
-          'attachment_type': p['attachment_type']?.toString() ?? 'file',
-          'attachment_name': p['attachment_name']?.toString() ?? '',
-          if (p['reply_to'] != null) 'reply_to': p['reply_to'],
-          'created_at': a['_queued_at']?.toString() ??
-              DateTime.now().toUtc().toIso8601String(),
-        });
-      } else if (type == 'group_voice') {
-        final localPath = a['local_media_path']?.toString() ?? '';
-        if (localPath.isEmpty) continue;
-        media.add({
-          'id': a['_local_id']?.toString() ?? '',
-          '_local_id': a['_local_id']?.toString() ?? '',
-          '_pending': true,
-          'sender_id': p['sender_id']?.toString() ?? _me,
-          'body': p['body']?.toString() ?? kVoiceText,
-          'audio_url': localPath,
-          'audio_ms': p['audio_ms'],
-          if (p['reply_to'] != null) 'reply_to': p['reply_to'],
-          'created_at': a['_queued_at']?.toString() ??
-              DateTime.now().toUtc().toIso8601String(),
-        });
+        if (type == 'chat_media') {
+          final localPath = a['local_media_path']?.toString() ??
+              p['local_path']?.toString() ??
+              '';
+          if (localPath.isEmpty) continue;
+          media.add({
+            'id': a['_local_id']?.toString() ?? '',
+            '_local_id': a['_local_id']?.toString() ?? '',
+            '_pending': true,
+            'sender_id': p['sender_id']?.toString() ?? _me,
+            'body': p['body']?.toString() ?? '',
+            'attachment_url': localPath,
+            'attachment_type': p['attachment_type']?.toString() ?? 'file',
+            'attachment_name': p['attachment_name']?.toString() ?? '',
+            if (p['reply_to'] != null) 'reply_to': p['reply_to'],
+            'created_at': a['_queued_at']?.toString() ??
+                DateTime.now().toUtc().toIso8601String(),
+          });
+        } else if (type == 'group_voice') {
+          final localPath = a['local_media_path']?.toString() ?? '';
+          if (localPath.isEmpty) continue;
+          media.add({
+            'id': a['_local_id']?.toString() ?? '',
+            '_local_id': a['_local_id']?.toString() ?? '',
+            '_pending': true,
+            'sender_id': p['sender_id']?.toString() ?? _me,
+            'body': p['body']?.toString() ?? kVoiceText,
+            'audio_url': localPath,
+            'audio_ms': p['audio_ms'],
+            if (p['reply_to'] != null) 'reply_to': p['reply_to'],
+            'created_at': a['_queued_at']?.toString() ??
+                DateTime.now().toUtc().toIso8601String(),
+          });
+        }
       }
-    }
-    if (mounted) setState(() => _pendingMedia = media);
+      if (mounted) setState(() => _pendingMedia = media);
+    } catch (_) {}
   }
 
   void _watchMessages() {
@@ -286,7 +318,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   Future<void> _flushPending() async {
-    if (_flushing || _optimistic.isEmpty) return;
+    if (_flushing) return;
     _flushing = true;
     try {
       final list = await OfflineCache.pending();
@@ -315,6 +347,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           break;
         }
       }
+    } catch (_) {
     } finally {
       _flushing = false;
     }
@@ -354,7 +387,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         }
       }
     } catch (_) {}
-    unawaited(VMediaOutbox.flush());
   }
 
   void _watchReactions() {
@@ -537,36 +569,16 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       'created_at': DateTime.now().toUtc().toIso8601String(),
     };
     setState(() {
-      _sending = true;
       _optimistic = [optimistic, ..._optimistic];
     });
     try {
-      final res = await _sb.from('messages').insert(payload).select().single();
-      if (mounted) {
-        setState(() {
-          _optimistic
-              .removeWhere((o) => o['_local_id']?.toString() == localId);
-          final row = Map<String, dynamic>.from(res as Map);
-          if (!_msgs.any((m) => m['id'].toString() == row['id'].toString())) {
-            _msgs = _dedupe([row, ..._msgs]);
-          }
-        });
-      }
-    } on PostgrestException catch (e) {
-      if (mounted) {
-        setState(() => _optimistic
-            .removeWhere((o) => o['_local_id']?.toString() == localId));
-      }
-      _toast(e.message);
-      _loadState();
-    } catch (_) {
       await OfflineCache.queueMessage({
         ...payload,
         '_client_id': localId,
       });
-      _toast('No connection. Message will send when online.');
-    } finally {
-      if (mounted) setState(() => _sending = false);
+      unawaited(_flushPending());
+    } catch (_) {
+      _toast('Could not prepare message.');
     }
   }
 
@@ -574,6 +586,24 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     if (mounted) setState(() => _recording = false);
     if (!_canSend) return;
     final reply = _replyTo;
+    final tempId = 'temp_voice_${DateTime.now().microsecondsSinceEpoch}';
+    final tempMedia = <String, dynamic>{
+      'id': tempId,
+      '_local_id': tempId,
+      '_pending': true,
+      'sender_id': _me,
+      'body': kVoiceText,
+      'audio_url': path,
+      'audio_ms': ms,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+      if (reply != null) 'reply_to': reply['id'],
+    };
+    if (mounted) {
+      setState(() {
+        _pendingMedia = [tempMedia, ..._pendingMedia];
+        _replyTo = null;
+      });
+    }
     final payload = <String, dynamic>{
       'conversation_id': _cid,
       'sender_id': _me,
@@ -581,14 +611,16 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       'audio_ms': ms,
       if (reply != null) 'reply_to': reply['id'],
     };
-    if (mounted) setState(() => _replyTo = null);
-    await OfflineCache.queueAction(
-      type: 'group_voice',
-      payload: payload,
-      localMediaPath: path,
-    );
-    await _loadPendingMedia();
-    unawaited(_flushOutbox());
+    try {
+      await OfflineCache.queueAction(
+        type: 'group_voice',
+        payload: payload,
+        localMediaPath: path,
+      );
+      unawaited(_flushOutbox());
+    } catch (_) {
+      _toast('Could not prepare voice note.');
+    }
   }
 
   Future<void> _sendMediaOptimistic({
@@ -600,6 +632,25 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }) async {
     if (!_canSend) return;
     final replyId = _replyTo?['id']?.toString();
+    final tempId = 'temp_${DateTime.now().microsecondsSinceEpoch}';
+    final tempMedia = <String, dynamic>{
+      'id': tempId,
+      '_local_id': tempId,
+      '_pending': true,
+      'sender_id': _me,
+      'body': body,
+      'attachment_url': localPath,
+      'attachment_type': attachmentType,
+      'attachment_name': attachmentName,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+      if (replyId != null) 'reply_to': replyId,
+    };
+    if (mounted) {
+      setState(() {
+        _pendingMedia = [tempMedia, ..._pendingMedia];
+        _replyTo = null;
+      });
+    }
     final payload = <String, dynamic>{
       'conversation_id': _cid,
       'sender_id': _me,
@@ -609,14 +660,16 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       'mime': mime,
       if (replyId != null) 'reply_to': replyId,
     };
-    if (mounted) setState(() => _replyTo = null);
-    await OfflineCache.queueAction(
-      type: 'chat_media',
-      payload: payload,
-      localMediaPath: localPath,
-    );
-    await _loadPendingMedia();
-    unawaited(VMediaOutbox.flush());
+    try {
+      await OfflineCache.queueAction(
+        type: 'chat_media',
+        payload: payload,
+        localMediaPath: localPath,
+      );
+      unawaited(VMediaOutbox.flush());
+    } catch (_) {
+      _toast('Could not prepare attachment.');
+    }
   }
 
   Future<void> _pickPhoto(bool camera) async {
@@ -1345,13 +1398,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: const Color(0xFF2A2A2A)))
                 : vBubbleDecoration(mine,
-                        customMine: const Color(0xFF1F3A5F))
+                        customMine: const Color(0xFF2A2A2A))
                     .copyWith(
                     border: Border.all(
                       color: highlight
                           ? Colors.white
                           : (mine
-                              ? const Color(0xFF323642)
+                              ? const Color(0xFF3A3A3A)
                               : const Color(0xFF23262E)),
                       width: highlight ? 2 : 0.9,
                     ),
@@ -1489,14 +1542,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   Widget _messages() {
-    if (!_messagesLoaded &&
-        _msgs.isEmpty &&
-        _optimistic.isEmpty &&
-        _pendingMedia.isEmpty) {
-      return const Center(
-        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-      );
-    }
     final combined = <Map<String, dynamic>>[
       ..._optimistic,
       ..._pendingMedia,

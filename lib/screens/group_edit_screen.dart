@@ -1,3 +1,4 @@
+// group_edit_screen.dart
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -146,8 +147,8 @@ class _GroupEditScreenState extends State<GroupEditScreen> {
     setState(() => _saving = true);
 
     try {
-      String? avatarUrl;
-      String? bannerUrl;
+      String? avatarUrl = widget.avatarUrl;
+      String? bannerUrl = widget.bannerUrl;
 
       if (_avatarBytes != null) avatarUrl = await _upload(_avatarBytes!, 'avatar');
       if (_bannerBytes != null) bannerUrl = await _upload(_bannerBytes!, 'banner');
