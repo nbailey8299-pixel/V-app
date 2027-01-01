@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../offline_cache.dart';
 import 'chat_screen.dart' show ChatAvatar;
+import 'community_widgets.dart' show commBannerOpacity;
 
 const _grey = Color(0xFF8A8A8A);
 const _soft = Color(0xFFD5DAE3);
@@ -192,9 +193,10 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
   Future<void> _setPrivate(bool v) async {
     setState(() => _conv['is_private'] = v);
     try {
-      await _sb
-          .from('conversations')
-          .update({'is_private': v}).eq('id', widget.conversationId);
+      await _sb.rpc('group_set_private', params: {
+        'p_cid': widget.conversationId,
+        'p_private': v,
+      });
     } catch (_) {
       if (mounted) setState(() => _conv['is_private'] = !v);
       _toast('Could not update.');
@@ -234,46 +236,34 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
   }
 
   Future<void> _saveBannerOpacity(double v) async {
-    setState(() => _bannerOpacity = v.clamp(0.0, 1.0));
-
-    var rpcOk = false;
-    var dbOk = false;
+    final clamped = v.clamp(0.0, 1.0);
+    setState(() => _bannerOpacity = clamped);
+    commBannerOpacity.value = clamped;
 
     try {
       await _sb.rpc('group_set_banner_opacity', params: {
         'p_cid': widget.conversationId,
-        'p_opacity': v,
+        'p_opacity': clamped,
       });
-      rpcOk = true;
-    } catch (_) {}
+      _conv['banner_opacity'] = clamped;
+      _groupSettings['banner_opacity'] = clamped;
 
-    try {
-      await _sb
-          .from('conversations')
-          .update({'banner_opacity': v}).eq('id', widget.conversationId);
-      dbOk = true;
-    } catch (_) {}
-
-    _conv['banner_opacity'] = v;
-    _groupSettings['banner_opacity'] = v;
-
-    try {
-      final cached = await OfflineCache.loadList('comms_groups');
-      if (cached.isNotEmpty) {
-        var changed = false;
-        for (final g in cached) {
-          if (g['conversation_id']?.toString() == widget.conversationId) {
-            g['banner_opacity'] = v;
-            changed = true;
+      try {
+        final cached = await OfflineCache.loadList('comms_groups');
+        if (cached.isNotEmpty) {
+          var changed = false;
+          for (final g in cached) {
+            if (g['conversation_id']?.toString() == widget.conversationId) {
+              g['banner_opacity'] = clamped;
+              changed = true;
+            }
           }
+          if (changed) await OfflineCache.save('comms_groups', cached);
         }
-        if (changed) {
-          await OfflineCache.save('comms_groups', cached);
-        }
-      }
-    } catch (_) {}
-
-    if (!rpcOk && !dbOk) {
+      } catch (_) {}
+    } on PostgrestException catch (e) {
+      _toast(e.message);
+    } catch (_) {
       _toast('Could not save banner opacity.');
     }
   }
@@ -513,7 +503,10 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
               divisions: 10,
               activeColor: Colors.white,
               inactiveColor: const Color(0xFF2A2F3A),
-              onChanged: (v) => setState(() => _bannerOpacity = v),
+              onChanged: (v) {
+                setState(() => _bannerOpacity = v);
+                commBannerOpacity.value = v;
+              },
               onChangeEnd: _saveBannerOpacity,
             ),
           ],

@@ -16,6 +16,7 @@ const _line = Color(0xFF1E1E1E);
 const _menuBg = Color(0xFF1B1B1E);
 const _menuBorder = Color(0xFF2E2E33);
 const _danger = Color(0xFFE5484D);
+const _onlineGreen = Color(0xFF4ADE80);
 
 class GroupInfoScreen extends StatefulWidget {
   const GroupInfoScreen({super.key, required this.conversationId});
@@ -482,16 +483,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: const Icon(Icons.person_outline, color: Colors.white),
-              title: const Text('View profile',
-                  style: TextStyle(color: Colors.white)),
-              onTap: () {
-                Navigator.pop(sheet);
-                _openProfile(uid);
-              },
-            ),
-            if (_isOwner && !isOwnerTarget)
+            if (canManage)
               ListTile(
                 leading: Icon(
                     isAdmin ? Icons.remove_moderator : Icons.add_moderator,
@@ -503,7 +495,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                   _makeAdmin(m, !isAdmin);
                 },
               ),
-            if (_locked && canManage)
+            if (canManage)
               ListTile(
                 leading: Icon(
                   speaks ? Icons.mic_off_outlined : Icons.mic_none_rounded,
@@ -528,7 +520,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                   _removeMember(m);
                 },
               ),
-            const SizedBox(height: 8),
+            if (canManage) const SizedBox(height: 8),
           ],
         ),
       ),
@@ -700,9 +692,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     final membersCount = _members.length;
     final countBase =
         membersCount == 1 ? '1 member' : '$membersCount members';
-    final countText = _onlineCount > 0
-        ? '$countBase  •  $_onlineCount online'
-        : countBase;
 
     final sorted = _sortedMembers(_members);
 
@@ -752,11 +741,13 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                   icon: Icons.info_outline_rounded,
                   label: 'Group info',
                 ),
-                if (_canManage && _joinRequests.isNotEmpty)
+                if (_canManage)
                   _menuItem(
                     value: 'requests',
                     icon: Icons.person_add_alt_1_rounded,
-                    label: 'Join requests (${_joinRequests.length})',
+                    label: _joinRequests.isEmpty
+                        ? 'Join requests'
+                        : 'Join requests (${_joinRequests.length})',
                   ),
                 if (_canManage)
                   _menuItem(
@@ -790,14 +781,38 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
               padding: const EdgeInsets.only(bottom: 30),
               children: [
                 if (banner.isNotEmpty)
-                  Image.network(banner,
-                      height: 160,
-                      width: double.infinity,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
-                          height: 160, color: const Color(0xFF111111)))
+                  SizedBox(
+                    height: 170,
+                    width: double.infinity,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Image.network(
+                          banner,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) =>
+                              Container(color: const Color(0xFF111111)),
+                        ),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.black.withOpacity(0.35),
+                                Colors.transparent,
+                                Colors.transparent,
+                                Colors.black,
+                              ],
+                              stops: const [0.0, 0.25, 0.55, 1.0],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
                 else
-                  Container(height: 160, color: const Color(0xFF111111)),
+                  Container(height: 170, color: const Color(0xFF111111)),
                 Transform.translate(
                   offset: const Offset(0, -44),
                   child: Column(
@@ -831,8 +846,24 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                               fontSize: 20,
                               fontWeight: FontWeight.w700)),
                       const SizedBox(height: 4),
-                      Text(countText,
-                          style: const TextStyle(color: _grey, fontSize: 13)),
+                      Text.rich(
+                        TextSpan(
+                          style: const TextStyle(color: _grey, fontSize: 13),
+                          children: [
+                            TextSpan(text: countBase),
+                            if (_onlineCount > 0) ...[
+                              const TextSpan(text: '  •  '),
+                              TextSpan(
+                                text: '$_onlineCount online',
+                                style: const TextStyle(
+                                  color: _onlineGreen,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                       if (desc.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Padding(

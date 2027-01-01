@@ -356,8 +356,7 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
         width: 60,
         height: 60,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) =>
-            const Center(child: VLogo(width: 38)),
+        errorBuilder: (_, __, ___) => const Center(child: VLogo(width: 38)),
       );
     } else {
       child = const Center(child: VLogo(width: 38));
@@ -692,7 +691,7 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        hasCover ? _banner(top, cover) : SizedBox(height: top + 8),
+        hasCover ? _banner(top, cover) : SizedBox(height: top + 52),
         if (hasCover) const SizedBox(height: 10),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
