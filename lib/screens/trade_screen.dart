@@ -119,6 +119,9 @@ class _TradeScreenState extends State<TradeScreen> {
   String _myCountry = 'Nigeria';
   String _myCountryCode = 'NG';
   String _myCurrency = 'USD';
+  Set<String> _blocked = {};
+  Set<String> _reviewed = {};
+  Map<String, Map<String, dynamic>> _stats = {};
 
   String get _me => _sb.auth.currentUser?.id ?? '';
 
@@ -182,6 +185,32 @@ class _TradeScreenState extends State<TradeScreen> {
             .order('created_at', ascending: false)
             .limit(120);
         rows = [for (final r in raw) Map<String, dynamic>.from(r as Map)];
+
+        // my sold items, and things I bought (so I can rate the seller)
+        try {
+          final extra = await _sb
+              .from('trade_listings')
+              .select()
+              .eq('status', 'sold')
+              .or('seller_id.eq.$_me,sold_to.eq.$_me')
+              .order('created_at', ascending: false)
+              .limit(50);
+          rows.addAll([
+            for (final r in extra) Map<String, dynamic>.from(r as Map),
+          ]);
+        } catch (_) {}
+        try {
+          final b = await _sb
+              .from('trade_blocks')
+              .select('blocked_id')
+              .eq('blocker_id', _me);
+          _blocked = {for (final r in b) r['blocked_id'].toString()};
+          final rv = await _sb
+              .from('trade_reviews')
+              .select('listing_id')
+              .eq('reviewer_id', _me);
+          _reviewed = {for (final r in rv) r['listing_id'].toString()};
+        } catch (_) {}
         final sIds = {
           for (final r in rows) r['seller_id'].toString()
         }.toList();
@@ -195,6 +224,17 @@ class _TradeScreenState extends State<TradeScreen> {
               p['id'].toString(): Map<String, dynamic>.from(p as Map),
           };
         }
+      }
+
+      if (rows.isNotEmpty) {
+        try {
+          final ids = {for (final r in rows) r['seller_id'].toString()}.toList();
+          final st = await _sb.rpc('get_trade_seller_stats', params: {'p_ids': ids});
+          _stats = {
+            for (final x in (st as List))
+              x['seller_id'].toString(): Map<String, dynamic>.from(x as Map),
+          };
+        } catch (_) {}
       }
 
       if (!mounted) return;
@@ -537,7 +577,8 @@ class _TradeScreenState extends State<TradeScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                if (!mine)
+                _reviewsBlock(item['seller_id'].toString()),
+                if (!mine && item['status'] != 'sold')
                   Row(
                     children: [
                       Expanded(
@@ -571,19 +612,77 @@ class _TradeScreenState extends State<TradeScreen> {
                       ),
                     ],
                   )
+                else if (item['status'] == 'sold')
+                  const Center(
+                    child: Text('Sold',
+                        style: TextStyle(color: _amber, fontSize: 14)),
+                  )
                 else
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: _red,
-                        side: const BorderSide(color: _red),
+                  Column(children: [
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: Colors.black,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _markSold(item);
+                        },
+                        child: const Text('Mark as sold'),
                       ),
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        _deleteListing(item['id'].toString());
-                      },
-                      child: const Text('Delete Listing'),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _red,
+                          side: const BorderSide(color: _red),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _deleteListing(item['id'].toString());
+                        },
+                        child: const Text('Delete Listing'),
+                      ),
+                    ),
+                  ]),
+                if (!mine)
+                  Center(
+                    child: Wrap(
+                      alignment: WrapAlignment.center,
+                      children: [
+                      TextButton(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _reportListing(item);
+                        },
+                        child: Text('Report listing',
+                            style: const TextStyle(
+                                color: Color(0xFF8A8A8A), fontSize: 12.5)),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _reportSeller(item);
+                        },
+                        child: Text('Report seller',
+                            style: const TextStyle(
+                                color: Color(0xFF8A8A8A), fontSize: 12.5)),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _blockSeller(item);
+                        },
+                        child: Text('Block seller',
+                            style: const TextStyle(
+                                color: Color(0xFF8A8A8A), fontSize: 12.5)),
+                      ),
+                      ],
                     ),
                   ),
               ],
@@ -592,6 +691,301 @@ class _TradeScreenState extends State<TradeScreen> {
         ),
       ),
     );
+  }
+
+  String _stat(String sellerId) {
+    final st = _stats[sellerId];
+    if (st == null) return '';
+    final deals = (st['deals'] as num?)?.toInt() ?? 0;
+    final n = (st['review_count'] as num?)?.toInt() ?? 0;
+    final avg = st['avg_rating'];
+    final parts = <String>[
+      if (n > 0 && avg != null) '★ $avg',
+      if (deals > 0) '$deals deal${deals == 1 ? '' : 's'}',
+    ];
+    return parts.isEmpty ? '' : ' · ${parts.join(' · ')}';
+  }
+
+  Widget _reviewsBlock(String sellerId) {
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _sb
+          .from('trade_reviews')
+          .select('rating, comment')
+          .eq('seller_id', sellerId)
+          .order('created_at', ascending: false)
+          .limit(3),
+      builder: (context, snap) {
+        final rows = snap.data ?? const <Map<String, dynamic>>[];
+        final stat = _stat(sellerId);
+        if (rows.isEmpty && stat.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Seller reviews$stat',
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600)),
+            for (final r in rows)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  '${'★' * ((r['rating'] as num?)?.toInt() ?? 0)}'
+                  '  ${(r['comment'] ?? '').toString()}',
+                  style: const TextStyle(color: _grey, fontSize: 12, height: 1.3),
+                ),
+              ),
+          ]),
+        );
+      },
+    );
+  }
+
+  Future<String?> _askReason(List<String> reasons) {
+    return showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('Why are you reporting this?',
+                style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600)),
+          ),
+          for (final r in reasons)
+            ListTile(
+              title: Text(r, style: const TextStyle(color: Colors.white)),
+              onTap: () => Navigator.of(sheet).pop(r),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _reportSeller(Map<String, dynamic> item) async {
+    final reason = await _askReason(
+        ['Scammer', 'Fake identity', 'Harassment', 'Other']);
+    if (reason == null) return;
+    try {
+      await _sb.from('trade_user_reports').insert({
+        'reporter_id': _me,
+        'reported_id': item['seller_id'],
+        'reason': reason,
+      });
+      _toast('Thanks, we will review this seller.');
+    } catch (_) {
+      _toast('Could not send the report.');
+    }
+  }
+
+  Future<void> _blockSeller(Map<String, dynamic> item) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _card2,
+        title: const Text('Block this seller?',
+            style: TextStyle(color: Colors.white, fontSize: 17)),
+        content: const Text('Their listings will be hidden from you.',
+            style: TextStyle(color: _grey)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: _grey)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Block', style: TextStyle(color: _red)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _sb.from('trade_blocks').insert({
+        'blocker_id': _me,
+        'blocked_id': item['seller_id'],
+      });
+      await _load();
+      _toast('Seller blocked');
+    } catch (_) {
+      _toast('Could not block');
+    }
+  }
+
+  Future<void> _markSold(Map<String, dynamic> item) async {
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _card2,
+        title: const Text('Mark as sold',
+            style: TextStyle(color: Colors.white, fontSize: 17)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            hintText: "Buyer's @username",
+            hintStyle: TextStyle(color: _grey),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel', style: TextStyle(color: _grey)),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(ctx, ctrl.text.trim().replaceFirst('@', '')),
+            child: const Text('Confirm', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty) return;
+    try {
+      final p = await _sb
+          .from('profiles')
+          .select('id')
+          .ilike('username', name.replaceAll('_', r'\_'))
+          .maybeSingle();
+      if (p == null) {
+        _toast('No user with that username');
+        return;
+      }
+      final buyer = p['id'].toString();
+      if (buyer == _me) {
+        _toast('The buyer cannot be you');
+        return;
+      }
+      await _sb.from('trade_listings').update({
+        'status': 'sold',
+        'sold_to': buyer,
+        'sold_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', item['id']);
+      try {
+        final cid = await _sb.rpc('start_chat', params: {'other': buyer});
+        await _sb.from('messages').insert({
+          'conversation_id': cid.toString(),
+          'sender_id': _me,
+          'body':
+              'I marked "${item['title']}" as sold to you. Open Trade to rate me.',
+        });
+      } catch (_) {}
+      await _load();
+      _toast('Marked as sold');
+    } catch (_) {
+      _toast('Could not mark as sold');
+    }
+  }
+
+  Future<void> _rateSeller(Map<String, dynamic> item) async {
+    var stars = 5;
+    final ctrl = TextEditingController();
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _card2,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.fromLTRB(
+              16, 16, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('Rate this seller',
+                style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600)),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              for (var i = 1; i <= 5; i++)
+                IconButton(
+                  onPressed: () => setS(() => stars = i),
+                  icon: Icon(i <= stars ? Icons.star : Icons.star_border,
+                      color: _amber, size: 32),
+                ),
+            ]),
+            TextField(
+              controller: ctrl,
+              maxLength: 200,
+              style: const TextStyle(color: Colors.white),
+              decoration: const InputDecoration(
+                hintText: 'How was the deal? (optional)',
+                hintStyle: TextStyle(color: _grey),
+              ),
+            ),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.black,
+                ),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Submit'),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _sb.from('trade_reviews').insert({
+        'listing_id': item['id'],
+        'seller_id': item['seller_id'],
+        'reviewer_id': _me,
+        'rating': stars,
+        'comment': ctrl.text.trim().isEmpty ? null : ctrl.text.trim(),
+      });
+      await _load();
+      _toast('Thanks for your review');
+    } catch (_) {
+      _toast('Could not send the review');
+    }
+  }
+
+  Future<void> _reportListing(Map<String, dynamic> item) async {
+    const reasons = [
+      'Scam or fake listing',
+      'Stolen or hacked account',
+      'Prohibited item',
+      'Other',
+    ];
+    final reason = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFF111111),
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('Why are you reporting this?',
+                style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600)),
+          ),
+          for (final r in reasons)
+            ListTile(
+              title: Text(r, style: const TextStyle(color: Colors.white)),
+              onTap: () => Navigator.of(sheet).pop(r),
+            ),
+        ]),
+      ),
+    );
+    if (reason == null) return;
+    try {
+      await _sb.from('trade_reports').insert({
+        'listing_id': item['id'],
+        'reporter_id': _me,
+        'reason': reason,
+      });
+      _toast('Thanks, we will review this listing.');
+    } catch (_) {
+      _toast('Could not send the report.');
+    }
   }
 
   Widget _specBox(String label, String value) {
@@ -1243,10 +1637,24 @@ class _TradeScreenState extends State<TradeScreen> {
   }
 
   Widget _buildUnlocked() {
-    final myCount = _listings.where((e) => e['seller_id'].toString() == _me).length;
+    final myCount = _listings
+        .where((e) =>
+            e['seller_id'].toString() == _me && e['status'] == 'active')
+        .length;
 
     final filtered = _listings.where((e) {
-      if (_tab == 1 && e['seller_id'].toString() != _me) return false;
+      final sid = e['seller_id'].toString();
+      if (_tab == 1 && sid != _me) return false;
+      if (_tab == 0) {
+        if (_blocked.contains(sid)) return false;
+        if (e['status'] == 'sold') {
+          // only show what I bought and have not rated yet
+          if (e['sold_to']?.toString() != _me ||
+              _reviewed.contains(e['id'].toString())) {
+            return false;
+          }
+        }
+      }
       if (_category != 'All' && e['category'].toString() != _category) {
         return false;
       }
@@ -1493,6 +1901,10 @@ class _TradeScreenState extends State<TradeScreen> {
                 _pill(cat, Colors.white),
                 const SizedBox(width: 6),
                 _pill('$flag $country', Colors.white70),
+                if (item['status'] == 'sold') ...[
+                  const SizedBox(width: 6),
+                  _pill('Sold', _amber),
+                ],
                 if (tos) ...[
                   const SizedBox(width: 6),
                   _pill('⚠ ToS Restricted', _amber),
@@ -1528,13 +1940,15 @@ class _TradeScreenState extends State<TradeScreen> {
             Row(
               children: [
                 Expanded(
-                  child: Text('@$username',
+                  child: Text('@$username${_stat(item['seller_id'].toString())}',
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: _grey, fontSize: 12)),
                 ),
                 GestureDetector(
                   onTap: () {
-                    if (_tab == 1 && mine) {
+                    if (item['status'] == 'sold' && !mine) {
+                      _rateSeller(item);
+                    } else if (_tab == 1 && mine && item['status'] == 'active') {
                       _deleteListing(item['id'].toString());
                     } else {
                       _showItemSheet(item);
@@ -1549,7 +1963,9 @@ class _TradeScreenState extends State<TradeScreen> {
                       border: Border.all(color: _border),
                     ),
                     child: Text(
-                      _tab == 1 && mine ? 'Delete' : 'View Item',
+                      item['status'] == 'sold'
+                          ? (mine ? 'Sold' : 'Rate seller')
+                          : (_tab == 1 && mine ? 'Delete' : 'View Item'),
                       style: const TextStyle(
                           color: Colors.white,
                           fontSize: 11.5,
