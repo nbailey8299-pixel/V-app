@@ -349,18 +349,30 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
   }
 
   Widget _topAvatar(String url) {
+    Widget child;
     if (url.isNotEmpty) {
-      return ClipOval(
-        child: Image.network(
-          url,
-          width: 60,
-          height: 60,
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => const VLogo(width: 58),
-        ),
+      child = Image.network(
+        url,
+        width: 60,
+        height: 60,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) =>
+            const Center(child: VLogo(width: 38)),
       );
+    } else {
+      child = const Center(child: VLogo(width: 38));
     }
-    return const VLogo(width: 58);
+    return Container(
+      width: 60,
+      height: 60,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: const Color(0xFF141416),
+        border: Border.all(color: const Color(0xFF26262B)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
   }
 
   Widget _banner(double top, String cover) {
@@ -672,10 +684,15 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
     final hasCover = cover.isNotEmpty;
     final hasBioText = tagline.isEmpty && bio.isNotEmpty;
 
+    final inlineEntries = entries
+        .where((e) => ctaUrl == null || e.url != ctaUrl)
+        .take(6)
+        .toList();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        hasCover ? _banner(top, cover) : SizedBox(height: top + 52),
+        hasCover ? _banner(top, cover) : SizedBox(height: top + 8),
         if (hasCover) const SizedBox(height: 10),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -860,7 +877,7 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
             ),
           ),
         ],
-        if (ctaUrl != null || entries.isNotEmpty || hasAboutSheet) ...[
+        if (ctaUrl != null || inlineEntries.isNotEmpty || hasAboutSheet) ...[
           const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -875,7 +892,7 @@ class _OfficialProfileHeaderState extends State<OfficialProfileHeader> {
                     label: ctaLabel,
                     onTap: () => _openLink(ctaUrl!),
                   ),
-                for (final e in entries.take(6))
+                for (final e in inlineEntries)
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => _openLink(e.url),

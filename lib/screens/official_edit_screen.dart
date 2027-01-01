@@ -426,8 +426,6 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
       ));
   }
 
-  // ------------------------------------------------------------- pickers
-
   Future<void> _pickAvatar() async {
     final f = await _picker.pickImage(
       source: ImageSource.gallery,
@@ -578,8 +576,6 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
     if (picked != null) setState(() => _foundedYear = picked);
   }
 
-  // ------------------------------------------------------------- validation
-
   String? _validateIdentity() {
     final username = _username.text.trim().toLowerCase();
     if (visibleText(_display.text).isEmpty) return 'Add a display name';
@@ -651,8 +647,6 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
       _goTo(_step - 1);
     }
   }
-
-  // ------------------------------------------------------------- save
 
   Future<void> _save() async {
     if (_saving) return;
@@ -733,8 +727,6 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
       if (mounted) setState(() => _saving = false);
     }
   }
-
-  // ------------------------------------------------------------- widgets
 
   Widget _label(String t) => Padding(
         padding: const EdgeInsets.only(top: 20, bottom: 6),
@@ -1005,8 +997,6 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
     );
   }
 
-  // ------------------------------------------------------------- step 1
-
   Widget _stepIdentity() {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 40),
@@ -1053,8 +1043,6 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
     );
   }
 
-  // ------------------------------------------------------------- step 2
-
   Widget _stepAbout() {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 40),
@@ -1077,7 +1065,7 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
         _label('Country'),
         _selectRow(
           'Select country',
-          _country,
+          _country.isEmpty ? '' : '${_countryFlag(_country)} $_country',
           _pickCountry,
         ),
         _label('Founded year'),
@@ -1131,8 +1119,6 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
       ],
     );
   }
-
-  // ------------------------------------------------------------- step 3
 
   Widget _stepLinks() {
     final selected = _social.keys.toList();
@@ -1230,8 +1216,6 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
       ),
     );
   }
-
-  // ------------------------------------------------------------- step 4
 
   Widget _reviewRow(String label, String value) {
     return Padding(
@@ -1336,6 +1320,8 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
           ),
         ),
         const SizedBox(height: 16),
+        _reviewRow('Tagline', _tagline.text.trim()),
+        _reviewRow('About', _about.text.trim()),
         _reviewRow('Category', _category ?? ''),
         _reviewRow('Org name', _org.text.trim()),
         _reviewRow('Country', _country),
@@ -1373,8 +1359,6 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
       ],
     );
   }
-
-  // ------------------------------------------------------------- build
 
   Widget _topBar() {
     return SizedBox(
@@ -1501,10 +1485,6 @@ class _OfficialEditScreenState extends State<OfficialEditScreen> {
     );
   }
 }
-
-// =========================================================================
-// SEARCH SHEETS
-// =========================================================================
 
 class _SearchSheet extends StatefulWidget {
   const _SearchSheet({
