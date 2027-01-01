@@ -51,6 +51,10 @@ class _SearchScreenState extends State<SearchScreen> {
   void initState() {
     super.initState();
     _loadHome();
+    // opened from the top-left icon: start typing straight away
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && Navigator.of(context).canPop()) _focus.requestFocus();
+    });
     final init = widget.initialQuery?.trim();
     if (init != null && init.isNotEmpty) {
       _q.text = init;
@@ -966,7 +970,16 @@ class _SearchScreenState extends State<SearchScreen> {
         bottom: false,
         child: Column(children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            padding: const EdgeInsets.fromLTRB(8, 12, 16, 4),
+            child: Row(children: [
+              if (Navigator.of(context).canPop())
+                IconButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.arrow_back, color: Colors.white),
+                )
+              else
+                const SizedBox(width: 8),
+              Expanded(
             child: Container(
               height: 52,
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1001,6 +1014,8 @@ class _SearchScreenState extends State<SearchScreen> {
                   ),
               ]),
             ),
+            ),
+            ]),
           ),
           if (searching) _tabs(),
           Expanded(

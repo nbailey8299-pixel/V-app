@@ -79,11 +79,15 @@ class VCommsIcon extends StatelessWidget {
     this.size = 24,
     this.color = Colors.white,
     this.badge = false,
+    this.filled = false,
   });
 
   final double size;
   final Color color;
   final bool badge;
+
+  /// Colour fills the inside of both bubbles (used when the tab is open).
+  final bool filled;
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +99,7 @@ class VCommsIcon extends StatelessWidget {
       height: box,
       child: CustomPaint(
         size: Size.square(box),
-        painter: _CommsPainter(color),
+        painter: _CommsPainter(color, filled),
       ),
     );
 
@@ -123,8 +127,9 @@ class VCommsIcon extends StatelessWidget {
 }
 
 class _CommsPainter extends CustomPainter {
-  _CommsPainter(this.color);
+  _CommsPainter(this.color, [this.filled = false]);
   final Color color;
+  final bool filled;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -185,6 +190,26 @@ class _CommsPainter extends CustomPainter {
       ..addRect(Rect.fromLTWH(-s, -s, s * 3, s * 3))
       ..addPath(front, Offset.zero);
 
+    if (filled) {
+      final fill = Paint()
+        ..color = color
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true;
+      final gap = Paint()
+        ..blendMode = BlendMode.clear
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = s * 0.13
+        ..strokeJoin = StrokeJoin.round;
+      canvas.saveLayer(Offset.zero & size, Paint());
+      canvas.drawPath(back, fill);
+      canvas.drawPath(back, line);
+      canvas.drawPath(front, gap);
+      canvas.drawPath(front, fill);
+      canvas.drawPath(front, line);
+      canvas.restore();
+      return;
+    }
+
     canvas.save();
     canvas.clipPath(outsideFront);
     canvas.drawPath(back, line);
@@ -194,5 +219,6 @@ class _CommsPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _CommsPainter old) => old.color != color;
+  bool shouldRepaint(covariant _CommsPainter old) =>
+      old.color != color || old.filled != filled;
 }
