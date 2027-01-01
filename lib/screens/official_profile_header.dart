@@ -158,7 +158,7 @@ Widget _linkIconFor(_LinkEntry e, {Color color = Colors.white70}) {
     );
   }
 
-  IconData? icon;
+  FaIconData? icon;
   if (l.contains('discord') || on('discord.gg') || on('discord.com')) {
     icon = FontAwesomeIcons.discord;
   } else if (l.contains('youtube') || on('youtube.com') || on('youtu.be')) {
