@@ -18,6 +18,7 @@ import 'create_post_screen.dart';
 import 'home_widgets.dart';
 import 'live_screen.dart';
 import 'notifications_page.dart';
+import 'official_create_post_screen.dart';
 import 'profile_parts.dart' show loadHasStatus, loadProfilePosts;
 import 'profile_screen.dart';
 import 'search_screen.dart';
@@ -98,7 +99,24 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<bool> _refreshVerified(String uid) async {
+  Future<Map<String, dynamic>?> _profileMeta() async {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid == null) return null;
+
+    Map<String, dynamic>? out;
+
+    try {
+      final prof = await OfflineCache.load('profile_$uid');
+      if (prof is Map) out = Map<String, dynamic>.from(prof);
+    } catch (_) {}
+
+    if (out == null) {
+      try {
+        final cached = await OfflineCache.load('verify_$uid');
+        if (cached is Map) out = Map<String, dynamic>.from(cached);
+      } catch (_) {}
+    }
+
     try {
       final sb = Supabase.instance.client;
       final me = await sb
@@ -107,45 +125,34 @@ class _HomeScreenState extends State<HomeScreen> {
           .eq('id', uid)
           .maybeSingle();
       if (me != null) {
-        await OfflineCache.save('verify_$uid', me);
-        return verifiedBadgeFor(me) != null;
+        final m = Map<String, dynamic>.from(me);
+        await OfflineCache.save('verify_$uid', m);
+        out = <String, dynamic>{...?out, ...m};
       }
     } catch (_) {}
-    return false;
-  }
 
-  Future<bool> _isVerified() async {
-    final uid = Supabase.instance.client.auth.currentUser?.id;
-    if (uid == null) return false;
-    try {
-      final prof = await OfflineCache.load('profile_$uid');
-      if (prof is Map) {
-        final v = verifiedBadgeFor(Map<String, dynamic>.from(prof)) != null;
-        unawaited(_refreshVerified(uid));
-        return v;
-      }
-    } catch (_) {}
-    try {
-      final cached = await OfflineCache.load('verify_$uid');
-      if (cached is Map) {
-        final v = verifiedBadgeFor(Map<String, dynamic>.from(cached)) != null;
-        unawaited(_refreshVerified(uid));
-        return v;
-      }
-    } catch (_) {}
-    return _refreshVerified(uid);
+    return out;
   }
 
   Future<void> _onPlus() async {
     HapticFeedback.selectionClick();
-    final verified = await _isVerified();
+    final meta = await _profileMeta();
     if (!mounted) return;
+
+    final type = (meta?['account_type'] ?? 'normal').toString();
+    final verified = meta != null && verifiedBadgeFor(meta) != null;
+
+    final Widget screen;
+    if (type == 'official') {
+      screen = const OfficialCreatePostScreen();
+    } else if (verified) {
+      screen = const VerifiedCreatePostScreen();
+    } else {
+      screen = const CreatePostScreen();
+    }
+
     final posted = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => verified
-            ? const VerifiedCreatePostScreen()
-            : const CreatePostScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => screen),
     );
     if (posted == true && mounted) {
       setState(() {

@@ -1,11 +1,17 @@
 // official_create_post_screen.dart
+import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:video_player/video_player.dart';
 
+import '../offline_cache.dart';
+import '../v_media_fast.dart';
 import 'sponsor_catalog.dart';
 
 const _grey = Color(0xFF8A8A90);
@@ -191,6 +197,8 @@ class _OfficialCreatePostScreenState extends State<OfficialCreatePostScreen> {
   DateTime? _releaseAt;
   DateTime? _eventAt;
 
+  bool _posting = false;
+
   static const _ctas = [
     'Visit',
     'Play',
@@ -317,6 +325,24 @@ class _OfficialCreatePostScreenState extends State<OfficialCreatePostScreen> {
       if (o.id == id) return o.label;
     }
     return id;
+  }
+
+  Future<Uint8List> _compressImage(Uint8List bytes) async {
+    if (bytes.length <= 1200 * 1024) return bytes;
+    try {
+      return await VMediaCache.resizeImageBytes(bytes, maxDim: 1080);
+    } catch (_) {
+      return bytes;
+    }
+  }
+
+  Future<double> _ratioOf(Uint8List bytes) async {
+    final codec = await ui.instantiateImageCodec(bytes);
+    final frame = await codec.getNextFrame();
+    final r = frame.image.width / frame.image.height;
+    frame.image.dispose();
+    codec.dispose();
+    return r;
   }
 
   Future<void> _pickMedia({required bool video}) async {
@@ -705,7 +731,7 @@ class _OfficialCreatePostScreenState extends State<OfficialCreatePostScreen> {
   }
 
   Future<void> _submit() async {
-    if (!_valid) return;
+    if (!_valid || _posting) return;
     final data = _buildData();
     final ok = await showModalBottomSheet<bool>(
       context: context,
@@ -719,7 +745,180 @@ class _OfficialCreatePostScreenState extends State<OfficialCreatePostScreen> {
       ),
     );
     if (ok == true && mounted) {
-      Navigator.of(context).pop(data);
+      await _post(data);
+    }
+  }
+
+  Future<void> _post(OfficialPostData data) async {
+    if (_posting) return;
+    setState(() => _posting = true);
+    try {
+      final uid = _sb.auth.currentUser!.id;
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final optimisticId = 'local_post_$stamp';
+      final localPaths = <String>[];
+      final ratios = <double>[];
+      String? videoLocalPath;
+      String? videoMime;
+      String? videoExt;
+      int? videoDurationSec;
+
+      if (_mediaPath != null) {
+        final f = File(_mediaPath!);
+        if (f.existsSync()) {
+          if (_mediaIsVideo) {
+            var ext = VMediaCache.extFromName(_mediaPath!);
+            if (ext == 'bin' || ext.isEmpty) ext = 'mp4';
+            videoLocalPath = await VMediaCache.saveFile(f, ext: ext);
+            videoMime = VMediaCache.mimeFromName(videoLocalPath);
+            videoExt = VMediaCache.extFromName(videoLocalPath);
+            try {
+              final ctrl = VideoPlayerController.file(File(videoLocalPath));
+              await ctrl.initialize();
+              videoDurationSec = ctrl.value.duration.inSeconds;
+              await ctrl.dispose();
+            } catch (_) {}
+          } else {
+            final orig = await f.readAsBytes();
+            final comp = await _compressImage(orig);
+            final mime = VMediaCache.detectMime(comp);
+            final ext = VMediaCache.extForMime(mime, fallback: 'jpg');
+            final lp = await VMediaCache.saveBytes(comp, ext: ext);
+            localPaths.add(lp);
+            final r = await _ratioOf(comp);
+            ratios.add(double.parse(r.toStringAsFixed(3)));
+          }
+        }
+      }
+
+      String? localAudioPath;
+      if (data.audioBytes != null) {
+        localAudioPath = await VMediaCache.saveBytes(
+          data.audioBytes!,
+          ext: data.audioExt,
+        );
+      }
+
+      final body = data.body;
+      final isSponsored = data.type == 'sponsored';
+      final link = data.link ?? '';
+
+      Map<String, dynamic>? pollMap;
+      if (data.pollOptions != null && data.pollOptions!.isNotEmpty) {
+        pollMap = {
+          'options': data.pollOptions,
+          'duration_days': 1,
+          'expires_at': DateTime.now()
+              .toUtc()
+              .add(const Duration(days: 1))
+              .toIso8601String(),
+        };
+      }
+
+      Map<String, dynamic>? meProfile;
+      try {
+        final p = await _sb
+            .from('profiles')
+            .select(
+                'display_name, username, avatar_url, is_verified, account_type, paid_verified_until')
+            .eq('id', uid)
+            .maybeSingle();
+        if (p != null) meProfile = Map<String, dynamic>.from(p);
+      } catch (_) {}
+
+      final profileMap = <String, dynamic>{
+        if (meProfile != null) ...meProfile,
+        'id': uid,
+        'display_name': meProfile?['display_name'] ?? '',
+        'avatar_url': meProfile?['avatar_url'],
+        'is_verified': true,
+        'account_type': 'official',
+      };
+
+      final optimistic = <String, dynamic>{
+        'id': optimisticId,
+        '_local_id': optimisticId,
+        '_pending': true,
+        'author_id': uid,
+        'body': body,
+        'link': link.isEmpty ? null : link,
+        'allow_comments': data.allowComments,
+        'allow_share': data.allowShare,
+        'image_urls': localPaths,
+        'image_ratios': ratios,
+        'video_url': videoLocalPath,
+        'video_duration_sec': videoDurationSec,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'game_tags': data.gameTags,
+        if (pollMap != null) 'poll': pollMap,
+        'liked': false,
+        'like_count': 0,
+        'comment_count': 0,
+        'is_sponsored': isSponsored,
+        'sponsor_type': isSponsored ? 'official' : null,
+        'sponsor_status': isSponsored ? 'pending' : null,
+        'sponsor_cta': data.cta,
+        'profiles': profileMap,
+      };
+
+      await OfflineCache.prependToList('home_posts', optimistic, maxItems: 80);
+      try {
+        await OfflineCache.prependToList('profile_posts_$uid', optimistic,
+            maxItems: 80);
+      } catch (_) {}
+
+      final payload = <String, dynamic>{
+        'optimistic_id': optimisticId,
+        'author_id': uid,
+        'body': body,
+        'link': link.isEmpty ? null : link,
+        'allow_comments': data.allowComments,
+        'allow_share': data.allowShare,
+        'image_local_paths': localPaths,
+        'image_ratios': ratios,
+        'game_tags': data.gameTags,
+        if (pollMap != null) 'poll': pollMap,
+        'audience': 'public',
+        'visibility': 'public',
+        'photo_bucket': 'post-images',
+        'audio_local_path': localAudioPath,
+        'audio_ext': data.audioExt,
+        'audio_mime': _audioTypes[data.audioExt] ?? 'audio/mp4',
+        'audio_name': data.audioName,
+        'author_profile': profileMap,
+        'is_sponsored': isSponsored,
+        if (isSponsored) 'sponsor_type': 'official',
+        if (isSponsored) 'sponsor_status': 'pending',
+        if (data.cta != null) 'sponsor_cta': data.cta,
+        if (data.objective != null) 'sponsor_objective': data.objective,
+        if (data.duration != null) 'sponsor_duration': data.duration,
+        if (data.targetGame != null && data.targetGame!.isNotEmpty)
+          'sponsor_target_game': data.targetGame,
+        if (data.targetCountry != null && data.targetCountry!.isNotEmpty)
+          'sponsor_target_country': data.targetCountry,
+        if (data.noteToAdmin != null && data.noteToAdmin!.isNotEmpty)
+          'sponsor_note': data.noteToAdmin,
+        if (videoLocalPath != null) 'video_local_path': videoLocalPath,
+        if (videoLocalPath != null)
+          'video_mime': videoMime ?? 'video/mp4',
+        if (videoLocalPath != null) 'video_ext': videoExt ?? 'mp4',
+        if (videoLocalPath != null) 'video_duration_sec': videoDurationSec,
+        if (videoLocalPath != null) 'video_trim_start_ms': 0,
+        if (videoLocalPath != null)
+          'video_trim_end_ms': ((videoDurationSec ?? 0) * 1000),
+      };
+
+      await OfflineCache.queueAction(type: 'post_media', payload: payload);
+      unawaited(VMediaOutbox.flush());
+
+      if (!mounted) return;
+      setState(() => _posting = false);
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _posting = false);
+        _snack('Could not prepare post: $e');
+      }
     }
   }
 
@@ -1519,7 +1718,7 @@ class _OfficialCreatePostScreenState extends State<OfficialCreatePostScreen> {
   }
 
   Widget _topBar() {
-    final canPost = _valid;
+    final canPost = _valid && !_posting;
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 6, 14, 4),
       child: Row(
@@ -1550,15 +1749,22 @@ class _OfficialCreatePostScreenState extends State<OfficialCreatePostScreen> {
                 color: canPost ? Colors.white : const Color(0xFF1E1E1E),
                 borderRadius: BorderRadius.circular(20),
               ),
-              child: Text(
-                'Post',
-                style: TextStyle(
-                  color:
-                      canPost ? Colors.black : const Color(0xFF777777),
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
+              child: _posting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.black),
+                    )
+                  : Text(
+                      'Post',
+                      style: TextStyle(
+                        color:
+                            canPost ? Colors.black : const Color(0xFF777777),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
             ),
           ),
         ],
@@ -1658,15 +1864,13 @@ class _OfficialCreatePostScreenState extends State<OfficialCreatePostScreen> {
                     Icon(
                       o.icon,
                       size: 15,
-                      color:
-                          _type == o.id ? Colors.black : Colors.white70,
+                      color: _type == o.id ? Colors.black : Colors.white70,
                     ),
                     const SizedBox(width: 6),
                     Text(
                       o.label,
                       style: TextStyle(
-                        color:
-                            _type == o.id ? Colors.black : Colors.white70,
+                        color: _type == o.id ? Colors.black : Colors.white70,
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                       ),
