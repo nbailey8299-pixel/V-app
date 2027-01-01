@@ -462,3 +462,4 @@ class _OfficialProfileScreenState extends State<OfficialProfileScreen> {
       ),
     );
   }
+}
