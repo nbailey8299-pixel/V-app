@@ -2,11 +2,9 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-
 import '../offline_cache.dart';
 import '../v_image_crop.dart';
 import '../v_media_fast.dart';
@@ -27,6 +25,7 @@ class _Pic {
     required this.bytes,
     required this.ratio,
   });
+
   final Uint8List origBytes;
   final double origRatio;
   Uint8List bytes;
@@ -92,22 +91,19 @@ class _CommunityCreatePostScreenState
   final _scrimText = TextEditingController();
   final _eventText = TextEditingController();
   final _targetSearch = TextEditingController();
-
   final _customRoleCtrl = TextEditingController();
   final _rankCtrl = TextEditingController();
   final _regionCtrl = TextEditingController();
-
   final _scrimGameCtrl = TextEditingController();
   final _scrimFormatCtrl = TextEditingController();
   final _scrimRegionCtrl = TextEditingController();
-
   final _eventWhereCtrl = TextEditingController();
   final _eventPrizeCtrl = TextEditingController();
-
   final List<TextEditingController> _pollOpts = [
     TextEditingController(),
     TextEditingController(),
   ];
+
   String _pollDuration = '24h';
   bool _pollMultiple = false;
   bool _pollAnonymous = false;
@@ -117,17 +113,14 @@ class _CommunityCreatePostScreenState
   XFile? _videoFile;
   String? _stickerPath;
   bool _stickerIsVideo = false;
-
   List<String> _rolesNeeded = [];
   String _scrimFormat = '';
   DateTime? _eventWhen;
   DateTime? _scheduledAt;
-
   List<String> _gameTags = [];
   List<String> _gameOptions = [];
-
   Map<String, dynamic>? _targetCommunity;
-  List> _communityChoices = [];
+  List<Map<String, dynamic>> _communityChoices = [];
 
   bool _pinToCommunity = false;
   bool _isAnnouncement = false;
@@ -135,7 +128,6 @@ class _CommunityCreatePostScreenState
   bool _allowShare = true;
   bool _crossPostProfile = false;
   bool _membersOnly = false;
-
   bool _posting = false;
   bool _draftLoaded = false;
 
@@ -200,7 +192,6 @@ class _CommunityCreatePostScreenState
           .eq('community_id', widget.communityId)
           .eq('user_id', _uid)
           .maybeSingle();
-
       int count = 0;
       try {
         final ov = await _sb
@@ -210,7 +201,6 @@ class _CommunityCreatePostScreenState
             .maybeSingle();
         count = (ov?['member_count'] as num?)?.toInt() ?? 0;
       } catch (_) {}
-
       if (!mounted) return;
       setState(() {
         if (c != null) {
@@ -307,6 +297,7 @@ class _CommunityCreatePostScreenState
         'title': _title.text,
         'text': _text.text,
         'pollQuestion': _pollQuestion.text,
+        'pollOptions': [for (final c in _pollOpts) c.text],
         'challengeText': _challengeText.text,
         'recruitText': _recruitText.text,
         'scrimText': _scrimText.text,
@@ -519,7 +510,8 @@ class _CommunityCreatePostScreenState
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.search, color: _grey, size: 18),
+                            const Icon(Icons.search,
+                                color: _grey, size: 18),
                             const SizedBox(width: 8),
                             Expanded(
                               child: TextField(
@@ -604,7 +596,7 @@ class _CommunityCreatePostScreenState
   }
 
   Future<void> _openTargetPicker() async {
-    List> list = [];
+    List<Map<String, dynamic>> list = [];
     try {
       final rows = await _sb
           .from('communities')
@@ -616,9 +608,8 @@ class _CommunityCreatePostScreenState
     } catch (_) {}
     if (!mounted) return;
     setState(() => _communityChoices = list);
-
     String q = '';
-    final picked = await showModalBottomSheet>(
+    final picked = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       backgroundColor: _panel,
       isScrollControlled: true,
@@ -662,7 +653,8 @@ class _CommunityCreatePostScreenState
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.search, color: _grey, size: 18),
+                            const Icon(Icons.search,
+                                color: _grey, size: 18),
                             const SizedBox(width: 8),
                             Expanded(
                               child: TextField(
@@ -775,8 +767,8 @@ class _CommunityCreatePostScreenState
 
   String _fmtDt(DateTime d) {
     const m = [
-      'Jan','Feb','Mar','Apr','May','Jun',
-      'Jul','Aug','Sep','Oct','Nov','Dec',
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
     ];
     final hh = d.hour.toString().padLeft(2, '0');
     final mm = d.minute.toString().padLeft(2, '0');
@@ -805,10 +797,10 @@ class _CommunityCreatePostScreenState
     final path =
         '$_uid/comm_${widget.communityId}_${DateTime.now().millisecondsSinceEpoch}_$idx.$ext';
     await _sb.storage.from('post-images').uploadBinary(
-          path,
-          bytes,
-          fileOptions: FileOptions(contentType: mime, upsert: true),
-        );
+      path,
+      bytes,
+      fileOptions: FileOptions(contentType: mime, upsert: true),
+    );
     return _sb.storage.from('post-images').getPublicUrl(path);
   }
 
@@ -825,10 +817,10 @@ class _CommunityCreatePostScreenState
     for (final b in buckets) {
       try {
         await _sb.storage.from(b).uploadBinary(
-              path,
-              bytes,
-              fileOptions: FileOptions(contentType: mime, upsert: true),
-            );
+          path,
+          bytes,
+          fileOptions: FileOptions(contentType: mime, upsert: true),
+        );
         return _sb.storage.from(b).getPublicUrl(path);
       } catch (e) {
         lastErr = e;
@@ -846,10 +838,10 @@ class _CommunityCreatePostScreenState
       final path =
           '$_uid/commstk_${widget.communityId}_${DateTime.now().millisecondsSinceEpoch}.$ext';
       await _sb.storage.from('post-images').uploadBinary(
-            path,
-            await f.readAsBytes(),
-            fileOptions: FileOptions(contentType: mime, upsert: true),
-          );
+        path,
+        await f.readAsBytes(),
+        fileOptions: FileOptions(contentType: mime, upsert: true),
+      );
       return _sb.storage.from('post-images').getPublicUrl(path);
     } catch (_) {
       return null;
@@ -897,12 +889,10 @@ class _CommunityCreatePostScreenState
       'event' => _eventText.text.trim(),
       _ => _text.text.trim(),
     };
-
     final title = _title.text.trim();
     final lines = <String>[];
     if (title.isNotEmpty) lines.add('$title\n');
     if (base.isNotEmpty) lines.add(base);
-
     if (_type == 'recruit') {
       if (_rolesNeeded.isNotEmpty) {
         lines.add('Roles needed: ${_rolesNeeded.join(', ')}');
@@ -936,11 +926,9 @@ class _CommunityCreatePostScreenState
       if (_pollMultiple) lines.add('Multi-select poll');
       if (_pollAnonymous) lines.add('Anonymous poll');
     }
-
     if (_scheduledAt != null && _type != 'scrim' && _type != 'event') {
       lines.add('Scheduled for: ${_fmtDt(_scheduledAt!)}');
     }
-
     return lines.join('\n').trim();
   }
 
@@ -956,10 +944,10 @@ class _CommunityCreatePostScreenState
             e.code == 'PGRST204' ||
             msg.contains('column');
         if (!missingCol) rethrow;
-
         // remove one unknown column if named, else strip extended keys
         final RegExpMatch? match =
-            RegExp(r"column ['\"]?([a-zA-Z0-9_]+)['\"]?").firstMatch(e.message);
+            RegExp("column [\"']?([a-zA-Z0-9_]+)[\"']?")
+                .firstMatch(e.message);
         if (match != null && match.group(1) != null) {
           final col = match.group(1)!;
           if (current.containsKey(col) && col != 'community_id') {
@@ -1003,7 +991,7 @@ class _CommunityCreatePostScreenState
 
     String postType = 'normal';
     String body = _composeBody();
-    List> pollOpts = [];
+    List<Map<String, String>> pollOpts = [];
     String? pollEndsAt;
     String? targetCid;
 
@@ -1119,7 +1107,6 @@ class _CommunityCreatePostScreenState
         if (pollEndsAt != null) 'poll_ends_at': pollEndsAt,
         if (targetCid != null) 'challenge_target_community_id': targetCid,
       };
-
       final payload = <String, dynamic>{
         ...basePayload,
         if (_title.text.trim().isNotEmpty) 'title': _title.text.trim(),
@@ -1352,10 +1339,12 @@ class _CommunityCreatePostScreenState
                 Expanded(
                   child: TextField(
                     controller: _pollOpts[i],
-                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                    style:
+                        const TextStyle(color: Colors.white, fontSize: 14),
                     decoration: InputDecoration(
                       hintText: 'Option ${i + 1}',
-                      hintStyle: const TextStyle(color: _grey, fontSize: 13.5),
+                      hintStyle:
+                          const TextStyle(color: _grey, fontSize: 13.5),
                       filled: true,
                       fillColor: _panel,
                       contentPadding: const EdgeInsets.symmetric(
@@ -1386,7 +1375,8 @@ class _CommunityCreatePostScreenState
                 style: TextStyle(color: _soft, fontSize: 12.5)),
           ),
         const SizedBox(height: 8),
-        const Text('Duration', style: TextStyle(color: _grey, fontSize: 11.5)),
+        const Text('Duration',
+            style: TextStyle(color: _grey, fontSize: 11.5)),
         const SizedBox(height: 6),
         Wrap(
           spacing: 8,
@@ -1453,7 +1443,8 @@ class _CommunityCreatePostScreenState
         children: [
           Expanded(
             child: Text(label,
-                style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                style:
+                    const TextStyle(color: Colors.white70, fontSize: 12)),
           ),
           Transform.scale(
             scale: 0.72,
@@ -1490,7 +1481,8 @@ class _CommunityCreatePostScreenState
                 if (t != null)
                   CommunityAvatar(url: t['avatar_url']?.toString(), size: 36)
                 else
-                  const Icon(Icons.groups_2_outlined, color: _grey, size: 26),
+                  const Icon(Icons.groups_2_outlined,
+                      color: _grey, size: 26),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -1500,7 +1492,8 @@ class _CommunityCreatePostScreenState
                     style: TextStyle(
                       color: t == null ? _grey : Colors.white,
                       fontSize: 14,
-                      fontWeight: t == null ? FontWeight.w400 : FontWeight.w600,
+                      fontWeight:
+                          t == null ? FontWeight.w400 : FontWeight.w600,
                     ),
                   ),
                 ),
@@ -1583,7 +1576,8 @@ class _CommunityCreatePostScreenState
                               color: Colors.white, fontSize: 11.5)),
                       const SizedBox(width: 5),
                       GestureDetector(
-                        onTap: () => setState(() => _rolesNeeded.remove(r)),
+                        onTap: () =>
+                            setState(() => _rolesNeeded.remove(r)),
                         child:
                             const Icon(Icons.close, color: _grey, size: 13),
                       ),
@@ -1599,8 +1593,10 @@ class _CommunityCreatePostScreenState
             Expanded(
               child: TextField(
                 controller: _customRoleCtrl,
-                style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                decoration: _inputDec('Add custom role (e.g. Driver, Striker)'),
+                style:
+                    const TextStyle(color: Colors.white, fontSize: 13.5),
+                decoration:
+                    _inputDec('Add custom role (e.g. Driver, Striker)'),
                 onSubmitted: (_) => _addCustomRole(),
               ),
             ),
@@ -1621,7 +1617,8 @@ class _CommunityCreatePostScreenState
             Expanded(
               child: TextField(
                 controller: _rankCtrl,
-                style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                style:
+                    const TextStyle(color: Colors.white, fontSize: 13.5),
                 decoration: _inputDec('Rank / Level (optional)'),
               ),
             ),
@@ -1629,7 +1626,8 @@ class _CommunityCreatePostScreenState
             Expanded(
               child: TextField(
                 controller: _regionCtrl,
-                style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                style:
+                    const TextStyle(color: Colors.white, fontSize: 13.5),
                 decoration: _inputDec('Region / Timezone (optional)'),
               ),
             ),
@@ -1663,8 +1661,9 @@ class _CommunityCreatePostScreenState
                   padding:
                       const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                   decoration: BoxDecoration(
-                    color:
-                        _scrimFormat == f ? const Color(0xFF222226) : _panel,
+                    color: _scrimFormat == f
+                        ? const Color(0xFF222226)
+                        : _panel,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
                         color: _scrimFormat == f ? Colors.white : _border),
@@ -1692,8 +1691,10 @@ class _CommunityCreatePostScreenState
             Expanded(
               child: TextField(
                 controller: _scrimFormatCtrl,
-                style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                decoration: _inputDec('Custom format (e.g. 10v10, 1v1)'),
+                style:
+                    const TextStyle(color: Colors.white, fontSize: 13.5),
+                decoration:
+                    _inputDec('Custom format (e.g. 10v10, 1v1)'),
                 onSubmitted: (_) => _addScrimFormat(),
               ),
             ),
@@ -1736,7 +1737,8 @@ class _CommunityCreatePostScreenState
                               ? 'When (optional)'
                               : _fmtDt(_scheduledAt!),
                           style: TextStyle(
-                            color: _scheduledAt == null ? _grey : Colors.white,
+                            color:
+                                _scheduledAt == null ? _grey : Colors.white,
                             fontSize: 13,
                           ),
                         ),
@@ -1750,7 +1752,8 @@ class _CommunityCreatePostScreenState
             Expanded(
               child: TextField(
                 controller: _scrimRegionCtrl,
-                style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                style:
+                    const TextStyle(color: Colors.white, fontSize: 13.5),
                 decoration: _inputDec('Region (optional)'),
               ),
             ),
@@ -1904,7 +1907,8 @@ class _CommunityCreatePostScreenState
             const SizedBox(width: 10),
             Expanded(
               child: Text(label,
-                  style: const TextStyle(color: Colors.white, fontSize: 13.5)),
+                  style:
+                      const TextStyle(color: Colors.white, fontSize: 13.5)),
             ),
             Transform.scale(
               scale: 0.8,
@@ -1933,13 +1937,14 @@ class _CommunityCreatePostScreenState
         children: [
           row(Icons.push_pin_outlined, 'Pin to community', _pinToCommunity,
               (v) => setState(() => _pinToCommunity = v)),
-          row(Icons.campaign_outlined, 'Mark as announcement', _isAnnouncement,
-              (v) => setState(() => _isAnnouncement = v)),
+          row(Icons.campaign_outlined, 'Mark as announcement',
+              _isAnnouncement, (v) => setState(() => _isAnnouncement = v)),
           row(Icons.mode_comment_outlined, 'Allow comments', _allowComments,
               (v) => setState(() => _allowComments = v)),
           row(Icons.share_outlined, 'Allow share', _allowShare,
               (v) => setState(() => _allowShare = v)),
-          row(Icons.person_outline, 'Cross-post to profile', _crossPostProfile,
+          row(Icons.person_outline, 'Cross-post to profile',
+              _crossPostProfile,
               (v) => setState(() => _crossPostProfile = v)),
           row(Icons.lock_outline, 'Members only', _membersOnly,
               (v) => setState(() => _membersOnly = v)),
@@ -2012,8 +2017,8 @@ class _CommunityCreatePostScreenState
               children: [
                 for (final g in _gameTags)
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                       color: const Color(0xFF1B1F27),
                       borderRadius: BorderRadius.circular(10),
@@ -2057,7 +2062,8 @@ class _CommunityCreatePostScreenState
       return const Scaffold(
         backgroundColor: _bg,
         body: Center(
-          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+          child:
+              CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
         ),
       );
     }
@@ -2103,7 +2109,8 @@ class _CommunityCreatePostScreenState
                     behavior: HitTestBehavior.opaque,
                     child: const Padding(
                       padding: EdgeInsets.all(8),
-                      child: Icon(Icons.close, color: Colors.white, size: 22),
+                      child: Icon(Icons.close,
+                          color: Colors.white, size: 22),
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -2142,7 +2149,9 @@ class _CommunityCreatePostScreenState
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: canSubmit ? Colors.white : const Color(0xFF1B1B1F),
+                        color: canSubmit
+                            ? Colors.white
+                            : const Color(0xFF1B1B1F),
                         borderRadius: BorderRadius.circular(17),
                       ),
                       child: _posting
@@ -2177,9 +2186,10 @@ class _CommunityCreatePostScreenState
                       spacing: 8,
                       runSpacing: 8,
                       children: [
+                        _typeChip('normal', 'Photos / Text',
+                            Icons.photo_outlined),
                         _typeChip(
-                            'normal', 'Photos / Text', Icons.photo_outlined),
-                        _typeChip('poll', 'Poll', Icons.bar_chart_rounded),
+                            'poll', 'Poll', Icons.bar_chart_rounded),
                         _typeChip('challenge', 'Vs Community',
                             Icons.sports_kabaddi_outlined),
                         _typeChip(
@@ -2209,7 +2219,8 @@ class _CommunityCreatePostScreenState
                           fontWeight: FontWeight.w600),
                       decoration: const InputDecoration(
                         hintText: 'Title (optional)',
-                        hintStyle: TextStyle(color: _grey, fontSize: 15),
+                        hintStyle:
+                            TextStyle(color: _grey, fontSize: 15),
                         counterText: '',
                         border: InputBorder.none,
                       ),
@@ -2223,7 +2234,8 @@ class _CommunityCreatePostScreenState
                             color: Colors.white, fontSize: 15),
                         decoration: const InputDecoration(
                           hintText: 'Ask a question...',
-                          hintStyle: TextStyle(color: _grey, fontSize: 15),
+                          hintStyle:
+                              TextStyle(color: _grey, fontSize: 15),
                           border: InputBorder.none,
                         ),
                       ),
@@ -2240,7 +2252,8 @@ class _CommunityCreatePostScreenState
                             color: Colors.white, fontSize: 15),
                         decoration: const InputDecoration(
                           hintText: 'Say something to them...',
-                          hintStyle: TextStyle(color: _grey, fontSize: 14.5),
+                          hintStyle:
+                              TextStyle(color: _grey, fontSize: 14.5),
                           border: InputBorder.none,
                         ),
                       ),
@@ -2255,8 +2268,10 @@ class _CommunityCreatePostScreenState
                         style: const TextStyle(
                             color: Colors.white, fontSize: 15),
                         decoration: const InputDecoration(
-                          hintText: 'Describe who you are recruiting...',
-                          hintStyle: TextStyle(color: _grey, fontSize: 14.5),
+                          hintText:
+                              'Describe who you are recruiting...',
+                          hintStyle:
+                              TextStyle(color: _grey, fontSize: 14.5),
                           border: InputBorder.none,
                         ),
                       ),
@@ -2271,8 +2286,10 @@ class _CommunityCreatePostScreenState
                         style: const TextStyle(
                             color: Colors.white, fontSize: 15),
                         decoration: const InputDecoration(
-                          hintText: 'Match details / notes (optional)...',
-                          hintStyle: TextStyle(color: _grey, fontSize: 14.5),
+                          hintText:
+                              'Match details / notes (optional)...',
+                          hintStyle:
+                              TextStyle(color: _grey, fontSize: 14.5),
                           border: InputBorder.none,
                         ),
                       ),
@@ -2288,7 +2305,8 @@ class _CommunityCreatePostScreenState
                             color: Colors.white, fontSize: 15),
                         decoration: const InputDecoration(
                           hintText: 'Event details...',
-                          hintStyle: TextStyle(color: _grey, fontSize: 14.5),
+                          hintStyle:
+                              TextStyle(color: _grey, fontSize: 14.5),
                           border: InputBorder.none,
                         ),
                       ),
@@ -2304,7 +2322,8 @@ class _CommunityCreatePostScreenState
                             color: Colors.white, fontSize: 15),
                         decoration: const InputDecoration(
                           hintText: 'Caption...',
-                          hintStyle: TextStyle(color: _grey, fontSize: 14.5),
+                          hintStyle:
+                              TextStyle(color: _grey, fontSize: 14.5),
                           border: InputBorder.none,
                         ),
                       ),
@@ -2318,7 +2337,8 @@ class _CommunityCreatePostScreenState
                             color: Colors.white, fontSize: 15.5),
                         decoration: const InputDecoration(
                           hintText: 'Write a community post...',
-                          hintStyle: TextStyle(color: _grey, fontSize: 15),
+                          hintStyle:
+                              TextStyle(color: _grey, fontSize: 15),
                           border: InputBorder.none,
                         ),
                       ),
@@ -2380,7 +2400,9 @@ class _CommunityCreatePostScreenState
                                     color: Colors.white70, size: 15),
                                 const SizedBox(width: 6),
                                 Text(
-                                  _stickerPath == null ? 'Sticker' : 'Sticker ✓',
+                                  _stickerPath == null
+                                      ? 'Sticker'
+                                      : 'Sticker ✓',
                                   style: const TextStyle(
                                       color: Colors.white, fontSize: 12),
                                 ),
@@ -2393,7 +2415,8 @@ class _CommunityCreatePostScreenState
                     const SizedBox(height: 14),
                     GestureDetector(
                       onTap: () async {
-                        final d = await _pickDateTime(initial: _scheduledAt);
+                        final d =
+                            await _pickDateTime(initial: _scheduledAt);
                         if (d != null) setState(() => _scheduledAt = d);
                       },
                       child: Container(
@@ -2441,7 +2464,8 @@ class _CommunityCreatePostScreenState
                     Center(
                       child: Text(
                         'Posting to $_communityName',
-                        style: const TextStyle(color: _grey, fontSize: 11.5),
+                        style: const TextStyle(
+                            color: _grey, fontSize: 11.5),
                       ),
                     ),
                   ],
