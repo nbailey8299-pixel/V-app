@@ -1,7 +1,6 @@
 // community_posts_screen.dart
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-
 import 'community_create_post_screen.dart';
 import 'home_widgets.dart' show PostCard, vToast;
 
@@ -26,11 +25,10 @@ class CommunityPostsScreen extends StatefulWidget {
 
 class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
   final _sb = Supabase.instance.client;
-
   bool _loading = true;
   bool _canPost = false;
   String? _error;
-  List> _posts = [];
+  List<Map<String, dynamic>> _posts = [];
   Map<String, dynamic> _community = {};
 
   String get _me => _sb.auth.currentUser?.id ?? '';
@@ -168,7 +166,8 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
               final pid = v['post_id'].toString();
               final oid = v['option_id'].toString();
               countsByPost.putIfAbsent(pid, () => {});
-              countsByPost[pid]![oid] = (countsByPost[pid]![oid] ?? 0) + 1;
+              countsByPost[pid]![oid] =
+                  (countsByPost[pid]![oid] ?? 0) + 1;
               if (v['user_id'].toString() == _me) myVotes[pid] = oid;
             }
           } catch (_) {}
@@ -176,7 +175,8 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
 
         final challengeIds = [
           for (final p in rows)
-            if ((p['post_type'] ?? 'normal') == 'challenge') p['id'].toString()
+            if ((p['post_type'] ?? 'normal') == 'challenge')
+              p['id'].toString()
         ];
         Map<String, Map<String, dynamic>> chMap = {};
         Map<String, Map<String, dynamic>> targetCommMap = {};
@@ -189,7 +189,8 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
                 .inFilter('post_id', challengeIds);
             chMap = {
               for (final r in chRows)
-                r['post_id'].toString(): Map<String, dynamic>.from(r as Map),
+                r['post_id'].toString():
+                    Map<String, dynamic>.from(r as Map),
             };
             final toIds = {
               for (final r in chRows)
@@ -214,7 +215,8 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
           p['profiles'] = profMap[p['author_id'].toString()];
           p['communities'] = _community;
           p['liked'] = likedSet.contains(id);
-          p['like_count'] = (statsMap[id]?['like_count'] as num?)?.toInt() ?? 0;
+          p['like_count'] =
+              (statsMap[id]?['like_count'] as num?)?.toInt() ?? 0;
           p['comment_count'] =
               (statsMap[id]?['comment_count'] as num?)?.toInt() ?? 0;
           p['is_sponsored'] = p['is_sponsored'] == true ||
@@ -275,9 +277,8 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final title = (widget.communityName ?? _community['name'] ?? 'Community')
-        .toString();
-
+    final title =
+        (widget.communityName ?? _community['name'] ?? 'Community').toString();
     return Scaffold(
       backgroundColor: _bg,
       appBar: AppBar(
