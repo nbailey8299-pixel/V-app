@@ -292,7 +292,11 @@ class _HomeScreenState extends State<HomeScreen> {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        Icon(Icons.notifications_none_rounded, size: 22, color: color),
+        Icon(
+          on ? Icons.notifications_rounded : Icons.notifications_none_rounded,
+          size: 22,
+          color: color,
+        ),
         if (_hasUnread)
           Positioned(
             right: -1,
@@ -324,7 +328,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 active: _index == 0,
               ),
               CommsScreen(),
-              const SearchScreen(),
+              const _ClipsSoon(),
               const NotificationsPage(),
               const TradeScreen(),
             ],
@@ -391,16 +395,17 @@ class _HomeScreenState extends State<HomeScreen> {
                   builder: (color, on) => VCommsIcon(
                     size: 19,
                     color: color,
+                    filled: on,
                   ),
                 ),
                 _nav(
-                  Icons.search_rounded,
-                  Icons.search_rounded,
-                  'Search',
+                  Icons.play_circle_outline_rounded,
+                  Icons.play_circle_rounded,
+                  'Clips',
                   () => _switchTab(2),
                   on: _index == 2,
                   builder: (color, on) =>
-                      _BigCircleSearchIcon(size: 24, color: color),
+                      _ClipsIcon(size: 22, color: color, filled: on),
                 ),
                 _nav(
                   Icons.notifications_none_rounded,
@@ -417,7 +422,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   () => _switchTab(4),
                   on: _index == 4,
                   builder: (color, on) =>
-                      _ThinStoreIcon(size: 22, color: color),
+                      _ThinStoreIcon(size: 22, color: color, filled: on),
                 ),
               ],
             ),
@@ -470,21 +475,27 @@ class _BigCircleSearchPainter extends CustomPainter {
 }
 
 class _ThinStoreIcon extends StatelessWidget {
-  const _ThinStoreIcon({this.size = 22, this.color = Colors.white});
+  const _ThinStoreIcon({
+    this.size = 22,
+    this.color = Colors.white,
+    this.filled = false,
+  });
   final double size;
   final Color color;
+  final bool filled;
 
   @override
   Widget build(BuildContext context) => SizedBox(
         width: size,
         height: size,
-        child: CustomPaint(painter: _ThinStorePainter(color)),
+        child: CustomPaint(painter: _ThinStorePainter(color, filled)),
       );
 }
 
 class _ThinStorePainter extends CustomPainter {
-  const _ThinStorePainter(this.color);
+  const _ThinStorePainter(this.color, [this.filled = false]);
   final Color color;
+  final bool filled;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -514,13 +525,127 @@ class _ThinStorePainter extends CustomPainter {
       ..lineTo(s * 0.40, s * 0.68)
       ..lineTo(s * 0.60, s * 0.68)
       ..lineTo(s * 0.60, s * 0.86);
+    if (filled) {
+      final fill = Paint()
+        ..color = color
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true;
+      canvas.saveLayer(Offset.zero & size, Paint());
+      canvas.drawPath(awning, fill);
+      canvas.drawPath(awning, paint);
+      canvas.drawRect(Rect.fromLTRB(s * 0.14, s * 0.47, s * 0.86, s * 0.86), fill);
+      canvas.drawRect(
+        Rect.fromLTRB(s * 0.40, s * 0.68, s * 0.60, s * 0.87),
+        Paint()..blendMode = BlendMode.clear,
+      );
+      canvas.restore();
+      return;
+    }
     canvas.drawPath(awning, paint);
     canvas.drawPath(body, paint);
   }
 
   @override
   bool shouldRepaint(covariant _ThinStorePainter old) =>
-      old.color != color;
+      old.color != color || old.filled != filled;
+}
+
+/// Clips tab icon: a rounded square with a play triangle.
+/// Filled (colour inside) while the tab is open.
+class _ClipsIcon extends StatelessWidget {
+  const _ClipsIcon({
+    this.size = 22,
+    this.color = Colors.white,
+    this.filled = false,
+  });
+  final double size;
+  final Color color;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(painter: _ClipsPainter(color, filled)),
+      );
+}
+
+class _ClipsPainter extends CustomPainter {
+  const _ClipsPainter(this.color, this.filled);
+  final Color color;
+  final bool filled;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width;
+    final box = RRect.fromRectAndRadius(
+      Rect.fromLTRB(s * 0.10, s * 0.14, s * 0.90, s * 0.86),
+      Radius.circular(s * 0.20),
+    );
+    final tri = Path()
+      ..moveTo(s * 0.42, s * 0.34)
+      ..lineTo(s * 0.67, s * 0.50)
+      ..lineTo(s * 0.42, s * 0.66)
+      ..close();
+    final line = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = s * 0.065
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..isAntiAlias = true;
+    if (filled) {
+      canvas.saveLayer(Offset.zero & size, Paint());
+      canvas.drawRRect(
+        box,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.fill
+          ..isAntiAlias = true,
+      );
+      canvas.drawRRect(box, line);
+      canvas.drawPath(tri, Paint()..blendMode = BlendMode.clear);
+      canvas.restore();
+      return;
+    }
+    canvas.drawRRect(box, line);
+    canvas.drawPath(tri, line);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ClipsPainter old) =>
+      old.color != color || old.filled != filled;
+}
+
+/// Placeholder until Clips (and Live inside it) are built.
+class _ClipsSoon extends StatelessWidget {
+  const _ClipsSoon();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Material(
+      color: Colors.black,
+      child: SafeArea(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _ClipsIcon(size: 56, color: Color(0xFF3A3A3A)),
+              SizedBox(height: 16),
+              Text('Clips',
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700)),
+              SizedBox(height: 6),
+              Text('Short gameplay clips are coming soon.',
+                  style: TextStyle(color: _grey, fontSize: 13)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _OfflineNotice extends StatelessWidget {
@@ -1381,6 +1506,14 @@ class _HomeFeedState extends State<_HomeFeed>
     );
   }
 
+  Future<void> _openSearch() async {
+    HapticFeedback.selectionClick();
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const SearchScreen()),
+    );
+  }
+
   Future<void> _openLive() async {
     HapticFeedback.selectionClick();
     if (!mounted) return;
@@ -1403,25 +1536,10 @@ class _HomeFeedState extends State<_HomeFeed>
                 alignment: Alignment.centerLeft,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: _openLive,
+                  onTap: _openSearch,
                   child: const Padding(
                     padding: EdgeInsets.all(6),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _LiveDot(),
-                        SizedBox(width: 5),
-                        Text(
-                          'Live',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.2,
-                          ),
-                        ),
-                      ],
-                    ),
+                    child: _BigCircleSearchIcon(size: 24, color: Colors.white),
                   ),
                 ),
               ),
