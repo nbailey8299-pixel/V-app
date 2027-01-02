@@ -1146,7 +1146,7 @@ class _CommunityCreatePostScreenState
               .eq('author_id', _uid)
               .eq('community_id', widget.communityId);
           final row = await (body.isEmpty
-                  ? baseLookup.isFilter('body', 'is', null)
+                  ? baseLookup.isFilter('body', null)
                   : baseLookup.eq('body', body))
               .order('created_at', ascending: false)
               .limit(1)
