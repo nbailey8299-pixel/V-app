@@ -1123,10 +1123,10 @@ class _CommunityJoinButtonState extends State<_CommunityJoinButton> {
       behavior: HitTestBehavior.opaque,
       onTap: _busy || _pending ? null : _join,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
           color: isJoinAction ? _vBlue : const Color(0xFF1B1F27),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: isJoinAction ? _vBlue : _lineSoft,
           ),
@@ -1135,8 +1135,9 @@ class _CommunityJoinButtonState extends State<_CommunityJoinButton> {
           _busy ? '...' : label,
           style: TextStyle(
             color: isJoinAction ? Colors.white : _soft,
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: FontWeight.w700,
+            height: 1.1,
           ),
         ),
       ),
@@ -1622,12 +1623,14 @@ class PostCard extends StatelessWidget {
     required this.mine,
     required this.onChanged,
     this.hideHeader = false,
+    this.showCommunityJoinButton = true,
   });
 
   final Map<String, dynamic> post;
   final bool mine;
   final Future<void> Function() onChanged;
   final bool hideHeader;
+  final bool showCommunityJoinButton;
 
   Future<void> _cancelPending(BuildContext context) async {
     final id = post['id'].toString();
@@ -2090,13 +2093,15 @@ class PostCard extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 2),
-              _CommunityJoinButton(
-                communityId: communityId ?? '',
-                isPrivate: isPrivate,
-                initialMember: post['community_is_member'] == true,
-                initialPending: post['community_request_pending'] == true,
-              ),
+              if (showCommunityJoinButton) ...[
+                const SizedBox(height: 2),
+                _CommunityJoinButton(
+                  communityId: communityId ?? '',
+                  isPrivate: isPrivate,
+                  initialMember: post['community_is_member'] == true,
+                  initialPending: post['community_request_pending'] == true,
+                ),
+              ],
             ],
           ),
         ],

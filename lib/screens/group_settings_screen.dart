@@ -4,7 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../offline_cache.dart';
 import 'chat_screen.dart' show ChatAvatar;
-import 'community_widgets.dart' show commBannerOpacity;
+import 'community_tab.dart' show commBannerOpacity;
 
 const _grey = Color(0xFF8A8A8A);
 const _soft = Color(0xFFD5DAE3);

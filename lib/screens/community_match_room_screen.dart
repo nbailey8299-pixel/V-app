@@ -1,3 +1,4 @@
+// community_match_room_screen.dart
 import 'dart:async';
 import 'dart:io';
 
@@ -57,7 +58,7 @@ class _CommunityMatchRoomScreenState
   bool _isAdminTo = false;
   bool _canEditRules = false;
 
-  String _mode = 'spectator';
+  String _mode = 'spectator'; // spectator | captain | ref
   bool _sendingComment = false;
   String? _pendingImageUrl;
   bool _uploadingImage = false;
@@ -75,6 +76,25 @@ class _CommunityMatchRoomScreenState
 
   bool get _ended => _challenge?['ended_at'] != null;
 
+  bool _isSideAdmin(String cid) => cid == _fromId ? _isAdminFrom : _isAdminTo;
+
+  bool _canCallOutSide(String cid) {
+    if (_ended) return false;
+    if (_mode == 'ref') return _isRef;
+    if (_mode == 'captain') return _isSideAdmin(cid);
+    return false;
+  }
+
+  bool get _canScoreNow => _mode == 'ref' && _isRef && !_ended;
+
+  bool _canRemovePlayer(String cid, String uid) {
+    if (_ended) return false;
+    if (_mode != 'captain') return false;
+    if (!_isSideAdmin(cid)) return false;
+    if (uid == _me) return false;
+    return true;
+  }
+
   int _totalFor(String communityId) {
     var sum = 0;
     for (final p in _players) {
@@ -91,8 +111,8 @@ class _CommunityMatchRoomScreenState
         .toList();
     int rank(String r) => r == 'captain' ? 0 : (r == 'star' ? 1 : 2);
     list.sort((a, b) {
-      final r = rank(a['slot_role'].toString()).compareTo(
-          rank(b['slot_role'].toString()));
+      final r = rank(a['slot_role'].toString())
+          .compareTo(rank(b['slot_role'].toString()));
       if (r != 0) return r;
       return (a['created_at'] ?? '')
           .toString()
@@ -159,9 +179,7 @@ class _CommunityMatchRoomScreenState
         .select()
         .eq('post_id', widget.postId)
         .maybeSingle();
-    if (ch == null) {
-      throw 'Challenge not found';
-    }
+    if (ch == null) throw 'Challenge not found';
     _challenge = Map<String, dynamic>.from(ch as Map);
 
     final cids = [_fromId, _toId].where((e) => e.isNotEmpty).toList();
@@ -381,9 +399,8 @@ class _CommunityMatchRoomScreenState
   }
 
   Future<void> _callOutPlayer(String communityId) async {
-    final isSideAdmin = communityId == _fromId ? _isAdminFrom : _isAdminTo;
-    if (!(_isRef || isSideAdmin)) {
-      vToast(context, 'Only captains/admins or the $_modTitle can call out players');
+    if (!_canCallOutSide(communityId)) {
+      vToast(context, 'Not allowed in this view');
       return;
     }
     if (_ended) {
@@ -397,9 +414,7 @@ class _CommunityMatchRoomScreenState
         .eq('community_id', communityId)
         .eq('status', 'active');
 
-    final existing = {
-      for (final p in _players) p['user_id'].toString(),
-    };
+    final existing = {for (final p in _players) p['user_id'].toString()};
 
     final candidates = <Map<String, dynamic>>[];
     for (final r in rows) {
@@ -486,71 +501,219 @@ class _CommunityMatchRoomScreenState
 
   Future<void> _assignHost() async {
     if (!(_canEditRules || _isRef)) {
-      vToast(context, 'Only community admins or V Admin can assign a ${_modTitle}');
+      vToast(context,
+          'Only community admins or V Admin can assign a ${_modTitle}');
       return;
     }
-    final titleCtrl = TextEditingController(text: _modTitle);
-    final hostIdCtrl = TextEditingController(
-        text: (_challenge?['referee_id'] ?? '').toString());
 
-    final ok = await showDialog<bool>(
+    // Load members of both communities
+    List<Map<String, dynamic>> candidates = [];
+    try {
+      final ids = [_fromId, _toId].where((e) => e.isNotEmpty).toList();
+      if (ids.isNotEmpty) {
+        final rows = await _sb
+            .from('community_members')
+            .select(
+                'user_id, community_id, profiles!user_id(username, display_name, avatar_url)')
+            .inFilter('community_id', ids)
+            .eq('status', 'active');
+        final seen = <String>{};
+        for (final r in rows) {
+          final uid = r['user_id'].toString();
+          if (!seen.add(uid)) continue;
+          final pr = r['profiles'] as Map?;
+          final cid = r['community_id'].toString();
+          final commName = cid == _fromId
+              ? (_fromComm['name'] ?? 'Team A').toString()
+              : (_toComm['name'] ?? 'Team B').toString();
+          candidates.add({
+            'user_id': uid,
+            'username': pr?['username']?.toString() ?? 'user',
+            'display_name': pr?['display_name']?.toString() ?? 'Member',
+            'avatar_url': pr?['avatar_url']?.toString(),
+            'community': commName,
+          });
+        }
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
+
+    final titleCtrl = TextEditingController(text: _modTitle);
+    String search = '';
+
+    final picked = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: _card2,
-        title: const Text('Assign Host',
-            style: TextStyle(color: Colors.white, fontSize: 17)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleCtrl,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(
-                labelText: 'Title (Host / Judge)',
-                labelStyle: TextStyle(color: _grey),
+      backgroundColor: _card2,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final filtered = search.trim().isEmpty
+              ? candidates
+              : candidates
+                  .where((c) =>
+                      (c['display_name'] ?? '')
+                          .toString()
+                          .toLowerCase()
+                          .contains(search.trim().toLowerCase()) ||
+                      (c['username'] ?? '')
+                          .toString()
+                          .toLowerCase()
+                          .contains(search.trim().toLowerCase()))
+                  .toList();
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: SizedBox(
+                height: MediaQuery.of(ctx).size.height * 0.72,
+                child: Column(
+                  children: [
+                    const SizedBox(height: 12),
+                    Text('Assign ${_modTitle}',
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 10),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: TextField(
+                        controller: titleCtrl,
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 14),
+                        decoration: InputDecoration(
+                          labelText: 'Title (Host / Judge)',
+                          labelStyle: const TextStyle(color: _grey),
+                          filled: true,
+                          fillColor: _card,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: _card,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: _line),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.search, color: _grey, size: 18),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                onChanged: (v) =>
+                                    setLocal(() => search = v),
+                                style: const TextStyle(
+                                    color: Colors.white, fontSize: 14),
+                                decoration: const InputDecoration(
+                                  hintText: 'Search members...',
+                                  hintStyle:
+                                      TextStyle(color: _grey, fontSize: 13),
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? const Center(
+                              child: Text('No members found.',
+                                  style: TextStyle(color: _grey)),
+                            )
+                          : ListView.builder(
+                              itemCount: filtered.length,
+                              itemBuilder: (_, i) {
+                                final c = filtered[i];
+                                final currentRef =
+                                    (_challenge?['referee_id'] ?? '')
+                                            .toString() ==
+                                        c['user_id'].toString();
+                                return ListTile(
+                                  leading: VAvatar(
+                                      url: c['avatar_url']?.toString(),
+                                      size: 38),
+                                  title: Text(
+                                    c['display_name'].toString(),
+                                    style: const TextStyle(
+                                        color: Colors.white, fontSize: 14),
+                                  ),
+                                  subtitle: Text(
+                                    '@${c['username']} • ${c['community']}',
+                                    style: const TextStyle(
+                                        color: _grey, fontSize: 11.5),
+                                  ),
+                                  trailing: currentRef
+                                      ? const Icon(Icons.check_circle,
+                                          color: _green, size: 20)
+                                      : const Icon(Icons.chevron_right,
+                                          color: _grey),
+                                  onTap: () =>
+                                      Navigator.pop(ctx, c),
+                                );
+                              },
+                            ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () => Navigator.pop(ctx, null),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                side: const BorderSide(color: _line),
+                              ),
+                              child: const Text('Cancel'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: hostIdCtrl,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(
-                labelText: 'Host User UID',
-                labelStyle: TextStyle(color: _grey),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel', style: TextStyle(color: _grey)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.white, foregroundColor: Colors.black),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save'),
-          ),
-        ],
+          );
+        },
       ),
     );
 
-    if (ok != true) return;
-    final uid = hostIdCtrl.text.trim();
-    if (uid.isEmpty) return;
+    final title = titleCtrl.text.trim().isEmpty
+        ? 'Host'
+        : titleCtrl.text.trim();
+    titleCtrl.dispose();
+
+    if (picked == null) return;
 
     try {
       await _sb.rpc('challenge_assign_referee', params: {
         'p_post_id': widget.postId,
-        'p_referee_id': uid,
-        'p_moderator_title': titleCtrl.text.trim().isEmpty
-            ? 'Host'
-            : titleCtrl.text.trim(),
+        'p_referee_id': picked['user_id'],
+        'p_moderator_title': title,
       });
       await _loadAll();
       if (mounted) setState(() {});
-      vToast(context, 'Host assigned');
+      vToast(context, '$_modTitle assigned');
     } catch (_) {
       if (mounted) vToast(context, 'Could not assign host');
     }
@@ -617,7 +780,8 @@ class _CommunityMatchRoomScreenState
             'No emulators, hacks, or unverified subs. Screenshot proof must be uploaded in the comments if a dispute arises.')
         .toString();
 
-    final game = (_challenge?['match_game'] ?? 'Call of Duty: Mobile').toString();
+    final game =
+        (_challenge?['match_game'] ?? 'Call of Duty: Mobile').toString();
     final format = (_challenge?['match_format'] ?? 'BO3').toString();
 
     await showModalBottomSheet<void>(
@@ -814,7 +978,15 @@ class _CommunityMatchRoomScreenState
       ),
     );
 
-    if (ok != true) return;
+    if (ok != true) {
+      gameCtrl.dispose();
+      formatCtrl.dispose();
+      titleCtrl.dispose();
+      r1Ctrl.dispose();
+      r2Ctrl.dispose();
+      r3Ctrl.dispose();
+      return;
+    }
     try {
       await _sb.rpc('challenge_update_rules', params: {
         'p_post_id': widget.postId,
@@ -834,6 +1006,13 @@ class _CommunityMatchRoomScreenState
       vToast(context, 'Rules updated');
     } catch (_) {
       if (mounted) vToast(context, 'Could not save rules');
+    } finally {
+      gameCtrl.dispose();
+      formatCtrl.dispose();
+      titleCtrl.dispose();
+      r1Ctrl.dispose();
+      r2Ctrl.dispose();
+      r3Ctrl.dispose();
     }
   }
 
@@ -924,7 +1103,8 @@ class _CommunityMatchRoomScreenState
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.6)),
         actions: [
-          if (_canEditRules || _isRef)
+          if ((_mode == 'ref' && _isRef) ||
+              (_mode == 'captain' && (_isAdminFrom || _isAdminTo)))
             IconButton(
               tooltip: 'Assign $_modTitle',
               onPressed: _assignHost,
@@ -1016,7 +1196,7 @@ class _CommunityMatchRoomScreenState
       child: Row(
         children: [
           tab('spectator', 'Spectator', true),
-          tab('captain', 'Team Captain', _isAdminFrom || _isAdminTo || _isRef),
+          tab('captain', 'Team Captain', _isAdminFrom || _isAdminTo),
           tab('ref', _modTitle, _isRef),
         ],
       ),
@@ -1028,18 +1208,17 @@ class _CommunityMatchRoomScreenState
     final toName = (_toComm['name'] ?? 'Team B').toString();
     final fromCount = (_fromComm['member_count'] as num?)?.toInt() ??
         _sidePlayers(_fromId).length;
-    final toCount = (_toComm['member_count'] as num?)?.toInt() ??
-        _sidePlayers(_toId).length;
+    final toCount =
+        (_toComm['member_count'] as num?)?.toInt() ?? _sidePlayers(_toId).length;
     final aPts = _totalFor(_fromId);
     final bPts = _totalFor(_toId);
     final status = _ended
         ? 'MATCH ENDED'
-        : ((_challenge?['status'] ?? 'accepted')
-                .toString()
-                .toUpperCase());
+        : ((_challenge?['status'] ?? 'accepted').toString().toUpperCase());
     final refId = (_challenge?['referee_id'] ?? '').toString();
 
-    final game = (_challenge?['match_game'] ?? 'Call of Duty: Mobile').toString();
+    final game =
+        (_challenge?['match_game'] ?? 'Call of Duty: Mobile').toString();
     final format = (_challenge?['match_format'] ?? 'BO3').toString();
 
     return Container(
@@ -1211,7 +1390,6 @@ class _CommunityMatchRoomScreenState
   Widget _stageAudioBar() {
     final speakers = _speakers;
     final isSpeaker = speakers.any((s) => s['user_id'] == _me);
-    final listenersCount = speakers.isEmpty ? 0 : (100 + _comments.length * 3);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -1229,7 +1407,7 @@ class _CommunityMatchRoomScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'GENERAL CALL • ${speakers.length} speakers • $listenersCount listening',
+                  'GENERAL CALL • ${speakers.length} speakers',
                   style: const TextStyle(
                       color: Colors.white,
                       fontSize: 11.5,
@@ -1270,7 +1448,6 @@ class _CommunityMatchRoomScreenState
   Widget _lineupsSection() {
     final sideA = _sidePlayers(_fromId);
     final sideB = _sidePlayers(_toId);
-    final mod = _mode;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1287,95 +1464,126 @@ class _CommunityMatchRoomScreenState
             Text(
               _ended
                   ? 'Match ended'
-                  : mod == 'ref'
+                  : _mode == 'ref'
                       ? 'Score & eliminate controls active'
-                      : mod == 'captain'
+                      : _mode == 'captain'
                           ? 'Tap + to call out players'
                           : 'Viewing as Spectator',
               style: const TextStyle(color: _grey, fontSize: 10.5),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: _sideColumn(_fromId, sideA, mod)),
-            const SizedBox(width: 10),
-            Expanded(child: _sideColumn(_toId, sideB, mod)),
-          ],
-        ),
+        const SizedBox(height: 12),
+        _teamSection(_fromId, sideA),
+        const SizedBox(height: 16),
+        _teamSection(_toId, sideB),
       ],
     );
   }
 
-  Widget _sideColumn(
-      String communityId, List<Map<String, dynamic>> list, String mod) {
-    final comm = communityId == _fromId ? _fromComm : _toComm;
+  Widget _teamSection(String cid, List<Map<String, dynamic>> list) {
+    final comm = cid == _fromId ? _fromComm : _toComm;
     final name = (comm['name'] ?? 'Community').toString();
     final count = (comm['member_count'] as num?)?.toInt() ?? list.length;
+    final total = _totalFor(cid);
     final full = list.length >= 5;
+    final canCall = _canCallOutSide(cid) && !full && !_ended;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            VAvatar(url: comm['avatar_url']?.toString(), size: 20),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(name,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 2),
-        Text('$count members',
-            style: const TextStyle(color: _grey, fontSize: 10.5)),
-        const SizedBox(height: 8),
-        for (final p in list) _playerCard(p, mod),
-        if (!full && !_ended)
-          GestureDetector(
-            onTap: () => _callOutPlayer(communityId),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-              decoration: BoxDecoration(
-                color: _card,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: _line),
-              ),
-              child: const Row(
-                children: [
-                  Icon(Icons.add, color: _grey, size: 16),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _card,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              VAvatar(url: comm['avatar_url']?.toString(), size: 30),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        Text('Call out Player',
-                            style: TextStyle(
-                                color: Colors.white70,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600)),
-                        Text('(Empty slot)',
-                            style: TextStyle(color: _grey, fontSize: 10)),
+                        Flexible(
+                          child: Text(name,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700)),
+                        ),
+                        if (comm['is_verified'] == true) ...[
+                          const SizedBox(width: 5),
+                          const VerifiedBadge(size: 13),
+                        ],
                       ],
                     ),
-                  ),
-                ],
+                    Text('$count members',
+                        style: const TextStyle(color: _grey, fontSize: 11)),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1A1A1A),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: _line),
+                ),
+                child: Text('$total pts',
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+          if (canCall) ...[
+            const SizedBox(height: 12),
+            GestureDetector(
+              onTap: () => _callOutPlayer(cid),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                decoration: BoxDecoration(
+                  color: _card2,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: _line),
+                ),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.add, color: _grey, size: 18),
+                    SizedBox(width: 8),
+                    Text('Call out Player',
+                        style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600)),
+                  ],
+                ),
               ),
             ),
-          ),
-      ],
+          ],
+          if (list.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: Text('No players called out yet.',
+                  style: TextStyle(color: _grey.withOpacity(0.8), fontSize: 12)),
+            )
+          else
+            for (final p in list) _playerCard(cid, p),
+        ],
+      ),
     );
   }
 
-  Widget _playerCard(Map<String, dynamic> p, String mod) {
+  Widget _playerCard(String cid, Map<String, dynamic> p) {
     final uid = p['user_id'].toString();
     final prof = _profiles[uid];
     final name = _nameOf(uid);
@@ -1384,135 +1592,144 @@ class _CommunityMatchRoomScreenState
     final pts = (p['points'] as num?)?.toInt() ?? 0;
     final eliminated = p['eliminated'] == true;
     final isCapt = role == 'captain';
-    final canScore = mod == 'ref' && !_ended;
-    final canManageCaptain = mod == 'captain' &&
-        !_ended &&
-        (uid != _me || _isAdminFrom || _isAdminTo);
+    final canScore = _canScoreNow;
+    final canRemove = _canRemovePlayer(cid, uid);
     final badge = verifiedBadgeFor(prof, size: 12);
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(9),
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: _card,
-        borderRadius: BorderRadius.circular(10),
+        color: _card2,
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(
-            color: eliminated ? _red.withOpacity(0.6) : _line),
+            color: eliminated ? _red.withOpacity(0.5) : _line),
       ),
-      child: Column(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              VAvatar(url: prof?['avatar_url']?.toString(), size: 26),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          VAvatar(url: prof?['avatar_url']?.toString(), size: 38),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Text(isCapt ? '[CPT] ' : '[STAR] ',
-                            style: TextStyle(
-                                color: isCapt ? _gold : _grey,
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w800)),
-                        Flexible(
-                          child: Text('@$handle',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: eliminated ? _grey : Colors.white,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                decoration: eliminated
-                                    ? TextDecoration.lineThrough
-                                    : null,
-                              )),
-                        ),
-                        if (badge != null) ...[
-                          const SizedBox(width: 3),
-                          badge,
-                        ],
-                      ],
-                    ),
-                    if (name != handle)
-                      Text(name,
-                          maxLines: 1,
+                    Text(isCapt ? '[CPT] ' : '[STAR] ',
+                        style: TextStyle(
+                            color: isCapt ? _gold : _grey,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800)),
+                    Flexible(
+                      child: Text('@$handle',
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: _grey, fontSize: 9.5)),
+                          style: TextStyle(
+                            color: eliminated ? _grey : Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            decoration: eliminated
+                                ? TextDecoration.lineThrough
+                                : null,
+                          )),
+                    ),
+                    if (badge != null) ...[
+                      const SizedBox(width: 4),
+                      badge,
+                    ],
                   ],
                 ),
-              ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1A1A1A),
-                  borderRadius: BorderRadius.circular(7),
-                  border: Border.all(color: _line),
-                ),
-                child: Text('$pts pts',
-                    style: TextStyle(
-                        color: eliminated ? _grey : Colors.white,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700)),
-              ),
-            ],
-          ),
-          if (eliminated)
-            Padding(
-              padding: const EdgeInsets.only(top: 5, left: 2),
-              child: Text('ELIMINATED BY ${_modTitle.toUpperCase()}',
-                  style: const TextStyle(
-                      color: _red,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.4)),
-            ),
-          if (canScore) ...[
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                _scoreBtn(Icons.remove, () => _adjustPoints(p['id'], -1)),
-                const SizedBox(width: 6),
-                _scoreBtn(Icons.add, () => _adjustPoints(p['id'], 1)),
-                const Spacer(),
-                GestureDetector(
-                  onTap: () => _toggleEliminated(p),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: eliminated
-                          ? const Color(0xFF1A1A1A)
-                          : _red.withOpacity(0.18),
-                      borderRadius: BorderRadius.circular(7),
-                      border: Border.all(
-                          color: eliminated ? _line : _red.withOpacity(0.6)),
-                    ),
-                    child: Text(
-                      eliminated ? 'Restore' : 'Elim',
-                      style: TextStyle(
-                          color: eliminated ? _grey : _red,
+                if (name != handle) ...[
+                  const SizedBox(height: 2),
+                  Text(name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: _grey, fontSize: 11)),
+                ],
+                if (eliminated) ...[
+                  const SizedBox(height: 6),
+                  Text('ELIMINATED BY ${_modTitle.toUpperCase()}',
+                      style: const TextStyle(
+                          color: _red,
                           fontSize: 9.5,
-                          fontWeight: FontWeight.w700),
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.4)),
+                ],
+                if (canScore) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      _scoreBtn(Icons.remove, () => _adjustPoints(p['id'], -1)),
+                      const SizedBox(width: 8),
+                      _scoreBtn(Icons.add, () => _adjustPoints(p['id'], 1)),
+                      const Spacer(),
+                      GestureDetector(
+                        onTap: () => _toggleEliminated(p),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: eliminated
+                                ? const Color(0xFF1A1A1A)
+                                : _red.withOpacity(0.18),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                                color: eliminated
+                                    ? _line
+                                    : _red.withOpacity(0.6)),
+                          ),
+                          child: Text(
+                            eliminated ? 'Restore' : 'Eliminate',
+                            style: TextStyle(
+                                color: eliminated ? _grey : _red,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (canRemove) ...[
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: GestureDetector(
+                      onTap: () => _removePlayer(p['id'].toString()),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: _red.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: _red.withOpacity(0.4)),
+                        ),
+                        child: const Text('Remove',
+                            style: TextStyle(
+                                color: _red,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700)),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
-          ] else if (canManageCaptain && !eliminated) ...[
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerRight,
-              child: GestureDetector(
-                onTap: () => _removePlayer(p['id'].toString()),
-                child: const Text('Remove',
-                    style: TextStyle(color: _red, fontSize: 10)),
-              ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A1A1A),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: _line),
             ),
-          ],
+            child: Text('$pts pts',
+                style: TextStyle(
+                    color: eliminated ? _grey : Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700)),
+          ),
         ],
       ),
     );
@@ -1522,14 +1739,14 @@ class _CommunityMatchRoomScreenState
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 24,
-        height: 24,
+        width: 28,
+        height: 28,
         decoration: BoxDecoration(
           color: const Color(0xFF1B1F27),
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(7),
           border: Border.all(color: _line),
         ),
-        child: Icon(icon, color: Colors.white, size: 14),
+        child: Icon(icon, color: Colors.white, size: 15),
       ),
     );
   }

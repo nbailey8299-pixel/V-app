@@ -1,3 +1,4 @@
+// community_posts_screen.dart
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -61,7 +62,6 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
         };
       }
 
-      // Can post if owner/admin
       bool canPost = false;
       try {
         final mem = await _sb
@@ -74,7 +74,6 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
         canPost = role == 'owner' || role == 'admin';
       } catch (_) {}
 
-      // member count
       try {
         final ov = await _sb
             .from('community_overview')
@@ -150,7 +149,6 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
           } catch (_) {}
         }
 
-        // Poll votes
         final pollIds = [
           for (final p in rows)
             if ((p['post_type'] ?? 'normal') == 'poll') p['id'].toString()
@@ -173,7 +171,6 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
           } catch (_) {}
         }
 
-        // Challenge info for challenge posts
         final challengeIds = [
           for (final p in rows)
             if ((p['post_type'] ?? 'normal') == 'challenge') p['id'].toString()
@@ -347,6 +344,7 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
                                 post: p,
                                 mine: p['author_id'].toString() == _me,
                                 onChanged: _load,
+                                showCommunityJoinButton: false,
                               ),
                           ],
                         ),

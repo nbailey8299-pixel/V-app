@@ -1,3 +1,4 @@
+// community_info_screen.dart
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,10 @@ import 'profile_screen.dart';
 
 const _grey = Color(0xFF8A8A8A);
 const _red = Color(0xFFF43F5E);
+const _gold = Color(0xFFE0A24A);
+
+const _minMembers = 5000;
+const _minDays = 90;
 
 String _date(String iso) {
   final t = DateTime.tryParse(iso)?.toLocal();
@@ -109,6 +114,11 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
         _muted = me['muted'] == true;
         _loading = false;
       });
+
+      if (_isAdmin) {
+        await _loadJoinRequests();
+        if (mounted) setState(() {});
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _loading = false);
@@ -117,25 +127,72 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     }
   }
 
-  Future<void> _loadNotifications() async {
-    _joinRequests = [];
-    _postNotifications = [];
+  Future<void> _loadJoinRequests() async {
+    if (!_isAdmin) return;
+    try {
+      final rows = await _sb
+          .from('community_join_requests')
+          .select(
+              'id, user_id, created_at, profiles!user_id(username, display_name, avatar_url)')
+          .eq('community_id', widget.communityId)
+          .eq('status', 'pending')
+          .order('created_at', ascending: false);
+      _joinRequests = [
+        for (final r in rows) Map<String, dynamic>.from(r as Map)
+      ];
+    } catch (_) {}
+  }
 
-    if (_isAdmin) {
-      try {
-        final rows = await _sb
-            .from('community_join_requests')
-            .select(
-                'id, user_id, created_at, profiles!user_id(username, display_name, avatar_url)')
-            .eq('community_id', widget.communityId)
-            .eq('status', 'pending')
-            .order('created_at', ascending: false);
-        _joinRequests = [
-          for (final r in rows) Map<String, dynamic>.from(r as Map)
-        ];
-      } catch (_) {}
+  Future<void> _approveRequest(Map<String, dynamic> r) async {
+    try {
+      await _sb.rpc('approve_community_request',
+          params: {'p_req_id': r['id']});
+      await _load();
+      _toast('Approved');
+    } catch (_) {
+      _toast('Could not approve.');
     }
+  }
 
+  Future<void> _rejectRequest(Map<String, dynamic> r) async {
+    try {
+      await _sb.rpc('reject_community_request',
+          params: {'p_req_id': r['id']});
+      await _load();
+      _toast('Rejected');
+    } catch (_) {
+      _toast('Could not reject.');
+    }
+  }
+
+  Future<Map<String, Map<String, dynamic>>> _profilesFor(
+      Iterable<String> ids) async {
+    final list = ids.where((e) => e.isNotEmpty).toSet().toList();
+    if (list.isEmpty) return {};
+    try {
+      final profs = await _sb
+          .from('profiles')
+          .select('id, username, display_name, avatar_url')
+          .inFilter('id', list);
+      return {
+        for (final p in profs)
+          p['id'].toString(): Map<String, dynamic>.from(p as Map),
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  String? _uidOf(Map<String, dynamic> row) {
+    for (final k in ['user_id', 'author_id', 'reposter_id', 'sender_id']) {
+      final v = row[k];
+      if (v != null && v.toString().isNotEmpty) return v.toString();
+    }
+    return null;
+  }
+
+  Future<void> _loadNotifications() async {
+    _postNotifications = [];
     try {
       final posts = await _sb
           .from('posts')
@@ -148,124 +205,105 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
         for (final p in posts)
           p['id'].toString(): (p['body'] ?? '').toString(),
       };
-      if (postIds.isNotEmpty) {
-        // Likes
-        try {
-          final likes = await _sb
-              .from('post_likes')
-              .select('post_id, user_id, created_at')
-              .inFilter('post_id', postIds)
-              .order('created_at', ascending: false)
-              .limit(30);
-          final uids =
-              [for (final l in likes) l['user_id'].toString()].toSet().toList();
-          Map<String, Map<String, dynamic>> profMap = {};
-          if (uids.isNotEmpty) {
-            final profs = await _sb
-                .from('profiles')
-                .select('id, username, display_name, avatar_url')
-                .inFilter('id', uids);
-            profMap = {
-              for (final p in profs)
-                p['id'].toString(): Map<String, dynamic>.from(p as Map),
-            };
-          }
-          for (final l in likes) {
-            final u = profMap[l['user_id'].toString()];
-            _postNotifications.add({
-              'id': 'like_${l['post_id']}_${l['user_id']}',
-              'kind': 'like',
-              'name': (u?['display_name'] ?? u?['username'] ?? 'Someone')
-                  .toString(),
-              'avatar_url': u?['avatar_url'],
-              'text': 'liked a post',
-              'post_body': postMap[l['post_id'].toString()] ?? '',
-              'created_at': l['created_at'],
-            });
-          }
-        } catch (_) {}
+      if (postIds.isEmpty) return;
 
-        // Comments
-        try {
-          final comments = await _sb
-              .from('comments')
-              .select('id, post_id, author_id, body, created_at')
-              .inFilter('post_id', postIds)
-              .order('created_at', ascending: false)
-              .limit(30);
-          final uids = [for (final c in comments) c['author_id'].toString()]
-              .toSet()
-              .toList();
-          Map<String, Map<String, dynamic>> profMap = {};
-          if (uids.isNotEmpty) {
-            final profs = await _sb
-                .from('profiles')
-                .select('id, username, display_name, avatar_url')
-                .inFilter('id', uids);
-            profMap = {
-              for (final p in profs)
-                p['id'].toString(): Map<String, dynamic>.from(p as Map),
-            };
-          }
-          for (final c in comments) {
-            final u = profMap[c['author_id'].toString()];
-            _postNotifications.add({
-              'id': 'comment_${c['id']}',
-              'kind': 'comment',
-              'name': (u?['display_name'] ?? u?['username'] ?? 'Someone')
-                  .toString(),
-              'avatar_url': u?['avatar_url'],
-              'text': 'commented: ${(c['body'] ?? '').toString()}',
-              'post_body': postMap[c['post_id'].toString()] ?? '',
-              'created_at': c['created_at'],
-            });
-          }
-        } catch (_) {}
+      // Likes
+      try {
+        final likes = await _sb
+            .from('post_likes')
+            .select('*')
+            .inFilter('post_id', postIds)
+            .order('created_at', ascending: false)
+            .limit(30);
+        final rows = [
+          for (final l in likes) Map<String, dynamic>.from(l as Map)
+        ];
+        final profMap = await _profilesFor(
+            rows.map((l) => _uidOf(l) ?? ''));
+        for (final l in rows) {
+          final uid = _uidOf(l) ?? '';
+          final u = profMap[uid];
+          _postNotifications.add({
+            'id': 'like_${l['post_id']}_$uid',
+            'kind': 'like',
+            'name': (u?['display_name'] ?? u?['username'] ?? 'Someone')
+                .toString(),
+            'avatar_url': u?['avatar_url'],
+            'text': 'liked a post',
+            'post_body': postMap[l['post_id'].toString()] ?? '',
+            'created_at': l['created_at'],
+          });
+        }
+      } catch (_) {}
 
-        // Reposts
-        try {
-          final reposts = await _sb
-              .from('reposts')
-              .select('post_id, user_id, created_at')
-              .inFilter('post_id', postIds)
-              .order('created_at', ascending: false)
-              .limit(30);
-          final uids =
-              [for (final r in reposts) r['user_id'].toString()].toSet().toList();
-          Map<String, Map<String, dynamic>> profMap = {};
-          if (uids.isNotEmpty) {
-            final profs = await _sb
-                .from('profiles')
-                .select('id, username, display_name, avatar_url')
-                .inFilter('id', uids);
-            profMap = {
-              for (final p in profs)
-                p['id'].toString(): Map<String, dynamic>.from(p as Map),
-            };
-          }
-          for (final r in reposts) {
-            final u = profMap[r['user_id'].toString()];
-            _postNotifications.add({
-              'id': 'repost_${r['post_id']}_${r['user_id']}',
-              'kind': 'repost',
-              'name': (u?['display_name'] ?? u?['username'] ?? 'Someone')
-                  .toString(),
-              'avatar_url': u?['avatar_url'],
-              'text': 'reposted your post',
-              'post_body': postMap[r['post_id'].toString()] ?? '',
-              'created_at': r['created_at'],
-            });
-          }
-        } catch (_) {}
-      }
+      // Comments
+      try {
+        final comments = await _sb
+            .from('comments')
+            .select('*')
+            .inFilter('post_id', postIds)
+            .order('created_at', ascending: false)
+            .limit(30);
+        final rows = [
+          for (final c in comments) Map<String, dynamic>.from(c as Map)
+        ];
+        final profMap = await _profilesFor(
+            rows.map((c) => _uidOf(c) ?? ''));
+        for (final c in rows) {
+          final uid = _uidOf(c) ?? '';
+          final u = profMap[uid];
+          final body = (c['body'] ?? '').toString().trim();
+          _postNotifications.add({
+            'id': 'comment_${c['id']}',
+            'kind': 'comment',
+            'name': (u?['display_name'] ?? u?['username'] ?? 'Someone')
+                .toString(),
+            'avatar_url': u?['avatar_url'],
+            'text': body.isEmpty ? 'commented' : 'commented: $body',
+            'post_body': postMap[c['post_id'].toString()] ?? '',
+            'created_at': c['created_at'],
+          });
+        }
+      } catch (_) {}
+
+      // Reposts / shares
+      try {
+        final reposts = await _sb
+            .from('reposts')
+            .select('*')
+            .inFilter('post_id', postIds)
+            .order('created_at', ascending: false)
+            .limit(30);
+        final rows = [
+          for (final r in reposts) Map<String, dynamic>.from(r as Map)
+        ];
+        final profMap = await _profilesFor(
+            rows.map((r) => _uidOf(r) ?? ''));
+        for (final r in rows) {
+          final uid = _uidOf(r) ?? '';
+          final u = profMap[uid];
+          _postNotifications.add({
+            'id': 'repost_${r['post_id']}_$uid',
+            'kind': 'repost',
+            'name': (u?['display_name'] ?? u?['username'] ?? 'Someone')
+                .toString(),
+            'avatar_url': u?['avatar_url'],
+            'text': 'reposted / shared a post',
+            'post_body': postMap[r['post_id'].toString()] ?? '',
+            'created_at': r['created_at'],
+          });
+        }
+      } catch (_) {}
     } catch (_) {}
 
-    _postNotifications
-        .sort((a, b) => b['created_at'].toString().compareTo(a['created_at'].toString()));
+    _postNotifications.sort((a, b) =>
+        b['created_at'].toString().compareTo(a['created_at'].toString()));
   }
 
   Future<void> _showNotifications() async {
-    await showModalBottomSheet(
+    await _loadNotifications();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFF14171B),
@@ -275,72 +313,40 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
       builder: (sheet) => StatefulBuilder(
         builder: (sheetCtx, setSheet) => SafeArea(
           child: SizedBox(
-            height: MediaQuery.of(context).size.height * 0.75,
-            child: FutureBuilder<void>(
-              future: _loadNotifications(),
-              builder: (context, snap) {
-                if (snap.connectionState != ConnectionState.done) {
-                  return const Center(
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white),
-                  );
-                }
-                final all = [
-                  for (final r in _joinRequests)
-                    {
-                      'kind': 'join',
-                      'id': 'join_${r['id']}',
-                      'raw': r,
-                    },
-                  for (final n in _postNotifications)
-                    {
-                      'kind': n['kind'],
-                      'id': n['id'],
-                      'raw': n,
-                    },
-                ].where((n) => !_hiddenNotificationIds.contains(n['id'])).toList()
-                  ..sort((a, b) {
-                    final ka = a['kind'] == 'join'
-                        ? (a['raw'] as Map)['created_at']
-                        : (a['raw'] as Map)['created_at'];
-                    final kb = b['kind'] == 'join'
-                        ? (b['raw'] as Map)['created_at']
-                        : (b['raw'] as Map)['created_at'];
-                    final pa = _pinnedNotificationIds.contains(a['id']);
-                    final pb = _pinnedNotificationIds.contains(b['id']);
-                    if (pa != pb) return pa ? -1 : 1;
-                    return '$kb'.compareTo('$ka');
-                  });
-
-                return Column(children: [
-                  const SizedBox(height: 12),
-                  const Text('Community notifications',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 8),
-                  Expanded(
-                    child: all.isEmpty
-                        ? const Center(
-                            child: Text('No notifications yet.',
-                                style: TextStyle(color: _grey)),
-                          )
-                        : ListView(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            children: [
-                              for (final n in all)
-                                _notificationTile(n['kind'] as String,
-                                    n['raw'] as Map<String, dynamic>,
-                                    n['id'] as String, () {
-                                  setSheet(() {});
-                                }),
-                            ],
-                          ),
-                  ),
-                ]);
-              },
-            ),
+            height: MediaQuery.of(sheetCtx).size.height * 0.75,
+            child: Column(children: [
+              const SizedBox(height: 12),
+              const Text('Community notifications',
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              Expanded(
+                child: _postNotifications
+                        .where((n) =>
+                            !_hiddenNotificationIds.contains(n['id']))
+                        .toList()
+                        .isEmpty
+                    ? const Center(
+                        child: Text('No notifications yet.',
+                            style: TextStyle(color: _grey)),
+                      )
+                    : ListView(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        children: [
+                          for (final n in _postNotifications)
+                            if (!_hiddenNotificationIds.contains(n['id']))
+                              _notificationTile(
+                                n['kind'].toString(),
+                                Map<String, dynamic>.from(n),
+                                n['id'].toString(),
+                                () => setSheet(() {}),
+                              ),
+                        ],
+                      ),
+              ),
+            ]),
           ),
         ),
       ),
@@ -390,16 +396,6 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
       refresh();
     }
 
-    if (kind == 'join') {
-      return HoldDetector(
-        onHold: onHold,
-        child: _joinRequestRow(raw, () {
-          _loadNotifications();
-          refresh();
-        }, pinned: pinned),
-      );
-    }
-
     final name = raw['name']?.toString() ?? 'Someone';
     final text = raw['text']?.toString() ?? '';
     final avatar = raw['avatar_url']?.toString();
@@ -436,58 +432,133 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     );
   }
 
-  Widget _joinRequestRow(Map<String, dynamic> r, VoidCallback onDone,
-      {bool pinned = false}) {
-    final p = r['profiles'] as Map?;
-    final name = (p?['display_name'] ?? p?['username'] ?? 'V user').toString();
-    return ListTile(
-      leading: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          VAvatar(url: p?['avatar_url']?.toString(), size: 40),
-          if (pinned)
-            const Positioned(
-              right: -4,
-              top: -4,
-              child: Icon(Icons.push_pin, color: Colors.white, size: 13),
-            ),
-        ],
+  Widget _reqBtn({
+    required IconData icon,
+    required Color bg,
+    required Color fg,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(
+          color: bg,
+          shape: BoxShape.circle,
+          border: Border.all(color: const Color(0xFF2E2E33)),
+        ),
+        child: Icon(icon, color: fg, size: 16),
       ),
-      title: Text(name,
-          style: const TextStyle(
-              color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
-      subtitle: const Text('wants to join',
-          style: TextStyle(color: _grey, fontSize: 12)),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.check_circle_outline, color: Colors.white),
-            onPressed: () async {
-              try {
-                await _sb.rpc('approve_community_request',
-                    params: {'p_req_id': r['id']});
-                onDone();
-                _toast('Approved');
-              } catch (_) {
-                _toast('Could not approve.');
-              }
-            },
+    );
+  }
+
+  Future<void> _openJoinRequests() async {
+    await _loadJoinRequests();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF14171B),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(sheetCtx).size.height * 0.7,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 12),
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF3A3A3A),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      _joinRequests.isEmpty
+                          ? 'Join requests'
+                          : 'Join requests (${_joinRequests.length})',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                if (_joinRequests.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text('No pending requests',
+                        style: TextStyle(color: _grey, fontSize: 13)),
+                  )
+                else
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.only(bottom: 12),
+                      itemCount: _joinRequests.length,
+                      itemBuilder: (_, i) {
+                        final r = _joinRequests[i];
+                        final p = r['profiles'] as Map?;
+                        final name =
+                            (p?['display_name'] ?? p?['username'] ?? 'V user')
+                                .toString();
+                        return ListTile(
+                          dense: true,
+                          leading: VAvatar(
+                              url: p?['avatar_url']?.toString(), size: 38),
+                          title: Text(
+                            name,
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 14),
+                          ),
+                          subtitle: const Text('wants to join',
+                              style:
+                                  TextStyle(color: _grey, fontSize: 11.5)),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _reqBtn(
+                                icon: Icons.check_rounded,
+                                bg: Colors.white,
+                                fg: Colors.black,
+                                onTap: () async {
+                                  await _approveRequest(r);
+                                  setSheet(() {});
+                                },
+                              ),
+                              const SizedBox(width: 8),
+                              _reqBtn(
+                                icon: Icons.close_rounded,
+                                bg: const Color(0xFF23232A),
+                                fg: Colors.white,
+                                onTap: () async {
+                                  await _rejectRequest(r);
+                                  setSheet(() {});
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
           ),
-          IconButton(
-            icon: const Icon(Icons.cancel_outlined, color: _grey),
-            onPressed: () async {
-              try {
-                await _sb.rpc('reject_community_request',
-                    params: {'p_req_id': r['id']});
-                onDone();
-                _toast('Rejected');
-              } catch (_) {
-                _toast('Could not reject.');
-              }
-            },
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -640,21 +711,64 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     ]));
   }
 
+  Widget _reqRow(String label, String value, bool done) {
+    return Row(
+      children: [
+        Icon(done ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
+            color: done ? Colors.white : _grey, size: 19),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(label,
+              style: const TextStyle(color: Colors.white, fontSize: 13)),
+        ),
+        Text(value,
+            style: TextStyle(
+              color: done ? Colors.white : Colors.white70,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            )),
+      ],
+    );
+  }
+
   Future<void> _verification() async {
-    Map<String, dynamic>? status;
+    bool isPlatformAdmin = false;
     try {
       final r = await _sb.rpc('community_verification_status',
           params: {'p_cid': widget.communityId});
-      status = Map<String, dynamic>.from(r as Map);
+      final m = Map<String, dynamic>.from(r as Map);
+      isPlatformAdmin = m['is_platform_admin'] == true;
     } catch (_) {}
 
-    if (!mounted) return;
-    final verified = _c['is_verified'] == true;
-    final eligible = status?['eligible'] == true;
-    final isPlatformAdmin = status?['is_platform_admin'] == true;
-    final members = (status?['members'] as num?)?.toInt() ?? 0;
-    final tournaments = (status?['tournaments'] as num?)?.toInt() ?? 0;
+    final members = (int.tryParse('${_stats['current'] ?? _members.length}') ??
+        _members.length);
+    int played = 0;
+    try {
+      final t = await _sb
+          .from('tournaments')
+          .select('id')
+          .eq('community_id', widget.communityId);
+      played = (t as List).length;
+    } catch (_) {}
 
+    final createdIso =
+        (_c['created_at'] ?? _stats['created_at'] ?? '').toString();
+    final created = DateTime.tryParse(createdIso);
+    final ageDays = created == null
+        ? 0
+        : DateTime.now().difference(created.toLocal()).inDays;
+
+    final hasAvatar = (_c['avatar_url'] ?? '').toString().trim().isNotEmpty;
+    final hasDesc = (_c['description'] ?? '').toString().trim().isNotEmpty;
+
+    final okMembers = members >= _minMembers;
+    final okPlayed = played >= 1;
+    final okAge = ageDays >= _minDays;
+    final okProfile = hasAvatar && hasDesc;
+    final eligible = okMembers && okPlayed && okAge && okProfile;
+    final verified = _c['is_verified'] == true;
+
+    if (!mounted) return;
     _sheet(Column(mainAxisSize: MainAxisSize.min, children: [
       const Icon(Icons.verified, color: Color(0xFF3B9BFF), size: 44),
       const SizedBox(height: 12),
@@ -680,9 +794,16 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
           ),
           child: Column(
             children: [
-              _reqRow('Active members', members, 75, members >= 75),
+              _reqRow('Members', '$members / $_minMembers', okMembers),
               const SizedBox(height: 10),
-              _reqRow('Tournaments played', tournaments, 20, tournaments >= 20),
+              _reqRow('Play tournaments', 'Played: $played', okPlayed),
+              const SizedBox(height: 10),
+              _reqRow('Community age', '$ageDays / $_minDays days', okAge),
+              const SizedBox(height: 10),
+              _reqRow(
+                  'Profile setup',
+                  hasAvatar && hasDesc ? 'Done' : 'Set avatar & description',
+                  okProfile),
             ],
           ),
         ),
@@ -692,20 +813,38 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
             width: double.infinity,
             child: FilledButton(
               style: FilledButton.styleFrom(
-                  backgroundColor: kCommAccent, foregroundColor: Colors.black),
+                  backgroundColor: Colors.white, foregroundColor: Colors.black),
               onPressed: () {
                 Navigator.pop(context);
-                _buyVerification();
+                _requestVerification();
               },
-              child: const Text('Buy verification'),
+              child: const Text('Request verification',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
             ),
           )
         else
           const Text(
-            'Hit both requirements to unlock verification.',
+            'Meet all requirements to request verification.',
             textAlign: TextAlign.center,
             style: TextStyle(color: _grey, fontSize: 12.5),
           ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: _gold,
+              side: const BorderSide(color: _gold),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+            onPressed: () {
+              Navigator.pop(context);
+              _toast('Paystack is not available yet.');
+            },
+            icon: const Icon(Icons.lock_outline, size: 16),
+            label: const Text('Pay with Paystack'),
+          ),
+        ),
         if (isPlatformAdmin) ...[
           const SizedBox(height: 14),
           const Divider(color: Color(0xFF242A30)),
@@ -714,8 +853,8 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
             width: double.infinity,
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFFE0A24A),
-                side: const BorderSide(color: Color(0xFFE0A24A)),
+                foregroundColor: _gold,
+                side: const BorderSide(color: _gold),
               ),
               onPressed: () {
                 Navigator.pop(context);
@@ -730,31 +869,11 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
     ]));
   }
 
-  Widget _reqRow(String label, int have, int need, bool done) {
-    return Row(
-      children: [
-        Icon(done ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
-            color: done ? const Color(0xFF3DDC84) : _grey, size: 20),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(label,
-              style: const TextStyle(color: Colors.white, fontSize: 13.5)),
-        ),
-        Text('$have / $need',
-            style: TextStyle(
-              color: done ? const Color(0xFF3DDC84) : Colors.white70,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-            )),
-      ],
-    );
-  }
-
-  Future<void> _buyVerification() async {
+  Future<void> _requestVerification() async {
     try {
       await _sb.rpc('mark_community_verified_paid',
           params: {'p_cid': widget.communityId});
-      _toast('Community verified!');
+      _toast('Verification requested!');
       _load();
     } catch (e) {
       _toast(e.toString().replaceFirst('PostgrestException: ', ''));
@@ -979,6 +1098,9 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
             case 'verify':
               _verification();
               break;
+            case 'requests':
+              _openJoinRequests();
+              break;
             case 'leave':
               _leave();
               break;
@@ -990,6 +1112,14 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
         itemBuilder: (_) => [
           _item('details', Icons.info_outline, 'Community details'),
           _item('posts', Icons.dynamic_feed_outlined, 'Community Posts'),
+          if (_isAdmin)
+            _item(
+              'requests',
+              Icons.person_add_alt_1_rounded,
+              _joinRequests.isEmpty
+                  ? 'Join requests'
+                  : 'Join requests (${_joinRequests.length})',
+            ),
           if (_isAdmin) _item('edit', Icons.edit_outlined, 'Edit community'),
           _item('verify', Icons.verified_outlined, 'Verification'),
           if (_role != 'owner')
@@ -1187,21 +1317,22 @@ class _CommunityInfoScreenState extends State<CommunityInfoScreen> {
                     child: GestureDetector(
                       onTap: _addMembers,
                       child: Container(
-                        height: 42,
+                        height: 38,
                         decoration: BoxDecoration(
-                          color: kCommAccentSoft,
-                          borderRadius: BorderRadius.circular(14),
+                          color: const Color(0xFF14161C),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFF262A33)),
                         ),
                         child: const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.person_add_alt_1,
-                                color: kCommAccent, size: 18),
-                            SizedBox(width: 8),
+                            Icon(Icons.person_add_alt_1_outlined,
+                                color: Colors.white, size: 16),
+                            SizedBox(width: 6),
                             Text('Add members',
                                 style: TextStyle(
-                                    color: kCommAccent,
-                                    fontSize: 14,
+                                    color: Colors.white,
+                                    fontSize: 13,
                                     fontWeight: FontWeight.w600)),
                           ],
                         ),
@@ -1651,13 +1782,13 @@ class _AddMembersSheetState extends State<_AddMembersSheet> {
                                         padding: const EdgeInsets.symmetric(
                                             horizontal: 16, vertical: 7),
                                         decoration: BoxDecoration(
-                                          color: kCommAccentSoft,
+                                          color: Colors.white,
                                           borderRadius:
                                               BorderRadius.circular(12),
                                         ),
                                         child: const Text('Add',
                                             style: TextStyle(
-                                                color: kCommAccent,
+                                                color: Colors.black,
                                                 fontSize: 13,
                                                 fontWeight: FontWeight.w600)),
                                       ),
