@@ -127,7 +127,7 @@ class _CommunityCreatePostScreenState
   List<String> _gameOptions = [];
 
   Map<String, dynamic>? _targetCommunity;
-  List<Map<String, dynamic>> _communityChoices = [];
+  List> _communityChoices = [];
 
   bool _pinToCommunity = false;
   bool _isAnnouncement = false;
@@ -604,7 +604,7 @@ class _CommunityCreatePostScreenState
   }
 
   Future<void> _openTargetPicker() async {
-    List<Map<String, dynamic>> list = [];
+    List> list = [];
     try {
       final rows = await _sb
           .from('communities')
@@ -618,7 +618,7 @@ class _CommunityCreatePostScreenState
     setState(() => _communityChoices = list);
 
     String q = '';
-    final picked = await showModalBottomSheet<Map<String, dynamic>>(
+    final picked = await showModalBottomSheet>(
       context: context,
       backgroundColor: _panel,
       isScrollControlled: true,
@@ -958,8 +958,8 @@ class _CommunityCreatePostScreenState
         if (!missingCol) rethrow;
 
         // remove one unknown column if named, else strip extended keys
-        final match = RegExp(r"column ['\"]?([a-zA-Z0-9_]+)['\"]?")
-            .firstMatch(e.message);
+        final RegExpMatch? match =
+            RegExp(r"column ['\"]?([a-zA-Z0-9_]+)['\"]?").firstMatch(e.message);
         if (match != null && match.group(1) != null) {
           final col = match.group(1)!;
           if (current.containsKey(col) && col != 'community_id') {
@@ -1003,7 +1003,7 @@ class _CommunityCreatePostScreenState
 
     String postType = 'normal';
     String body = _composeBody();
-    List<Map<String, String>> pollOpts = [];
+    List> pollOpts = [];
     String? pollEndsAt;
     String? targetCid;
 
@@ -1140,12 +1140,14 @@ class _CommunityCreatePostScreenState
 
       if (postType == 'challenge' && targetCid != null) {
         try {
-          final row = await _sb
+          final baseLookup = _sb
               .from('posts')
               .select('id')
               .eq('author_id', _uid)
-              .eq('community_id', widget.communityId)
-              .eq('body', body.isEmpty ? null : body)
+              .eq('community_id', widget.communityId);
+          final row = await (body.isEmpty
+                  ? baseLookup.isFilter('body', 'is', null)
+                  : baseLookup.eq('body', body))
               .order('created_at', ascending: false)
               .limit(1)
               .maybeSingle();
