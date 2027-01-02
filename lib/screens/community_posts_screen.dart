@@ -30,7 +30,7 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
   bool _loading = true;
   bool _canPost = false;
   String? _error;
-  List<Map<String, dynamic>> _posts = [];
+  List> _posts = [];
   Map<String, dynamic> _community = {};
 
   String get _me => _sb.auth.currentUser?.id ?? '';
@@ -63,16 +63,18 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
       }
 
       bool canPost = false;
-      try {
-        final mem = await _sb
-            .from('community_members')
-            .select('role')
-            .eq('community_id', widget.communityId)
-            .eq('user_id', _me)
-            .maybeSingle();
-        final role = (mem?['role'] ?? '').toString();
-        canPost = role == 'owner' || role == 'admin';
-      } catch (_) {}
+      if (_me.isNotEmpty) {
+        try {
+          final mem = await _sb
+              .from('community_members')
+              .select('role')
+              .eq('community_id', widget.communityId)
+              .eq('user_id', _me)
+              .maybeSingle();
+          final role = (mem?['role'] ?? '').toString().trim().toLowerCase();
+          canPost = role == 'owner' || role == 'admin';
+        } catch (_) {}
+      }
 
       try {
         final ov = await _sb
@@ -91,7 +93,8 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
             'id, author_id, community_id, body, image_urls, image_ratios, '
             'video_url, video_trim_start_ms, video_trim_end_ms, created_at, game_tags, '
             'post_type, poll_options, poll_ends_at, challenge_target_community_id, '
-            'tournament_id, moderation_status, is_flagged',
+            'tournament_id, moderation_status, is_flagged, '
+            'is_sponsored, sponsored_label, sponsor_cta_url, sponsor_badge_text',
           )
           .eq('community_id', widget.communityId)
           .order('created_at', ascending: false)
@@ -214,6 +217,11 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
           p['like_count'] = (statsMap[id]?['like_count'] as num?)?.toInt() ?? 0;
           p['comment_count'] =
               (statsMap[id]?['comment_count'] as num?)?.toInt() ?? 0;
+          p['is_sponsored'] = p['is_sponsored'] == true ||
+              (p['post_type'] ?? '').toString() == 'sponsored';
+          p['sponsored_label'] =
+              (p['sponsored_label'] ?? p['sponsor_badge_text'] ?? 'Sponsored')
+                  .toString();
           if (countsByPost.containsKey(id)) {
             p['poll_counts'] = countsByPost[id];
           }
@@ -260,6 +268,7 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
       ),
     );
     if (posted == true && mounted) {
+      vToast(context, 'Post published');
       await _load();
     }
   }
